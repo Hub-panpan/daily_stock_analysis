@@ -60,10 +60,10 @@ def _make_renderer_config(show_llm_model: bool = True) -> MagicMock:
 
 
 def _with_decision_signal_summary(result: AnalysisResult) -> AnalysisResult:
-    """Add a minimal DecisionSignal to the result for testing signal rendering."""
-    result.decision_signal = {
-        "action": "卖出",
-        "period": "1d",
+    result.decision_signal_summary = {
+        "action": "sell",
+        "action_label": "卖出",
+        "horizon": "1d",
         "reason": "技术面走弱",
     }
     return result

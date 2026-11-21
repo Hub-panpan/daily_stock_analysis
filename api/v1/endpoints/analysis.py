@@ -21,6 +21,7 @@ import copy
 import json
 import logging
 import re
+import unicodedata
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -38,6 +39,7 @@ from api.v1.schemas.analysis import (
     BatchTaskAcceptedResponse,
     BatchTaskAcceptedItem,
     BatchDuplicateTaskItem,
+    RejectedTaskItem,
     TaskStatus,
     TaskInfo,
     TaskListResponse,
@@ -55,6 +57,7 @@ from api.v1.schemas.history import (
 )
 from api.v1.schemas.run_flow import RunFlowSnapshot
 from data_provider.base import canonical_stock_code, normalize_stock_code
+from src.data.stock_index_loader import resolve_index_stock_code
 from src.config import Config
 from src.core.market_review_lock import (
     MarketReviewExecutionLock as _MarketReviewExecutionLock,
@@ -69,16 +72,21 @@ from src.analysis_context_pack_overview import (
     extract_analysis_context_pack_overview,
     sanitize_context_snapshot_for_api,
 )
-from src.market_phase_summary import extract_market_phase_summary, render_market_phase_summary
+from src.market_phase_summary import (
+    extract_market_phase_summary,
+    rebuild_market_phase_summary_for_stock_code,
+)
+from src.services.stock_code_utils import is_code_like, resolve_index_stock_code_for_analysis
+from src.services.stock_list_parser import ParseStatus, parse_analysis_target
 from src.report_language import get_localized_stock_name, normalize_report_language
 from src.schemas.decision_action import build_action_fields
 from src.services.name_to_code_resolver import resolve_name_to_code
-from src.services.stock_code_utils import is_code_like
 from src.services.task_queue import (
     get_task_queue,
     DuplicateTaskError,
     TaskStatus as TaskStatusEnum,
 )
+from src.services.analysis_service import asset_type_from_canonical_code
 from src.services.run_diagnostics import build_run_diagnostic_summary
 from src.services.run_flow import build_task_run_flow_snapshot
 from src.services.empty_news import empty_news_disclosure_from_stored
@@ -106,6 +114,32 @@ def _get_task_trace_id(task: Any) -> Optional[str]:
     task_id = getattr(task, "task_id", None)
     if isinstance(task_id, str) and task_id.strip():
         return task_id
+    return None
+
+
+def _task_asset_type(task: Any) -> Optional[str]:
+    """Return the task's optional asset type only when it is a real literal.
+
+    The Pydantic literal domain (``stock``/``index``) is the only allowed set:
+    real in-domain strings pass through verbatim. Legacy mock/proxy tasks whose
+    ``getattr`` yields a ``MagicMock`` child, and missing values, degrade to
+    ``None`` so schema defaults keep legacy responses unchanged. Genuine
+    out-of-domain strings are logged and degraded instead of widening the enum
+    or silently masking drift.
+    """
+    raw = getattr(task, "asset_type", None)
+    if not isinstance(raw, str):
+        return None
+    if raw in {"stock", "index"}:
+        return raw
+    # 任何真实字符串只要不精确等于字面量域（含空串、纯空白、大小写或带
+    # 空格形态）都必须记录 warning 后降级，避免静默掩盖漂移；仅非字符串
+    # 代理（如 MagicMock 子对象）保持静默 None。
+    logger.warning(
+        "task asset_type 超出字面量域，降级为 None: task_id=%s asset_type=%r",
+        getattr(task, "task_id", None),
+        raw,
+    )
     return None
 
 
@@ -222,32 +256,68 @@ def _is_obviously_invalid_analysis_input(text: str) -> bool:
     return has_letters and has_digits
 
 
-def _resolve_and_normalize_input(raw_value: str) -> str:
+def _resolve_analysis_input(raw_value: str):
     """
-    Resolve and normalize a stock input for analysis requests.
+    Resolve one analysis request input into ``(code, analysis_target)``.
 
-    Code-like values keep the existing canonical path.
-    Non-code inputs must resolve to a known stock code. Obvious garbage
-    input is rejected before expensive resolver and task-queue work.
+    Code-like tokens go through :func:`parse_analysis_target` (the single
+    asset-type authority): registered indices keep their structured
+    ``AnalysisTarget`` (canonical id + index semantics), unsupported targets
+    (e.g. unregistered ``930956.CSI``) are surfaced with their reason so the
+    caller can reject them explicitly, and stock tokens keep the legacy
+    resolution path. Non-code names (e.g. ``贵州茅台``) keep
+    :func:`resolve_name_to_code` and never enter index classification.
     """
     text = (raw_value or "").strip()
     if not text:
-        return ""
+        return None
+
+    # CSI explicit forms (``csi930955`` / ``930955.CSI`` / ``CSI930955``) are
+    # explicit code forms but ``is_code_like`` does not recognise the ``.CSI``
+    # suffix; route them through parse_analysis_target so registered CSI
+    # converges to its canonical index identity and unregistered CSI surfaces
+    # as an explicit unsupported error (never a name-resolution fallback).
+    normalized_csi = unicodedata.normalize("NFKC", text).strip().casefold()
+    if re.fullmatch(r"(?:csi\d{6}|\d{6}\.csi)", normalized_csi):
+        target = parse_analysis_target(text)
+        if target.asset_type == ParseStatus.INDEX:
+            return (target.canonical_id, target)
+        return (text, target)
+
+    # SH/SZ prefixed six-digit forms (``sh000016`` / ``SH000016``) are explicit
+    # index/stock code shapes, but ``is_code_like`` rejects them when the bare
+    # digits do not match the exchange's *stock* digit rules (``000016`` is an
+    # SH index yet classifies as an SZ stock digit shape). Route them through
+    # parse_analysis_target so registered SH/SZ indices keep their structured
+    # target; unknown prefixed forms degrade to the stock path as usual.
+    normalized_sh_sz = re.fullmatch(r"(sh|sz)(\d{6})", normalized_csi)
+    if normalized_sh_sz is not None:
+        target = parse_analysis_target(text)
+        if target.asset_type == ParseStatus.INDEX:
+            return (target.canonical_id, target)
+        return (resolve_index_stock_code_for_analysis(text), None)
 
     if is_code_like(text):
-        return canonical_stock_code(text)
+        target = parse_analysis_target(text)
+        if target.asset_type == ParseStatus.INDEX:
+            return (target.canonical_id, target)
+        if target.asset_type == ParseStatus.UNSUPPORTED:
+            return (text, target)
+        # Stock target: keep the existing canonical resolution path and do not
+        # carry a stock target downstream (stock semantics must not change).
+        return (resolve_index_stock_code_for_analysis(text), None)
 
     if text.isdigit() and len(text) == 4:
         resolved_index_code = resolve_index_stock_code_for_analysis(text)
         if resolved_index_code != canonical_stock_code(text):
-            return resolved_index_code
+            return (resolved_index_code, None)
 
     if _is_obviously_invalid_analysis_input(text):
         raise _invalid_analysis_input_error()
 
     resolved = resolve_name_to_code(text)
     if resolved:
-        return canonical_stock_code(resolved)
+        return (canonical_stock_code(resolved), None)
 
     raise _invalid_analysis_input_error()
 
@@ -309,29 +379,56 @@ def trigger_analysis(
     if not stock_codes:
         raise api_error(400, "validation_error", "必须提供 stock_code 或 stock_codes 参数")
 
+    # Limit the number of non-blank raw tokens BEFORE resolution. Rejected and
+    # duplicate tokens must also count toward the cap, otherwise a request that
+    # mixes one valid token with many rejected/duplicate tokens could bypass the
+    # DoS limit via the post-dedup check below.
+    MAX_BATCH_SIZE = 50
+    non_empty_raw_tokens = [c for c in stock_codes if str(c or "").strip()]
+    if len(non_empty_raw_tokens) > MAX_BATCH_SIZE:
+        raise api_error(400, "validation_error", f"单次分析请求最多支持 {MAX_BATCH_SIZE} 只股票")
+
     # Normalize and de-duplicate inputs while preserving compatibility.
-    resolved = [_resolve_and_normalize_input(c) for c in stock_codes]
-    
+    # Code-like tokens go through parse_analysis_target (the single asset-type
+    # authority) so registered indices keep their structured target; non-code
+    # names keep the legacy stock-name resolution path.
+    resolved_entries = [_resolve_analysis_input(c) for c in stock_codes]
+
     seen = set()
     unique_codes = []
-    for code in resolved:
+    unique_targets = []
+    rejected_entries = []
+    for entry in resolved_entries:
+        if entry is None:
+            continue
+        code, target = entry
         if not code:
             continue
-        # Use normalize_stock_code to ensure '600519' and '600519.SH' are merged
-        norm = normalize_stock_code(code)
+        if target is not None and target.asset_type == ParseStatus.UNSUPPORTED:
+            rejected_entries.append((code, target))
+            continue
+        # 去重键按 asset_type 分支：INDEX 用 canonical_id（指数与同码股票不折叠、
+        # CSI alias 收敛），STOCK 保持 normalize_stock_code 既有语义
+        # （'600519' 与 '600519.SH' 合并）。
+        if target is not None and target.asset_type == ParseStatus.INDEX:
+            norm = target.canonical_id
+        else:
+            norm = normalize_stock_code(code)
         if norm not in seen:
             seen.add(norm)
             unique_codes.append(code)
-    
+            unique_targets.append(target)
+
     stock_codes = unique_codes
 
-    # Limit the number of stocks in a single request to prevent DoS
-    MAX_BATCH_SIZE = 50
-    if len(stock_codes) > MAX_BATCH_SIZE:
-        raise api_error(400, "validation_error", f"单次分析请求最多支持 {MAX_BATCH_SIZE} 只股票")
-
     if not stock_codes:
-        raise api_error(400, "validation_error", "股票代码不能为空或仅包含空白字符")
+        if not rejected_entries:
+            raise api_error(400, "validation_error", "股票代码不能为空或仅包含空白字符")
+        # 全部目标都被拒绝（单请求或批量全拒）：无任务被接受时返回 202 会误导
+        # 客户端，一律明确 400；部分被拒则走下方 rejected 语义。
+        code, target = rejected_entries[0]
+        reason = target.unsupported_reason or f"不支持的目标: {code}"
+        raise api_error(400, "validation_error", reason)
 
     # Sync mode only supports single-stock analysis.
     if not request.async_mode:
@@ -341,25 +438,45 @@ def trigger_analysis(
                 "validation_error",
                 "同步模式仅支持单只股票分析，请使用 async_mode=true 进行批量分析",
             )
-        return _handle_sync_analysis(stock_codes[0], request)
+        if rejected_entries:
+            # 同步模式不支持 rejected 语义：只要存在被拒绝目标（含全部被拒绝）
+            # 就以第一个未登记目标的明确校验错误返回 4xx。
+            code, target = rejected_entries[0]
+            reason = target.unsupported_reason or f"不支持的目标: {code}"
+            raise api_error(400, "validation_error", reason)
+        return _handle_sync_analysis(stock_codes[0], request, analysis_target=unique_targets[0] if unique_targets else None)
 
     # Async mode submits one task per stock.
-    return _handle_async_analysis_batch(stock_codes, request)
+    return _handle_async_analysis_batch(stock_codes, request, analysis_targets=unique_targets, rejected_entries=rejected_entries)
 
 
 def _handle_async_analysis_batch(
     stock_codes: list,
-    request: AnalyzeRequest
+    request: AnalyzeRequest,
+    analysis_targets: Optional[list] = None,
+    rejected_entries: Optional[list] = None,
 ) -> JSONResponse:
     """
     Handle asynchronous analysis requests, including batch submission.
+
+    Args:
+        stock_codes: canonical codes to submit
+        request: the analysis request
+        analysis_targets: optional per-code structured targets (index targets
+            flow through to the pipeline)
+        rejected_entries: optional list of ``(code, target)`` pairs that were
+            explicitly rejected (e.g. unregistered CSI); returned in the
+            ``rejected`` field for batch requests only.
     """
     task_queue = get_task_queue()
     
     # Preserve metadata for single-stock requests. For batch requests,
     # only carry through metadata that semantically applies to the whole
     # batch, such as import/image source tracking.
-    is_single = len(stock_codes) == 1
+    # A single "accepted" code alongside any rejected entries is a batch:
+    # rejected entries mean the server has not fully disposed of a single-stock
+    # request, so single-stock metadata/409/single-202 semantics must not apply.
+    is_single = len(stock_codes) == 1 and not rejected_entries
     preserve_batch_metadata = request.selection_source in {"import", "image"}
 
     stock_name = request.stock_name if is_single else None
@@ -384,6 +501,10 @@ def _handle_async_analysis_batch(
         submit_kwargs["report_language"] = report_language
     if skills is not None:
         submit_kwargs["skills"] = skills
+    # 仅当存在非 None 的结构化 target（如指数）时才传递，保持纯股票请求
+    # 的既有 kwargs 契约不变。
+    if analysis_targets is not None and any(t is not None for t in analysis_targets):
+        submit_kwargs["analysis_targets"] = analysis_targets
 
     accepted_tasks, duplicate_errors = task_queue.submit_tasks_batch(**submit_kwargs)
 
@@ -395,6 +516,7 @@ def _handle_async_analysis_batch(
             status="pending",
             message=f"分析任务已加入队列: {task.stock_code}",
             analysis_phase=task.analysis_phase,
+            asset_type=_task_asset_type(task),
         )
         for task in accepted_tasks
     ]
@@ -406,9 +528,16 @@ def _handle_async_analysis_batch(
         )
         for dup in duplicate_errors
     ]
+    rejected = [
+        RejectedTaskItem(
+            stock_code=code,
+            message=(target.unsupported_reason or f"不支持的目标: {code}"),
+        )
+        for code, target in (rejected_entries or [])
+    ]
     
     # 单只股票且被拒绝：保持 409 兼容性
-    if len(stock_codes) == 1 and duplicates:
+    if is_single and duplicates:
         dup = duplicates[0]
         error_response = DuplicateTaskErrorResponse(
             error="duplicate_task",
@@ -421,8 +550,8 @@ def _handle_async_analysis_batch(
             content=error_response.model_dump()
         )
     
-    # 单只股票成功：保持原有响应格式兼容性
-    if len(stock_codes) == 1 and accepted:
+    # 单只股票成功（且无 rejected）：保持原有响应格式兼容性
+    if is_single and accepted and not rejected:
         task_accepted = TaskAccepted(
             task_id=accepted[0].task_id,
             trace_id=accepted[0].trace_id,
@@ -435,11 +564,17 @@ def _handle_async_analysis_batch(
             content=task_accepted.model_dump()
         )
     
-    # 批量：返回汇总结果
+    # 批量：返回汇总结果（rejected 仅 async 批量返回）
+    rejected_count = len(rejected)
+    if rejected_count:
+        message = f"已提交 {len(accepted)} 个任务，{len(duplicates)} 个重复跳过，{rejected_count} 个被拒绝"
+    else:
+        message = f"已提交 {len(accepted)} 个任务，{len(duplicates)} 个重复跳过"
     batch_response = BatchTaskAcceptedResponse(
         accepted=accepted,
         duplicates=duplicates,
-        message=f"已提交 {len(accepted)} 个任务，{len(duplicates)} 个重复跳过",
+        rejected=rejected if rejected else None,
+        message=message,
     )
     return JSONResponse(
         status_code=202,
@@ -449,7 +584,8 @@ def _handle_async_analysis_batch(
 
 def _handle_sync_analysis(
     stock_code: str,
-    request: AnalyzeRequest
+    request: AnalyzeRequest,
+    analysis_target: Optional[Any] = None,
 ) -> AnalysisResultResponse:
     """
     处理同步分析请求
@@ -472,6 +608,7 @@ def _handle_sync_analysis(
             skills=getattr(request, "skills", None),
             analysis_phase=request.analysis_phase,
             report_language=getattr(request, "report_language", None),
+            analysis_target=analysis_target,
         )
 
         if result is None:
@@ -643,6 +780,7 @@ def get_task_list(
             analysis_phase=t.analysis_phase,
             skills=getattr(t, "skills", None),
             region=t.region,
+            asset_type=_task_asset_type(t),
         )
         for t in all_tasks
     ]
@@ -863,6 +1001,20 @@ def _extract_report_created_at(payload: Dict[str, Any]) -> Optional[str]:
     return _datetime_to_iso(meta.get("created_at"))
 
 
+def _display_stock_code_from_index(stock_code: Any) -> str:
+    code = str(stock_code or "").strip()
+    if not code:
+        return code
+    return resolve_index_stock_code(code) or code
+
+
+def _display_market_phase_summary(stock_code: Any, context_snapshot: Any) -> Any:
+    return rebuild_market_phase_summary_for_stock_code(
+        _display_stock_code_from_index(stock_code),
+        context_snapshot,
+    )
+
+
 def _prepare_report_for_task_enrichment(
     report_data: Dict[str, Any],
     created_at: Optional[str],
@@ -927,6 +1079,9 @@ def _build_task_analysis_result(task: Any) -> AnalysisResultResponse:
         payload["trace_id"] = _get_task_trace_id(task) or task.task_id
     if not payload.get("stock_code"):
         payload["stock_code"] = task.stock_code
+    display_stock_code = _display_stock_code_from_index(payload.get("stock_code"))
+    if display_stock_code:
+        payload["stock_code"] = display_stock_code
 
     if not payload.get("stock_name") and getattr(task, "stock_name", None):
         payload["stock_name"] = task.stock_name
@@ -985,6 +1140,14 @@ def _build_task_analysis_result(task: Any) -> AnalysisResultResponse:
                 )
 
     if not report_enriched and isinstance(report_data, dict):
+        meta = report_data.get("meta")
+        if isinstance(meta, dict) and display_stock_code:
+            raw_meta_code = meta.get("stock_code") or getattr(task, "stock_code", None)
+            meta["stock_code"] = display_stock_code
+            meta["market_phase_summary"] = _display_market_phase_summary(
+                raw_meta_code,
+                {"market_phase_summary": meta.get("market_phase_summary")},
+            )
         payload["report"] = _ensure_report_action_fields(report_data)
 
     return AnalysisResultResponse.model_validate(payload)
@@ -1114,12 +1277,13 @@ def get_analysis_status(task_id: str) -> TaskStatus:
                 (raw_result or {}).get("report_language") if isinstance(raw_result, dict) else None
             )
             stock_name = get_localized_stock_name(record.name, record.code, report_language)
+            display_stock_code = _display_stock_code_from_index(record.code)
 
             # Extract current_price / change_pct from context_snapshot
             skills = None
             context_snapshot = parse_json_field(getattr(record, 'context_snapshot', None))
             analysis_context_pack_overview = extract_analysis_context_pack_overview(context_snapshot)
-            market_phase_summary = extract_market_phase_summary(context_snapshot)
+            market_phase_summary = _display_market_phase_summary(record.code, context_snapshot)
             api_context_snapshot = sanitize_context_snapshot_for_api(context_snapshot)
             if context_snapshot and isinstance(context_snapshot, dict):
                 raw_skills = context_snapshot.get("skills")
@@ -1193,7 +1357,7 @@ def get_analysis_status(task_id: str) -> TaskStatus:
                 meta=ReportMeta(
                     id=record.id,
                     query_id=task_id,
-                    stock_code=record.code,
+                    stock_code=display_stock_code,
                     stock_name=stock_name,
                     report_type=getattr(record, 'report_type', None),
                     report_language=report_language,
@@ -1202,6 +1366,7 @@ def get_analysis_status(task_id: str) -> TaskStatus:
                     current_price=current_price,
                     change_pct=change_pct,
                     market_phase_summary=market_phase_summary,
+                    asset_type=asset_type_from_canonical_code(record.code),
                 ),
                 summary=ReportSummary(
                     sentiment_score=record.sentiment_score,
@@ -1227,7 +1392,7 @@ def get_analysis_status(task_id: str) -> TaskStatus:
                 result=AnalysisResultResponse(
                     query_id=task_id,
                     trace_id=task_id,
-                    stock_code=record.code,
+                    stock_code=display_stock_code,
                     stock_name=stock_name,
                     report=report_dict,
                     diagnostic_summary=build_run_diagnostic_summary(
@@ -1235,7 +1400,7 @@ def get_analysis_status(task_id: str) -> TaskStatus:
                         raw_result=raw_result,
                         report_saved=True,
                         query_id=task_id,
-                        stock_code=record.code,
+                        stock_code=display_stock_code,
                     ),
                     created_at=record.created_at.isoformat() if record.created_at else datetime.now().isoformat()
                 ),
@@ -1330,9 +1495,10 @@ def _build_analysis_report(
         or (context_snapshot or {}).get("report_language")
         or getattr(Config.get_instance(), "report_language", "zh")
     )
+    display_stock_code = _display_stock_code_from_index(meta_data.get("stock_code", stock_code))
     localized_stock_name = get_localized_stock_name(
         meta_data.get("stock_name", stock_name),
-        meta_data.get("stock_code", stock_code),
+        display_stock_code,
         report_language,
     )
     realtime_fields = extract_realtime_detail_fields(context_snapshot)
@@ -1342,15 +1508,19 @@ def _build_analysis_report(
     change_pct = meta_data.get("change_pct")
     if change_pct is None:
         change_pct = realtime_fields.get("change_pct")
-    market_phase_summary = extract_market_phase_summary(context_snapshot)
+    raw_stock_code = meta_data.get("stock_code", stock_code)
+    market_phase_summary = _display_market_phase_summary(raw_stock_code, context_snapshot)
     if market_phase_summary is None:
         meta_phase_summary = meta_data.get("market_phase_summary")
         if meta_phase_summary is not None:
-            market_phase_summary = render_market_phase_summary(meta_phase_summary)
+            market_phase_summary = _display_market_phase_summary(
+                raw_stock_code,
+                {"market_phase_summary": meta_phase_summary},
+            )
 
     meta = ReportMeta(
         query_id=meta_data.get("query_id", query_id),
-        stock_code=meta_data.get("stock_code", stock_code),
+        stock_code=display_stock_code,
         stock_name=localized_stock_name,
         report_type=meta_data.get("report_type", "detailed"),
         report_language=report_language,
@@ -1359,6 +1529,7 @@ def _build_analysis_report(
         change_pct=change_pct,
         model_used=normalize_model_used(meta_data.get("model_used")),
         market_phase_summary=market_phase_summary,
+        asset_type=asset_type_from_canonical_code(raw_stock_code),
     )
 
     def _looks_like_raw_result_payload(candidate: Any) -> bool:

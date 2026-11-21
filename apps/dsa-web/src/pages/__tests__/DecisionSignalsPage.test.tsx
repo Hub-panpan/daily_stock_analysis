@@ -539,7 +539,6 @@ describe('DecisionSignalsPage', () => {
     expect(screen.queryByText('closing_auction')).not.toBeInTheDocument();
   });
 
-
   it('passes filter parameters when applying filters', async () => {
     renderPage();
     await screen.findByText('贵州茅台');

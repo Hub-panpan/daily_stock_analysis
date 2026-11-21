@@ -3108,3 +3108,15 @@ print(json.dumps({{"sentiment_score": 60}}))
     assert len(intervals) == 2
     intervals.sort(key=lambda item: item["start"])
     assert intervals[1]["start"] >= intervals[0]["end"]
+
+
+def test_env_allowlist_preserves_explicit_network_proxy_settings():
+    source = {"HTTPS_PROXY": "http://127.0.0.1:7890", "http_proxy": "http://127.0.0.1:7890",
+              "NO_PROXY": "localhost,127.0.0.1", "OPENAI_API_KEY": "must-not-inherit"}
+    child_env = build_local_cli_env(source)
+    assert child_env == {key: value for key, value in source.items() if key != "OPENAI_API_KEY"}
+
+
+def test_codex_report_preset_disables_builtin_web_search():
+    assert "web_search=disabled" in CODEX_CLI_PRESET.argv
+    assert "web_search=disabled" in CODEX_CLI_PRESET.contract_args
