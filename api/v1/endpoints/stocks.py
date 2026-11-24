@@ -417,7 +417,7 @@ def refresh_observation(code: str, service: SystemConfigService = Depends(get_sy
     try:
         WatchlistObservationService().refresh(member)
     except Exception as exc:
-        logger.warning("观察池行情更新失败 %s: %s", member, type(exc).__name__)
+        logger.warning("Watchlist quote refresh failed member=%s error_type=%s", member, type(exc).__name__)
         raise HTTPException(502, detail="行情更新失败，已保留缓存") from exc
     return {"ok": True}
 
@@ -451,7 +451,7 @@ def add_to_watchlist(
             from src.services.watchlist_observation_service import WatchlistObservationService
             WatchlistObservationService().register(code)
         except Exception:
-            logger.exception("自选已加入，观察基准登记失败")
+            logger.exception("Watchlist member added but observation baseline registration failed")
         return WatchlistResponse(stock_codes=codes, message=f"已加入 {code}")
     except HTTPException:
         raise

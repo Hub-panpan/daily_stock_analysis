@@ -823,7 +823,7 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
         """Use configured Miaoxiang first; only dated, current evidence is accepted."""
         if not (getattr(self.config, "mcp_enabled", True)
                 and getattr(self.config, "em_api_key", None)):
-            logger.info("[大盘] %s action=search_market_news status=skipped reason=no_search_channel",
+            logger.info("[Market] %s action=search_market_news status=skipped reason=no_search_channel",
                         self._log_context())
             return []
 
@@ -871,7 +871,7 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
                     break
         except Exception as exc:
             error = exc
-            logger.warning("[大盘] %s action=search_market_news provider=EastmoneyMCP status=failed error_type=%s",
+            logger.warning("[Market] %s action=search_market_news provider=EastmoneyMCP status=failed error_type=%s",
                            self._log_context(), type(exc).__name__)
         record_provider_run(
             data_type="news_search", provider="EastmoneyMCP", operation="market_search_news",
@@ -879,7 +879,7 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
             latency_ms=int((time.monotonic() - started) * 1000),
             error_type=type(error).__name__ if error else None,
         )
-        logger.info("[大盘] %s action=search_market_news provider=EastmoneyMCP count=%d",
+        logger.info("[Market] %s action=search_market_news provider=EastmoneyMCP count=%d",
                     self._log_context(), len(news))
         return news
 
@@ -2197,7 +2197,7 @@ Market conditions can change quickly. The data above is for reference only and d
                     ensure_indices_current(target=target)
                 overview.amv_context = build_amv_context(target=target)
             except Exception:
-                logger.warning('大盘活跃市值上下文读取失败，继续原分析', exc_info=True)
+                logger.warning("Active-market-value context unavailable; continuing market review", exc_info=True)
 
         # 2. 搜索市场新闻
         news = self.search_market_news()

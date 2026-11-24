@@ -116,7 +116,7 @@ class RuleScreeningService:
                                         **_result_market_fields(quote, detail)})
             except Exception:
                 counts["failed"] += 1
-                logger.exception("战法筛选读取失败 %s", code)
+                logger.exception("Rule screening data read failed code=%s", code)
             if index == len(codes) or index % 10 == 0:
                 progress(5 + int(index / len(codes) * 90), f"已检查 {index}/{len(codes)} 只")
         results.sort(key=lambda row: (-len(row["rules"]), row["code"]))

@@ -126,8 +126,8 @@ class EastmoneyMCPService:
 
         if not self._api_key:
             logger.warning(
-                "[MCP] EM_API_KEY 未配置！东方财富妙想服务不可用。"
-                " 请在 .env 文件中设置 EM_API_KEY，获取地址：https://ai.eastmoney.com/mxClaw"
+                "[MCP] EM_API_KEY is not configured; Eastmoney Miaoxiang is unavailable. "
+                "Set EM_API_KEY in .env; see https://ai.eastmoney.com/mxClaw"
             )
 
         # 统计
@@ -136,8 +136,8 @@ class EastmoneyMCPService:
         self._total_latency_ms = 0
 
         logger.info(
-            "[MCP] 东方财富妙想服务已初始化 | key_prefix=%s... | timeout=%ds",
-            self._api_key[:8] if self._api_key else "(未配置)",
+            "[MCP] Eastmoney Miaoxiang initialized | key_prefix=%s... | timeout=%ds",
+            self._api_key[:8] if self._api_key else "(not configured)",
             self._timeout,
         )
 
@@ -161,10 +161,10 @@ class EastmoneyMCPService:
         resp = self._request(_URL_ENTITY_SaaS, body)
 
         # ── DEBUG: 打印原始返回 ──
-        logger.debug("[MCP] query_entity 原始返回 | content=%s | resp=%s", content, resp)
+        logger.debug("[MCP] query_entity raw response | content=%s | resp=%s", content, resp)
 
         entity_list = resp.get("data", {}).get("entityList", [])
-        logger.info("[MCP] 实体识别 '%s' → %d 个实体", content, len(entity_list))
+        logger.info("[MCP] entity resolution content=%s count=%d", content, len(entity_list))
         return entity_list
 
     def query_finance_data(
@@ -202,7 +202,7 @@ class EastmoneyMCPService:
         resp = self._request(_URL_SEARCH_DATA, body)
 
         # ── DEBUG: 打印原始返回 ──
-        logger.debug("[MCP] query_finance_data 原始返回 | query=%s | resp=%s", query, resp)
+        logger.debug("[MCP] query_finance_data raw response | query=%s | resp=%s", query, resp)
 
         return self._parse_data_response(resp)
 
@@ -277,7 +277,7 @@ class EastmoneyMCPService:
         resp = self._request(_URL_ASK, body, timeout=90.0)
 
         # ── DEBUG: 打印原始返回 ──
-        logger.debug("[MCP] ask_question 原始返回 | question=%s | resp=%s", question, resp)
+        logger.debug("[MCP] ask_question raw response | question=%s | resp=%s", question, resp)
 
         return self._parse_ask_response(resp)
 
@@ -311,7 +311,7 @@ class EastmoneyMCPService:
         resp = self._request(_URL_SEARCH_NEWS, body, timeout=timeout or 60.0)
 
         # ── DEBUG: 打印原始返回 ──
-        logger.debug("[MCP] search_news 原始返回 | query=%s | days=%d | resp=%s", query, days, resp)
+        logger.debug("[MCP] search_news raw response | query=%s | days=%d | resp=%s", query, days, resp)
 
         return self._parse_news_response(resp)
 
@@ -431,7 +431,7 @@ class EastmoneyMCPService:
                         # code=0 也是成功（selectSecurity 等接口）
                         if attempt < self._max_retries:
                             logger.warning(
-                                "[MCP] 请求失败 attempt=%d/%d code=%s url=%s",
+                                "[MCP] request failed attempt=%d/%d code=%s url=%s",
                                 attempt, self._max_retries, code, url,
                             )
                             time.sleep(1.0 * attempt)
@@ -439,7 +439,7 @@ class EastmoneyMCPService:
                         raise MCPDataError(f"接口返回异常: code={code}, msg={data.get('message', '')}")
 
                     logger.debug(
-                        "[MCP] 请求成功 url=%s elapsed=%.0fms",
+                        "[MCP] request succeeded url=%s elapsed=%.0fms",
                         url.split("/")[-1], elapsed_ms,
                     )
                     return data
@@ -452,7 +452,7 @@ class EastmoneyMCPService:
                     self._total_latency_ms += elapsed_ms
                 last_error = MCPTimeoutError(f"请求超时 ({timeout}s): {url.split('/')[-1]}")
                 if attempt < self._max_retries:
-                    logger.warning("[MCP] 超时重试 attempt=%d/%d", attempt, self._max_retries)
+                    logger.warning("[MCP] retrying after timeout attempt=%d/%d", attempt, self._max_retries)
                     time.sleep(1.0 * attempt)
                     continue
 
@@ -464,7 +464,7 @@ class EastmoneyMCPService:
                     self._total_latency_ms += elapsed_ms
                 last_error = MCPError(f"HTTP 错误: {e}")
                 if attempt < self._max_retries:
-                    logger.warning("[MCP] HTTP 错误重试 attempt=%d/%d: %s", attempt, self._max_retries, e)
+                    logger.warning("[MCP] retrying after HTTP error attempt=%d/%d: %s", attempt, self._max_retries, e)
                     time.sleep(1.0 * attempt)
                     continue
 

@@ -102,7 +102,7 @@ async def query_finance_data(req: MCPQueryRequest):
         result = service.query_finance_data(req.query, req.indicators)
         return result
     except Exception as e:
-        logger.error("[MCP API] query 失败: %s", e)
+        logger.error("[MCP API] query failed: %s", e)
         raise api_error(500, f"查询失败: {e}")
 
 
@@ -121,7 +121,7 @@ async def screen_stocks(req: MCPScreenRequest):
         result = service.screen_stocks(req.query, req.select_type)
         return result
     except Exception as e:
-        logger.error("[MCP API] screen 失败: %s", e)
+        logger.error("[MCP API] screen failed: %s", e)
         raise api_error(500, f"选股失败: {e}")
 
 
@@ -140,7 +140,7 @@ async def ask_question(req: MCPAskRequest):
         result = service.ask_question(req.question, req.deep_research)
         return result
     except Exception as e:
-        logger.error("[MCP API] ask 失败: %s", e)
+        logger.error("[MCP API] ask failed: %s", e)
         raise api_error(500, f"问答失败: {e}")
 
 
@@ -159,7 +159,7 @@ async def search_news(req: MCPNewsRequest):
         result = service.search_news(req.query, req.days)
         return result
     except Exception as e:
-        logger.error("[MCP API] news 失败: %s", e)
+        logger.error("[MCP API] news failed: %s", e)
         raise api_error(500, f"资讯搜索失败: {e}")
 
 
@@ -178,7 +178,7 @@ async def query_macro_data(req: MCPQueryRequest):
         result = service.query_macro_data(req.query)
         return result
     except Exception as e:
-        logger.error("[MCP API] macro 失败: %s", e)
+        logger.error("[MCP API] macro failed: %s", e)
         raise api_error(500, f"宏观数据查询失败: {e}")
 
 
@@ -199,5 +199,5 @@ async def query_entity(
         result = service.query_entity(content, entity_type)
         return {"entities": result}
     except Exception as e:
-        logger.error("[MCP API] entity 失败: %s", e)
+        logger.error("[MCP API] entity failed: %s", e)
         raise api_error(500, f"实体识别失败: {e}")

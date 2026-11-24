@@ -1006,7 +1006,7 @@ class StockAnalysisPipeline:
                     )
                 except Exception as _e:
                     logger.debug(f"record_provider_run(MCP news) failed: {_e}")
-                logger.info(f"{stock_name}({code}) MCP 补充数据已合并到分析上下文")
+                logger.info("MCP supplemental data merged into analysis context code=%s", code)
 
             # Step 5: 获取分析上下文（技术面数据）
             self._emit_progress(58, f"{stock_name}：正在整理分析上下文")
@@ -1311,7 +1311,7 @@ class StockAnalysisPipeline:
                 timeout=getattr(self.config, 'mcp_timeout', 30),
             )
         except Exception as e:
-            logger.debug(f"MCP 服务不可用: {e}")
+            logger.debug("MCP service unavailable: %s", e)
             return {}
 
         result: Dict[str, Any] = {}
@@ -1322,7 +1322,7 @@ class StockAnalysisPipeline:
                 entities = mcp.query_entity(stock_name)
                 return ('entity', entities)
             except Exception as e:
-                logger.debug(f"MCP 实体识别失败: {e}")
+                logger.debug("MCP entity resolution failed: %s", e)
                 return ('entity', [])
 
         def _fetch_finance():
@@ -1330,7 +1330,7 @@ class StockAnalysisPipeline:
                 finance = mcp.query_finance_data(f"{stock_name}最新财务数据")
                 return ('finance', finance)
             except Exception as e:
-                logger.debug(f"MCP 金融查数失败: {e}")
+                logger.debug("MCP financial data query failed: %s", e)
                 return ('finance', {})
 
         def _fetch_news():
@@ -1338,7 +1338,7 @@ class StockAnalysisPipeline:
                 news = mcp.search_news(f"{stock_name}最新公告", days=3)
                 return ('news', news)
             except Exception as e:
-                logger.debug(f"MCP 资讯搜索失败: {e}")
+                logger.debug("MCP news search failed: %s", e)
                 return ('news', {})
 
         def _fetch_qa():
@@ -1346,7 +1346,7 @@ class StockAnalysisPipeline:
                 qa = mcp.ask_question(f"{stock_name}近期投资价值分析")
                 return ('qa', qa)
             except Exception as e:
-                logger.debug(f"MCP 金融问答失败: {e}")
+                logger.debug("MCP financial Q&A failed: %s", e)
                 return ('qa', {})
 
         try:
@@ -1362,17 +1362,17 @@ class StockAnalysisPipeline:
                         key, value = future.result()
                         result[key] = value
                     except Exception as e:
-                        logger.debug(f"MCP 补充数据获取异常: {e}")
+                        logger.debug("MCP supplemental data fetch failed: %s", e)
 
             logger.info(
-                f"{stock_name}({code}) MCP 补充数据: "
+                f"{stock_name}({code}) MCP supplemental data: "
                 f"entity={len(result.get('entity', []))} "
                 f"finance={'✓' if result.get('finance') else '✗'} "
                 f"news={result.get('news', {}).get('count', 0)} "
                 f"qa={'✓' if result.get('qa', {}).get('answer') else '✗'}"
             )
         except Exception as e:
-            logger.debug(f"{stock_name}({code}) MCP 并行获取失败: {e}")
+            logger.debug("%s(%s) MCP parallel fetch failed: %s", stock_name, code, e)
 
         return result
 
