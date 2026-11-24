@@ -35,6 +35,9 @@ describe('SidebarNav', () => {
       .getAllByRole('link')
       .map((link) => link.getAttribute('href'));
     expect(hrefs.slice(0, 7)).toEqual(['/', '/watchlist', '/indices', '/chat', '/screening', '/portfolio', '/decision-signals']);
+    expect(screen.getByText('投研分析')).toBeInTheDocument();
+    expect(screen.getByText('组合与验证')).toBeInTheDocument();
+    expect(screen.getByText('系统')).toBeInTheDocument();
   });
 
   it('uses the panda logo as an accessible home link', () => {
