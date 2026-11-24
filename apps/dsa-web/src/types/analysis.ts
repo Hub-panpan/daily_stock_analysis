@@ -285,6 +285,10 @@ export interface MarketReviewPayload {
   date?: string;
   marketScope?: string;
   marketLight?: Record<string, unknown>;
+  amvContext?: {
+    stale?: boolean;
+    regime?: { kind: 0 | 1; days: number; start: string; asOf: string } | null;
+  } | null;
   breadth?: MarketReviewBreadth;
   indices?: MarketReviewIndex[];
   sectors?: SectorRankings;

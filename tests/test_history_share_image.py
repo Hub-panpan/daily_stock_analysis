@@ -86,7 +86,36 @@ def test_history_share_image_prefers_market_review_payload(monkeypatch):
 
     history_endpoint.get_history_share_image("18", db_manager=object())
 
-    assert captured["structured_payload"] is market_payload
+    assert captured["structured_payload"] == market_payload
+
+
+def test_history_share_image_backfills_amv_change_for_matching_legacy_bar(monkeypatch):
+    from src.services import index_board_service
+
+    market_payload = {
+        "kind": "market_review",
+        "amv_context": {"as_of": "2026-11-23", "change_pct": None},
+    }
+
+    class _Board:
+        def __init__(self, db):
+            assert db == "db"
+
+        def read(self, key, window, as_of):
+            assert key == "amv" and window == "1y" and str(as_of) == "2026-11-23"
+            return {"coverage_end": "2026-11-23", "change_pct": 3.5855}
+
+    monkeypatch.setattr(index_board_service, "IndexBoardService", _Board)
+    payload = history_endpoint._history_share_image_payload(
+        {
+            "report_type": "market_review",
+            "context_snapshot": {"market_review_payload": market_payload},
+        },
+        "db",
+    )
+
+    assert payload["amv_context"]["change_pct"] == 3.5855
+    assert market_payload["amv_context"]["change_pct"] is None
 
 
 def test_history_share_image_html_returns_desktop_poster_with_restrictive_csp(monkeypatch):

@@ -3,19 +3,24 @@
 
 from __future__ import annotations
 
+from datetime import date
 import uuid
 from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator
 
-from api.deps import get_config_dep, get_database_manager
+from api.deps import get_config_dep, get_database_manager, get_system_config_service
+from api.v1.endpoints.stocks import _read_watchlist_codes
 from api.v1.errors import api_error
 from src.config import Config
+from src.core.trading_calendar import get_effective_trading_date, is_market_open
+from src.services.rule_screening_service import RULE_NAMES, RuleScreeningService
 from src.services.screening.config import Config as ScreeningRuntimeConfig
+from src.services.screening.config import _resolve_fallback_snapshot_path
 from src.services.screening.filter import check_hard_filters, validate_check_snapshot
 from src.services.screening.strategy import load_all_strategies
-from src.services.screening_service import ScreeningService, _ensure_screening_enabled
+from src.services.screening_service import ScreeningService, _ensure_screening_enabled, _resolve_screening_data_dir
 from src.services.task_queue import TaskStatus as QueueTaskStatus
 from src.services.task_queue import get_task_queue
 from src.storage import DatabaseManager
@@ -189,6 +194,73 @@ def screening_check(
         passed=all(item["passed"] is True for item in checks),
         checks=checks,
     )
+
+
+class RuleScreenRequest(BaseModel):
+    as_of: date
+    scope: Literal["watchlist", "local"] = "watchlist"
+    match: Literal["any", "all"] = "any"
+    rules: list[Literal["b1", "b1_loose", "b1_weekly", "b2", "red_brick", "single_needle"]] = Field(
+        min_length=1, max_length=6,
+    )
+
+    @field_validator("rules")
+    @classmethod
+    def unique_rules(cls, rules):
+        return list(dict.fromkeys(rules))
+
+
+@router.get("/rules")
+def rule_screen_options():
+    return {"latest_session": get_effective_trading_date("cn"), "rules": RULE_NAMES}
+
+
+@router.post("/rules/tasks", status_code=202)
+def start_rule_screen(request: RuleScreenRequest, db=Depends(get_database_manager),
+                      config_service=Depends(get_system_config_service)):
+    if request.as_of > get_effective_trading_date("cn") or not is_market_open("cn", request.as_of):
+        raise HTTPException(422, detail="请选择已经完成的交易日")
+    watchlist = _read_watchlist_codes(config_service) if request.scope == "watchlist" else []
+    queue = get_task_queue()
+    task_id = uuid.uuid4().hex
+
+    def run():
+        return RuleScreeningService(db, _resolve_fallback_snapshot_path(_resolve_screening_data_dir())).screen(
+            request, watchlist, task_id,
+            lambda percent, message: queue.update_task_progress(task_id, percent, message),
+        )
+
+    task = queue.submit_background_task(
+        run, stock_code="rule_screening", stock_name="战法选股",
+        report_type="rule_screening", message="战法选股任务已提交",
+        task_id=task_id, trace_id=task_id,
+    )
+    return {"task_id": task.task_id}
+
+
+@router.get("/rules/tasks/{task_id}", response_model=ScreeningScreenTaskStatus)
+def rule_screen_status(task_id: str):
+    task = get_task_queue().get_task(task_id)
+    if task is None or task.report_type != "rule_screening":
+        raise _screening_task_not_found(task_id)
+    return ScreeningScreenTaskStatus(
+        task_id=task_id, trace_id=task.trace_id, status=task.status.value,
+        progress=task.progress, message=task.message, error=task.error,
+        result=task.result if task.status == QueueTaskStatus.COMPLETED else None,
+    )
+
+
+@router.get("/rules/history")
+def rule_screen_history(db=Depends(get_database_manager)):
+    return {"runs": db.list_screening_runs(limit=10, market="rule_local")}
+
+
+@router.get("/rules/history/{run_id}")
+def rule_screen_history_detail(run_id: str, db=Depends(get_database_manager)):
+    run = db.get_screening_run(run_id)
+    if not run or run.get("market") != "rule_local":
+        raise HTTPException(404, detail="未找到战法筛选记录")
+    return run["result"]
 
 
 @router.post("/screen/tasks", status_code=202, response_model=ScreeningScreenAccepted)

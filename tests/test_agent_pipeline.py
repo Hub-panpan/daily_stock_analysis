@@ -3446,5 +3446,81 @@ class TestSkillActivation(unittest.TestCase):
             self.assertEqual(result.sentiment_score, 80)
 
 
+class TestAgentMcpNewsEvidence(unittest.TestCase):
+    def test_mcp_news_is_injected_and_prevents_no_channel_disclosure(self):
+        with patch('src.core.pipeline.get_config') as mock_config, \
+             patch('src.core.pipeline.get_db'), \
+             patch('src.core.pipeline.DataFetcherManager'), \
+             patch('src.core.pipeline.GeminiAnalyzer'), \
+             patch('src.core.pipeline.NotificationService'), \
+             patch('src.core.pipeline.SearchService'), \
+             patch('src.agent.factory.build_agent_executor') as mock_build_executor:
+            mock_cfg = MagicMock()
+            mock_cfg.max_workers = 2
+            mock_cfg.agent_mode = True
+            mock_cfg.agent_max_steps = 10
+            mock_cfg.agent_skills = []
+            mock_cfg.report_language = "zh"
+            mock_cfg.save_context_snapshot = False
+            mock_cfg.em_api_key = "test-key"
+            mock_cfg.mcp_enabled = True
+            mock_cfg.bocha_api_keys = []
+            mock_cfg.tavily_api_keys = []
+            mock_cfg.brave_api_keys = []
+            mock_cfg.serpapi_keys = []
+            mock_cfg.searxng_base_urls = []
+            mock_cfg.searxng_public_instances_enabled = False
+            mock_config.return_value = mock_cfg
+
+            from src.agent.executor import AgentResult
+            from src.core.pipeline import StockAnalysisPipeline
+            from src.enums import ReportType
+
+            pipeline = StockAnalysisPipeline(config=mock_cfg)
+            pipeline.search_service.is_available = False
+            pipeline.db.save_analysis_history.return_value = 3001
+            pipeline._extract_decision_signal_after_history_save = MagicMock()
+
+            mock_executor = MagicMock()
+            mock_executor.run.return_value = AgentResult(
+                success=True,
+                content="{}",
+                dashboard={
+                    "stock_name": "贵州茅台",
+                    "sentiment_score": 60,
+                    "trend_prediction": "震荡",
+                    "operation_advice": "观望",
+                    "decision_type": "hold",
+                },
+                provider="gemini",
+            )
+            mock_build_executor.return_value = mock_executor
+
+            result = pipeline._analyze_with_agent(
+                code="600519",
+                report_type=ReportType.SIMPLE,
+                query_id="q-mcp-news",
+                stock_name="贵州茅台",
+                realtime_quote=None,
+                chip_data=None,
+                mcp_supplement={
+                    "news": {
+                        "count": 1,
+                        "results": [{
+                            "title": "贵州茅台发布公告",
+                            "date": "2026-11-24",
+                            "source": "东方财富妙想",
+                            "content": "公告摘要",
+                        }],
+                    },
+                },
+            )
+
+            self.assertEqual(result.news_result_count, 1)
+            self.assertTrue(result.news_evidence_present)
+            agent_context = mock_executor.run.call_args.kwargs["context"]
+            self.assertIn("贵州茅台发布公告", agent_context["news_context"])
+
+
 if __name__ == '__main__':
     unittest.main()

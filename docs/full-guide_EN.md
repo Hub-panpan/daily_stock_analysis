@@ -475,6 +475,10 @@ For the notification baseline, diagnostics, and deployment notes, see [Notificat
 > - CN market review reports now use a post-market workstation layout with market signal, index detail, sector Top tables, news catalysts, next-session plan, and risk sections. The market signal uses a plain-text score such as `66/100 (constructive, risk-on)` instead of block bars so it renders consistently across terminals and notification clients. News catalysts list only headline, source, and link instead of search snippets to reduce mixed-language noise. Missing data sources degrade by omitting or simplifying only the affected block.
 > - Per-stock analysis, realtime quote priority, and sector rankings fallback remain unchanged.
 
+### Eastmoney Miaoxiang news for per-stock analysis
+
+When `EM_API_KEY` is configured and `MCP_ENABLED=true`, both classic and Agent-based per-stock analysis add Miaoxiang announcements and news to the model's news context and evidence count. A configured Miaoxiang channel therefore prevents the report from incorrectly claiming that no search channel is configured when Tavily, Bocha, and other general search providers are absent. A completed Miaoxiang search with no results is disclosed as zero usable news evidence. Existing reports are not rewritten; rerun the stock analysis to use this behavior.
+
 ---
 
 ## Docker Deployment
@@ -1470,7 +1474,7 @@ Regular stock history report details no longer embed the extracted `source_type=
 
 ## Backtesting
 
-The backtesting module automatically validates historical AI analysis records against actual price movements, evaluating the accuracy of analysis recommendations.
+The backtesting module automatically validates historical AI analysis records against actual price movements, evaluating the accuracy of analysis recommendations. Use the Historical Backtest tab to simulate entry and exit rules for a candidate pool over a date range and inspect individual fills. See the [historical backtest guide](historical-backtest.md) (Chinese).
 
 ### How It Works
 
@@ -1547,6 +1551,7 @@ FastAPI provides RESTful API service for configuration management and triggering
 
 - **Configuration Management** - View/modify watchlist
 - **Home workspace tri-view** - Home has History / Watchlist / Today tabs, with History as the default view; on mobile, each list's inner viewport owns vertical touch scrolling without an outer card clipping the gesture, while desktop cards keep their visual clipping boundary; a watchlist row opens its confirmed latest report with mouse or keyboard, and its notice always follows the current lookup-in-progress, lookup-failed, or confirmed-no-detail state; every stock-bar request and the data refresh after task completion enter the unsettled state immediately, so stale stock-bar and fallback reports stay unavailable while status is being reconfirmed or is unknown; Refresh retries both the watchlist and detail status, with per-stock fallback lookups using a fixed concurrency bound and obsolete batches cancelled on refresh or page-state changes; Watchlist supports batch submission for all stocks or only those not analyzed today
+- **Wide desktop layout** - Home, Index Board, and Watchlist use the available window width. Mobile navigation opens in a drawer.
 - **Collapsible task panel** - The Home task panel can be collapsed or expanded; the collapsed state keeps pending/processing summaries visible, gives more sidebar space to the watchlist, and persists for the current page session
 - **UI Language Switch** - Toggle UI language (`zh`/`en`) on login page, shell/navigation, settings page, and shared controls; this switch is independent of `REPORT_LANGUAGE`. Stock Screening uses this setting for controls, task status, history and amount units. Company names, custom strategies and provider-written analysis retain their original text.
 - **Quick Analysis** - Trigger stock analysis via API; the Home page also provides a one-run market selector next to Market Review, so Docker/server mode can use the server default or a temporary single/multi-market scope
@@ -1814,3 +1819,7 @@ Technical indicator rules use daily-close edge triggers only. Partial-bar handli
 For more questions, please [submit an Issue](https://github.com/ZhuLinsen/daily_stock_analysis/issues)
 
 Local CLI subprocesses preserve explicitly configured `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, and `NO_PROXY` variables (including lowercase forms). Proxy addresses come from the runtime environment; system proxy settings are not automatically detected.
+
+The Portfolio page includes trade cycles, execution markers, review notes, and statistics. See [Trade Review (Chinese)](portfolio-trade-review.md).
+
+The Backtest page also offers a single-symbol replay of rule signals from local daily candles. See [Rule Backtest (Chinese)](rule-backtest.md).

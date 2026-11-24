@@ -1724,6 +1724,21 @@ class StockAnalysisPipeline:
             if trend_result:
                 initial_context["trend_result"] = self._safe_to_dict(trend_result)
 
+            # 妙想资讯在进入 Agent 前已经取回，必须通过现有 news_context 通道明确
+            # 注入；否则它虽然挂在 fundamental_context 的补充字段下，新闻证据计数
+            # 却只看 Agent 的通用搜索工具，最终会误报「未配置搜索渠道」。
+            mcp_news_context = self._format_mcp_supplement_for_prompt(
+                {"news": (mcp_supplement or {}).get("news", {})}
+            )
+            mcp_news_results = (
+                (mcp_supplement or {}).get("news", {}).get("results", [])
+                if isinstance((mcp_supplement or {}).get("news", {}), dict)
+                else []
+            )
+            mcp_news_count = len(mcp_news_results) if isinstance(mcp_news_results, list) else 0
+            if mcp_news_context:
+                initial_context["news_context"] = mcp_news_context
+
             # Agent path: inject social sentiment as news_context so both
             # executor (_build_user_message) and orchestrator (ctx.set_data)
             # can consume it through the existing news_context channel
@@ -1829,17 +1844,30 @@ class StockAnalysisPipeline:
             )
 
             # 三态计数取自 Agent 实际消费的搜索工具结果：渠道不可用为 None（未执行
-            # 检索），渠道可用则从 0 起步、拿到多少算多少。
+            # 检索），渠道可用则从 0 起步、拿到多少算多少。妙想资讯在 Agent 运行前
+            # 已通过 news_context 注入，也属于本次实际消费的证据。
             if result is not None and news_evidence is not None:
-                result.news_result_count = news_evidence.resolve(
+                resolved_search_count = news_evidence.resolve(
                     search_available=bool(
-                        self.search_service is not None
-                        and self.search_service.is_available
+                        (
+                            self.search_service is not None
+                            and self.search_service.is_available
+                        )
+                        or (
+                            getattr(self.config, "mcp_enabled", True)
+                            and getattr(self.config, "em_api_key", None)
+                        )
                     ),
                 )
+                result.news_result_count = (
+                    resolved_search_count + mcp_news_count
+                    if resolved_search_count is not None
+                    else None
+                )
                 # 与普通路径同样按来源逐个登记：Agent 运行期自己搜到的条数、注入的
-                # 社交情绪、注入的本地资讯池。这条路径不经过 format_intel_report()，
-                # 但仍不传拼好的整段，避免以后有人往里加会造占位文本的来源。
+                # 妙想资讯、社交情绪、注入的本地资讯池。这条路径不经过
+                # format_intel_report()，但仍不传拼好的整段，避免以后有人往里加会造
+                # 占位文本的来源。
                 result.news_evidence_present = news_evidence_present(
                     result.news_result_count,
                     social_evidence_context,

@@ -28,6 +28,8 @@ type NavItem = {
 
 const NAV_ITEMS: NavItem[] = [
   { key: 'home', labelKey: 'layout.nav.home', to: '/', icon: Home, exact: true },
+  { key: 'watchlist', labelKey: 'layout.nav.watchlist', to: '/watchlist', icon: Activity },
+  { key: 'indices', labelKey: 'layout.nav.indices', to: '/indices', icon: BarChart3 },
   { key: 'chat', labelKey: 'layout.nav.chat', to: '/chat', icon: MessageSquareQuote, badge: 'completion' },
   { key: 'screening', labelKey: 'layout.nav.screening', to: '/screening', icon: Search },
   { key: 'portfolio', labelKey: 'layout.nav.portfolio', to: '/portfolio', icon: BriefcaseBusiness },
@@ -49,7 +51,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onNav
   const itemBaseClass = cn(
     'group relative flex h-[var(--nav-item-height)] w-full items-center overflow-hidden rounded-2xl border border-transparent text-sm leading-none text-secondary-text transition-all',
     isRail
-      ? 'justify-center gap-2.5 px-2'
+      ? 'justify-start gap-2.5 px-2'
       : collapsed
         ? 'justify-center px-0'
         : 'gap-3 px-[var(--nav-item-padding-x)]'
@@ -60,29 +62,34 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onNav
   );
   const itemActiveClass = 'border-[var(--nav-active-border)] bg-[var(--nav-active-bg)] font-medium text-[hsl(var(--primary))]';
   const itemIconClass = cn(isRail ? 'h-[18px] w-[18px]' : 'h-5 w-5', 'shrink-0');
-  const itemLabelClass = cn('truncate', isRail ? 'text-center' : '');
+  const itemLabelClass = 'truncate text-left';
 
   return (
     <div className={cn('flex min-h-0 w-full flex-col', isRail ? '' : 'h-full')}>
-      <div
+      <NavLink
+        to="/"
+        end
+        onClick={onNavigate}
+        aria-label={t('layout.logoHome')}
+        title={t('layout.logoHome')}
         className={cn(
-          'flex shrink-0 items-center',
+          'group flex shrink-0 items-center rounded-xl outline-none transition-colors hover:bg-[var(--nav-hover-bg)] focus-visible:ring-2 focus-visible:ring-[hsl(var(--primary))] focus-visible:ring-offset-2 focus-visible:ring-offset-background',
           isRail ? 'mb-5 justify-center gap-2 pt-1' : 'mb-4 gap-2 px-1',
           collapsed || isRail ? 'justify-center' : ''
         )}
       >
-        <div
+        <img
+          src="/panda-logo.svg"
+          alt={collapsed ? 'DSA' : ''}
           className={cn(
-            'flex items-center justify-center bg-primary-gradient text-[hsl(var(--primary-foreground))] shadow-[0_12px_28px_var(--nav-brand-shadow)]',
-            isRail ? 'h-9 w-9 rounded-[1rem]' : 'h-10 w-10 rounded-2xl'
+            'shrink-0 transition-transform duration-150 group-hover:scale-[1.04] group-active:scale-[0.98]',
+            isRail ? 'h-9 w-9' : 'h-10 w-10',
           )}
-        >
-          <BarChart3 className={cn(isRail ? 'h-[19px] w-[19px]' : 'h-5 w-5')} />
-        </div>
+        />
         {!collapsed ? (
           <p className={cn('min-w-0 truncate font-semibold text-foreground', isRail ? 'text-[0.95rem] leading-none' : 'text-sm')}>DSA</p>
         ) : null}
-      </div>
+      </NavLink>
 
       <nav className={cn('flex flex-col gap-1.5', isRail ? 'min-h-0 overflow-y-auto' : 'flex-1')} aria-label={t('layout.mainNav')}>
         {NAV_ITEMS.map(({ key, labelKey, to, icon: Icon, exact, badge }) => {

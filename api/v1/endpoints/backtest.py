@@ -8,8 +8,12 @@ from datetime import date
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field, FiniteFloat
 
 from api.deps import get_database_manager
+from data_provider.base import _is_etf_code
+from src.core.trading_calendar import get_effective_trading_date
+from api.v1.endpoints.stocks import _validate_and_normalize_stock_code
 from api.v1.schemas.backtest import (
     BacktestRunRequest,
     BacktestRunResponse,
@@ -18,6 +22,9 @@ from api.v1.schemas.backtest import (
     PerformanceMetrics,
 )
 from api.v1.schemas.common import ErrorResponse
+from api.v1.schemas.historical_backtest import HistoricalBacktestRequest
+from src.repositories.historical_backtest_repo import HistoricalBacktestRepository
+from src.services.historical_backtest_service import HistoricalBacktestService, INDICATORS, PENDING_RULES, RULE_NAMES
 from src.services.backtest_service import BacktestService
 from src.storage import DatabaseManager
 
@@ -26,6 +33,122 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 BacktestAnalysisPhaseQuery = Literal["premarket", "intraday", "postmarket", "unknown"]
+
+
+
+class RuleBacktestRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=24)
+    rule: Literal["b1", "b1_loose", "b1_weekly", "b2", "red_brick", "single_needle"]
+    start: date
+    end: date
+    hold_days: int = Field(default=5, ge=1, le=60)
+    fee_bps: FiniteFloat = Field(default=0, ge=0, le=100)
+
+
+@router.get("/rules")
+def rule_backtest_options():
+    from src.services.rule_screening_service import RULE_NAMES
+
+    return {"rules": RULE_NAMES, "latest_session": get_effective_trading_date("cn")}
+
+
+@router.post("/rules/run")
+def run_rule_backtest(request: RuleBacktestRequest):
+    from src.services.rule_backtest_service import RuleBacktestService
+
+    if request.start > request.end:
+        raise HTTPException(422, detail="开始日期不能晚于结束日期")
+    code = _validate_and_normalize_stock_code(request.code)
+    return RuleBacktestService().run(**{**request.model_dump(), "code": code})
+
+@router.get("/historical/options")
+def historical_options():
+    return {**rule_backtest_options(), "pending_rules": PENDING_RULES, "indicators": INDICATORS}
+
+
+@router.get("/historical/candidates")
+def historical_candidates(
+    day: date | None = None,
+    min_price: FiniteFloat | None = None,
+    max_price: FiniteFloat | None = None,
+    min_change: FiniteFloat | None = None,
+    max_change: FiniteFloat | None = None,
+    sort: Literal["price", "change", "amount"] = "amount",
+    descending: bool = True,
+    limit: int = Query(50, ge=1, le=100),
+    db: DatabaseManager = Depends(get_database_manager),
+):
+    for low, high in ((min_price, max_price), (min_change, max_change)):
+        if low is not None and high is not None and low > high:
+            raise HTTPException(422, detail="筛选区间的最小值不能超过最大值")
+    return HistoricalBacktestService(db).candidates(
+        day or get_effective_trading_date("cn"), min_price, max_price, min_change, max_change, sort, descending, limit,
+    )
+
+
+def _validate_historical_config(request, service):
+    codes = {}
+    for raw in request.codes:
+        code = _validate_and_normalize_stock_code(raw)
+        if _is_etf_code(code) != (request.asset == "etf"):
+            raise HTTPException(422, detail=f"{code} 与所选标的类型不一致")
+        codes.setdefault(service.observations.identity(code), code)
+    for group in request.entry_groups:
+        for condition in group.conditions:
+            if condition.kind == "rule":
+                if condition.key not in RULE_NAMES:
+                    name = PENDING_RULES.get(condition.key, condition.key)
+                    raise HTTPException(422, detail=f"战法 {name} 尚未支持回测")
+            elif condition.key not in INDICATORS or (
+                isinstance(condition.value, str) and condition.value not in INDICATORS
+            ):
+                raise HTTPException(422, detail="存在未知指标")
+            if condition.parameters and (condition.kind != "rule" or condition.key not in {"b1", "b1_loose", "b1_weekly"}):
+                raise HTTPException(422, detail="该条件不支持 B1 参数")
+    return request.model_copy(update={"codes": list(codes.values())})
+
+
+@router.post("/historical/preview")
+def preview_historical_backtest(request: HistoricalBacktestRequest, db: DatabaseManager = Depends(get_database_manager)):
+    service = HistoricalBacktestService(db)
+    request = _validate_historical_config(request, service)
+    result = service.run(request)
+    return {"symbols": [{
+        "code": row["code"], "signal_dates": row["signal_dates"],
+        "entry_dates": [item["entry_date"] for item in row["trades"]] + (
+            [row["open_position"]["entry_date"]] if row["open_position"] else []
+        ),
+        "exit_dates": [fill["date"] for item in row["trades"] for fill in item["fills"]] + (
+            [fill["date"] for fill in row["open_position"]["fills"]] if row["open_position"] else []
+        ),
+        "insufficient": row["insufficient"],
+    } for row in result["symbols"]]}
+
+
+@router.post("/historical/run")
+def run_historical_backtest(request: HistoricalBacktestRequest, db: DatabaseManager = Depends(get_database_manager)):
+    service = HistoricalBacktestService(db)
+    request = _validate_historical_config(request, service)
+    result = service.run(request)
+    summary = HistoricalBacktestRepository(db).save(request, result)
+    return {**summary, "config": request, "result": result}
+
+
+@router.get("/historical/runs")
+def list_historical_backtests(
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    db: DatabaseManager = Depends(get_database_manager),
+):
+    return HistoricalBacktestRepository(db).list(limit, offset)
+
+
+@router.get("/historical/runs/{run_id}")
+def get_historical_backtest(run_id: int, db: DatabaseManager = Depends(get_database_manager)):
+    run = HistoricalBacktestRepository(db).get(run_id)
+    if run is None:
+        raise HTTPException(404, detail="历史回测记录不存在")
+    return run
 
 
 def _validate_analysis_date_range(

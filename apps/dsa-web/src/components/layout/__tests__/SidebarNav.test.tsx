@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { SidebarNav } from '../SidebarNav';
@@ -31,8 +31,24 @@ describe('SidebarNav', () => {
     render(<MemoryRouter initialEntries={['/']}><SidebarNav /></MemoryRouter>);
 
     expect(screen.getByRole('link', { name: '选股' })).toHaveAttribute('href', '/screening');
-    const hrefs = screen.getAllByRole('link').map((link) => link.getAttribute('href'));
-    expect(hrefs.slice(0, 5)).toEqual(['/', '/chat', '/screening', '/portfolio', '/decision-signals']);
+    const hrefs = within(screen.getByRole('navigation', { name: '主导航' }))
+      .getAllByRole('link')
+      .map((link) => link.getAttribute('href'));
+    expect(hrefs.slice(0, 7)).toEqual(['/', '/watchlist', '/indices', '/chat', '/screening', '/portfolio', '/decision-signals']);
+  });
+
+  it('uses the panda logo as an accessible home link', () => {
+    const onNavigate = vi.fn();
+    render(
+      <MemoryRouter initialEntries={['/screening']}>
+        <SidebarNav onNavigate={onNavigate} />
+      </MemoryRouter>,
+    );
+
+    const logoLink = screen.getByRole('link', { name: '返回首页' });
+    expect(logoLink).toHaveAttribute('href', '/');
+    fireEvent.click(logoLink);
+    expect(onNavigate).toHaveBeenCalledTimes(1);
   });
 
   it('shows the shared completion badge only when chat completion is pending', () => {

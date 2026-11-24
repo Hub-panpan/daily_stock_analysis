@@ -11,10 +11,13 @@
 4. GET /api/v1/stocks/{code}/history 历史行情接口
 """
 
+from datetime import date
 import logging
 from typing import Optional
 import re
 
+from typing import Literal
+from pydantic import BaseModel, Field, FiniteFloat
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile, Depends
 
 from api.deps import get_system_config_service
@@ -343,6 +346,83 @@ def get_watchlist(
         )
 
 
+class ObservationSettings(BaseModel):
+    group: str = Field(default="", max_length=50)
+    note: str = Field(default="", max_length=3000)
+    target: FiniteFloat | None = Field(default=None, gt=0)
+    stop: FiniteFloat | None = Field(default=None, gt=0)
+
+
+class ObservationSelection(BaseModel):
+    codes: list[str] = Field(min_length=1, max_length=100)
+
+
+def _observation_member(service, code):
+    key = _watchlist_match_key(_validate_and_normalize_stock_code(code))
+    for member in _read_watchlist_codes(service):
+        if _watchlist_match_key(member) == key:
+            return member
+    raise HTTPException(404, detail="标的不在自选清单")
+
+
+@router.get("/watchlist/observations")
+def list_observations(service: SystemConfigService = Depends(get_system_config_service)):
+    from src.services.watchlist_observation_service import WatchlistObservationService
+    return WatchlistObservationService().list(_read_watchlist_codes(service))
+
+
+@router.post("/watchlist/observations/remove")
+def bulk_remove_observations(request: ObservationSelection,
+                             service: SystemConfigService = Depends(get_system_config_service)):
+    keys = {_watchlist_match_key(_validate_and_normalize_stock_code(code)) for code in request.codes}
+    remaining = [code for code in _read_watchlist_codes(service) if _watchlist_match_key(code) not in keys]
+    _write_watchlist_codes(service, remaining)
+    return {"stock_codes": remaining}
+
+
+@router.get("/diagnosis/{code}")
+def stock_diagnosis(code: str, period: Literal["daily", "weekly", "monthly"] = "daily",
+                    as_of: date | None = None, service: SystemConfigService = Depends(get_system_config_service)):
+    from src.services.stock_diagnosis_service import StockDiagnosisService
+
+    normalized = _validate_and_normalize_stock_code(code)
+    key = _watchlist_match_key(normalized)
+    member = next((item for item in _read_watchlist_codes(service)
+                   if _watchlist_match_key(item) == key), normalized)
+    return StockDiagnosisService().detail(member, period, as_of)
+
+
+@router.get("/watchlist/observations/{code}")
+def observation_detail(code: str, period: Literal["daily", "weekly", "monthly"] = "daily",
+                       service: SystemConfigService = Depends(get_system_config_service)):
+    from src.services.watchlist_observation_service import WatchlistObservationService
+    return WatchlistObservationService().detail(_observation_member(service, code), period)
+
+
+@router.put("/watchlist/observations/{code}")
+def save_observation(code: str, settings: ObservationSettings,
+                     service: SystemConfigService = Depends(get_system_config_service)):
+    from src.services.watchlist_observation_service import WatchlistObservationService
+    if settings.target is not None and settings.stop is not None and settings.stop >= settings.target:
+        raise HTTPException(422, detail="止损价应低于目标价")
+    member = _observation_member(service, code)
+    observation = WatchlistObservationService()
+    observation.save(member, **settings.model_dump())
+    return observation.detail(member, "daily")
+
+
+@router.post("/watchlist/observations/{code}/refresh")
+def refresh_observation(code: str, service: SystemConfigService = Depends(get_system_config_service)):
+    from src.services.watchlist_observation_service import WatchlistObservationService
+    member = _observation_member(service, code)
+    try:
+        WatchlistObservationService().refresh(member)
+    except Exception as exc:
+        logger.warning("观察池行情更新失败 %s: %s", member, type(exc).__name__)
+        raise HTTPException(502, detail="行情更新失败，已保留缓存") from exc
+    return {"ok": True}
+
+
 @router.post(
     "/watchlist/add",
     response_model=WatchlistResponse,
@@ -365,6 +445,11 @@ def add_to_watchlist(
         if _watchlist_match_key(validated) not in existing_keys:
             codes.append(request.stock_code.strip())
             _write_watchlist_codes(service, codes)
+            try:
+                from src.services.watchlist_observation_service import WatchlistObservationService
+                WatchlistObservationService().register(request.stock_code.strip())
+            except Exception:
+                logger.exception("自选已加入，观察基准登记失败")
         return WatchlistResponse(stock_codes=codes, message=f"已加入 {request.stock_code.strip()}")
     except HTTPException:
         raise

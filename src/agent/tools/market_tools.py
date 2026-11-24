@@ -5,6 +5,7 @@ Market tools — wraps DataFetcherManager market-level methods as agent tools.
 Tools:
 - get_market_indices: major market index data
 - get_sector_rankings: sector performance rankings
+- get_active_market_value: local A-share market-wide active market value
 """
 
 import logging
@@ -110,7 +111,42 @@ get_sector_rankings_tool = ToolDefinition(
 )
 
 
+def _handle_get_active_market_value() -> dict:
+    """Reuse the same frozen active market value context as market review."""
+    from src.services.market_series_context import build_amv_context, format_amv_context
+
+    context = build_amv_context()
+    if not context:
+        return {"status": "unavailable", "message": "本地暂无全市场活跃市值日线"}
+    return {
+        "status": "stale" if context["stale"] else "available",
+        "series": "A 股全市场活跃市值",
+        "unit": "亿元",
+        "as_of": context["as_of"],
+        "target": context["target"],
+        "close": context["close"],
+        "overview": format_amv_context(context),
+        "regime": context["regime"],
+        "trade_position": context["trade_position"],
+    }
+
+
+get_active_market_value_tool = ToolDefinition(
+    name="get_active_market_value",
+    description=(
+        "查询本项目指数看板的 A 股全市场活跃市值（AMV、活跃市值指数）及收盘数据日期、"
+        "多头/空头区间、持续交易日、新版 MA10 B/S 策略仓位和上次 S 的原因。"
+        "用户询问项目的活跃市值或其多空状态时调用；该序列是全市场指标，无需传入证券代码。"
+    ),
+    parameters=[],
+    handler=_handle_get_active_market_value,
+    category="market",
+    policy=ToolPolicy.declared(read_only=True, side_effects=["db_read"], permissions=["market_data:read"]),
+)
+
+
 ALL_MARKET_TOOLS = [
     get_market_indices_tool,
+    get_active_market_value_tool,
     get_sector_rankings_tool,
 ]

@@ -216,6 +216,8 @@ class AlertWorker:
         target_expansion_cache = {} if read_only else None
 
         for row in self.service.repo.list_enabled_rules(limit=ALERT_WORKER_RULE_LIMIT):
+            if row.source == "watchlist":
+                continue
             try:
                 cooldown_policy = self.service._load_json(row.cooldown_policy, default=None)
                 for payload in self.service.build_runtime_payloads(

@@ -9,7 +9,9 @@
 2. 提供 GET /api/v1/history/{query_id} 历史详情查询接口
 """
 
+import copy
 import logging
+from datetime import date
 from typing import Any, Mapping, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Depends, Body
@@ -72,7 +74,10 @@ router = APIRouter()
 _DELETE_BY_CODE_BATCH_SIZE = 10_000
 
 
-def _history_share_image_payload(result: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
+def _history_share_image_payload(
+    result: Mapping[str, Any],
+    db_manager: Optional[DatabaseManager] = None,
+) -> Optional[Mapping[str, Any]]:
     """Return the exact persisted payload used by the deterministic poster."""
 
     if result.get("report_type") == "market_review":
@@ -80,7 +85,26 @@ def _history_share_image_payload(result: Mapping[str, Any]) -> Optional[Mapping[
         if isinstance(context_snapshot, Mapping):
             market_payload = context_snapshot.get("market_review_payload")
             if isinstance(market_payload, Mapping):
-                return market_payload
+                payload = copy.deepcopy(dict(market_payload))
+                amv_context = payload.get("amv_context")
+                if (
+                    db_manager is not None
+                    and isinstance(amv_context, dict)
+                    and amv_context.get("as_of")
+                    and amv_context.get("change_pct") is None
+                ):
+                    # Older reports predate the persisted daily-change field.
+                    # Reconstruct it only from the exact same frozen AMV bar date.
+                    from src.services.index_board_service import IndexBoardService
+
+                    board = IndexBoardService(db_manager).read(
+                        "amv",
+                        window="1y",
+                        as_of=date.fromisoformat(str(amv_context["as_of"])),
+                    )
+                    if board.get("coverage_end") == amv_context["as_of"]:
+                        amv_context["change_pct"] = board.get("change_pct")
+                return payload
 
     raw_result = result.get("raw_result")
     return raw_result if isinstance(raw_result, Mapping) else None
@@ -870,7 +894,7 @@ def get_history_share_image_html(
     try:
         html = build_share_image_html(
             markdown_content,
-            structured_payload=_history_share_image_payload(result),
+            structured_payload=_history_share_image_payload(result, db_manager),
             branding=_history_share_image_branding(config),
         )
     except Exception as exc:
@@ -915,7 +939,7 @@ def get_history_share_image(
     image_bytes = markdown_to_image(
         markdown_content,
         max_chars=getattr(config, "markdown_to_image_max_chars", 15000),
-        structured_payload=_history_share_image_payload(result),
+        structured_payload=_history_share_image_payload(result, db_manager),
     )
     if image_bytes is None:
         engine = getattr(config, "md2img_engine", "wkhtmltoimage")

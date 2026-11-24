@@ -1,0 +1,348 @@
+"""Local factor evidence for stock diagnosis, with explicit rule coverage."""
+from math import isfinite
+from operator import ge, gt, le, lt
+
+import pandas as pd
+
+from src.services.index_board_service import aggregate_bars
+from src.services.market_series_indicators import calculate_indicators
+from src.services.watchlist_observation_service import WatchlistObservationService
+
+
+_COMPARISONS = {"<": lt, ">": gt, "<=": le, ">=": ge}
+
+
+def _factor(name, actual=None, operator=None, threshold=None, reason=None, *, disabled=False):
+    if disabled:
+        state = "disabled"
+    elif reason:
+        state = "unverified"
+    elif actual is None or threshold is None:
+        state = "insufficient"
+    else:
+        passed = _COMPARISONS[operator](actual, threshold)
+        state = "passed" if passed else "failed"
+    return {"name": name, "actual": actual, "operator": operator, "threshold": threshold,
+            "status": state, "reason": reason}
+
+
+def _rule(name, factors, period="daily"):
+    states = {factor["status"] for factor in factors}
+    if "failed" in states:
+        status = "unmatched"
+    elif "insufficient" in states:
+        status = "insufficient"
+    elif "unverified" in states:
+        status = "unverified"
+    else:
+        status = "matched"
+    return {"name": name, "period": period, "status": status, "factors": factors}
+
+
+def _unknown(name, reason):
+    return _factor(name, reason=reason)
+
+
+def _latest(series, offset=1):
+    if len(series) < offset:
+        return None
+    value = float(series.iloc[-offset])
+    return value if isfinite(value) else None
+
+
+def _b1_inputs(bars, lines):
+    frame = pd.DataFrame(bars, columns=["close", "high", "low"])
+    close = frame["close"].astype(float)
+    low = frame["low"].rolling(9).min()
+    high = frame["high"].rolling(9).max()
+    rsv = ((close - low) / (high - low).where(high != low) * 100).fillna(50)
+    k = rsv.ewm(alpha=1 / 3, adjust=False).mean()
+    d = k.ewm(alpha=1 / 3, adjust=False).mean()
+    j_values = 3 * k - 2 * d
+    j, previous_j, earlier_j = (
+        _latest(j_values, offset) if len(bars) >= 8 + offset else None
+        for offset in (1, 2, 3)
+    )
+    dif = _latest(close.ewm(span=12, adjust=False).mean() - close.ewm(span=26, adjust=False).mean())
+    ma20 = close.rolling(20).mean()
+    line = lines[-1] if lines else {}
+    long = line.get("yellow")
+    return (j, dif if len(bars) >= 26 else None, line.get("white"), long,
+            _latest(close), _latest(ma20), _latest(ma20, 2), previous_j, earlier_j)
+
+
+def _b1_volume_factor(bars, threshold=2.40):
+    window = bars[-30:]
+    factor = _factor("高低量结构", operator=">=", threshold=threshold)
+    volumes = [bar.get("volume") for bar in window]
+    if len(volumes) < 30 or any(value is None or not isfinite(value) or value < 0 for value in volumes):
+        return {**factor, "reason": "需要最近 30 根所选周期 K 线的有效成交量"}
+    volumes.sort()
+    high_avg = sum(volumes[-3:]) / 3
+    low_avg = sum(volumes[:3]) / 3
+    if low_avg == 0:
+        return {**factor, "reason": "最低三笔平均量为零，无法计算量比"}
+    return {
+        **_factor("高低量结构", high_avg / low_avg, ">=", threshold),
+        "top3_avg": high_avg,
+        "low3_avg": low_avg,
+        "window": 30,
+    }
+
+
+def _b1(inputs, volume_factor, name, j_threshold, period="daily"):
+    j, dif, short, long, close, ma20, previous_ma20, _, _ = inputs
+    factors = [
+        _factor("KDJ J 值", j, "<", j_threshold),
+        _factor("MACD DIF", dif, ">", 0),
+        volume_factor,
+        _factor("趋势确认（短线 > 长线）", short, ">", long),
+        _factor("收盘在多空线上方", close, ">", long, disabled=period == "daily"),
+        _factor("斜率过滤", disabled=True),
+        _factor("MA20 向上", ma20, ">", previous_ma20),
+    ]
+    return _rule(name, factors, period)
+
+
+def _red_brick_rule(bars, lines, change):
+    latest = lines[-1] if lines else {}
+    previous = lines[-2] if len(lines) >= 2 else {}
+    current_start = latest.get("brick_previous")
+    previous_start = previous.get("brick_previous")
+    ready = current_start is not None and previous_start is not None
+    reversal = None
+    ratio = None
+    transition = None
+    heights = None
+    if ready:
+        previous_height = abs(previous["brick"] - previous_start)
+        current_height = abs(latest["brick"] - current_start)
+        reversal = int(previous["brick_direction"] < 0 and latest["brick_direction"] > 0)
+        colors = {-1: "绿砖", 0: "平砖", 1: "红砖"}
+        transition = (
+            f'前一根{colors[previous["brick_direction"]]} {previous_start:.3f} → {previous["brick"]:.3f}'
+            f' · 当日{colors[latest["brick_direction"]]} {current_start:.3f} → {latest["brick"]:.3f}'
+        )
+        if previous_height > 0:
+            ratio = current_height / previous_height
+        heights = f"当日砖高 {current_height:.3f} · 前一根砖高 {previous_height:.3f}"
+
+    return _rule("形态红砖", [
+        _factor("历史窗口", len(bars) if bars else None, ">=", 144),
+        _factor("站上多空线", bars[-1]["close"] if bars else None, ">", latest.get("yellow")),
+        _factor("砖形数据可用", len(lines) if ready else None, ">=", 3),
+        {**_factor("砖型反转（绿转红）", reversal, ">=", 1), "evidence": transition},
+        {**_factor("红砖强度", ratio, ">=", 2 / 3), "evidence": heights},
+        _factor("K线涨幅约束（%）", change, "<=", 5),
+    ])
+
+
+_SIGNAL_GROUPS = {
+    "B1": ("规则B1", "规则B1宽松版"),
+    "B2": ("规则B2",),
+    "B3": ("规则B3",),
+}
+
+
+def _b2_rule(bars, inputs, change):
+    j, _, short, long, _, _, _, previous_j, earlier_j = inputs
+    turn = _factor("J拐头（昨日低点）")
+    if j is not None and previous_j is not None and earlier_j is not None:
+        turn.update(
+            status="passed" if previous_j < earlier_j and j > previous_j else "failed",
+            evidence=f"前两日 J {earlier_j:.2f} · 前一日 J {previous_j:.2f} · 当日 J {j:.2f}",
+        )
+
+    volume = _factor("量能放大")
+    volumes = [bar.get("volume") for bar in bars[-5:]]
+    if len(volumes) == 5 and all(value is not None and isfinite(value) and value >= 0 for value in volumes):
+        average = sum(volumes) / 5
+        if average > 0:
+            volume = _factor("量能放大", volumes[-1], ">", average)
+            volume["evidence"] = f"当日量 {volumes[-1]:,.0f} · 五根均量 {average:,.0f} · 比值 {volumes[-1] / average:.2f}"
+
+    wick = _factor("上影线／实体", operator="<=", threshold=0.5)
+    if bars:
+        latest = bars[-1]
+        upper = max(0, latest["high"] - max(latest["open"], latest["close"]))
+        body = abs(latest["close"] - latest["open"])
+        wick["evidence"] = f"上影线 {upper:.3f} · 实体 {body:.3f}"
+        if body > 0:
+            wick.update(_factor("上影线／实体", round(upper / body, 10), "<=", 0.5))
+        else:
+            wick.update(status="failed", reason="实体为零，不能通过上影线约束")
+
+    return _rule("规则B2", [
+        _factor("短线 > 长线", short, ">", long),
+        turn,
+        _factor("涨幅（%）", change, ">", 4),
+        volume,
+        wick,
+    ])
+
+
+def _daily_signal_rules(bars, lines, change):
+    inputs = _b1_inputs(bars, lines)
+    volume_factor = _b1_volume_factor(bars)
+    return {
+        "规则B1": _b1(inputs, volume_factor, "规则B1", 13),
+        "规则B1宽松版": _b1(inputs, volume_factor, "规则B1宽松版", 20),
+        "规则B2": _b2_rule(bars, inputs, change),
+        "规则B3": _rule("规则B3", [_unknown("策略条件", "原站当前未展示逐项规则")]),
+    }
+
+
+def _signal_history(bars, lines, latest_rules, evaluate=_daily_signal_rules):
+    pending = {
+        name for name, rule in latest_rules.items()
+        if any(factor["status"] == "unverified" for factor in rule["factors"])
+    }
+    groups = [
+        {"id": key, "pending": [name for name in names if name in pending]}
+        for key, names in _SIGNAL_GROUPS.items()
+    ]
+    enabled = {name for names in _SIGNAL_GROUPS.values() for name in names if name not in pending}
+    markers = []
+    if not enabled:
+        return {"groups": groups, "markers": markers}
+
+    for index, bar in enumerate(bars):
+        if index == len(bars) - 1:
+            rules = latest_rules
+        else:
+            change = bar.get("change_pct")
+            rules = evaluate(bars[:index + 1], lines[:index + 1], change)
+        for key, names in _SIGNAL_GROUPS.items():
+            matched = [name for name in names if name in enabled and rules[name]["status"] == "matched"]
+            if matched:
+                markers.append({"date": bar["date"], "group": key, "rules": matched})
+    return {"groups": groups, "markers": markers}
+
+
+def _s1_markers(bars):
+    """Experimental close-based S1 using a trailing window without round resets."""
+    markers = []
+    for index, bar in enumerate(bars):
+        volume = bar.get("volume")
+        if volume is None or not isfinite(volume) or bar["close"] >= bar["open"]:
+            continue
+        prior = [item.get("volume") for item in bars[max(0, index - 30):index]]
+        if not prior or any(value is None or not isfinite(value) for value in prior):
+            continue
+        maximum = max(prior)
+        if volume > maximum:
+            markers.append({
+                "date": bar["date"], "group": "S1", "rules": ["S1 最大量阴线"],
+                "volume": volume, "prior_max_volume": maximum, "lookback": len(prior),
+            })
+    return markers
+
+
+def _single_needle_rsv(bars, window):
+    if len(bars) < window:
+        return None
+    recent = bars[-window:]
+    low = min(bar["low"] for bar in recent)
+    highest_close = max(bar["close"] for bar in recent)
+    if highest_close <= low:
+        return None
+    return (recent[-1]["close"] - low) / (highest_close - low) * 100
+
+
+def _single_needle_rule(bars):
+    return _rule("单针", [
+        _factor("短期 RSV（3 根）", _single_needle_rsv(bars, 3), "<", 30),
+        _factor("长期 RSV（24 根）", _single_needle_rsv(bars, 24), ">=", 60),
+    ])
+
+
+def _tepu_breakout_factor(bars, change):
+    ratio = None
+    if len(bars) >= 6:
+        volumes = [bar.get("volume") for bar in bars[-6:]]
+        if all(value is not None and isfinite(value) and value >= 0 for value in volumes):
+            prior_average = sum(volumes[:-1]) / 5
+            if prior_average > 0:
+                ratio = volumes[-1] / prior_average
+
+    factor = _factor("放量突破平台（量比）", ratio, ">=", 1.20)
+    if factor["status"] == "passed":
+        factor.update(status="unverified", reason="量比已通过，平台突破与涨幅门槛待核实")
+    if change is not None:
+        factor["evidence"] = f"当日涨幅 {change:+.2f}%"
+    return factor
+
+
+def _weekly_b1(weekly, lines):
+    return _b1(_b1_inputs(weekly, lines), _b1_volume_factor(weekly), "周线B1", 13, "weekly")
+
+
+def evaluate_historical_rule(name, bars, lines, *, j_threshold=None, volume_ratio=None, touch_lines=()):
+    """Evaluate one rule on history truncated at its signal close."""
+    change = bars[-1].get("change_pct")
+    if name == "形态红砖":
+        return _red_brick_rule(bars, lines, change)
+    if name == "单针":
+        return _single_needle_rule(bars)
+    if name in {"规则B1", "规则B1宽松版", "周线B1"}:
+        period = "weekly" if name == "周线B1" else "daily"
+        if period == "weekly":
+            bars = aggregate_bars(bars, period)
+            lines = calculate_indicators(bars)
+        default_j = 20 if name == "规则B1宽松版" else 13
+        result = _b1(
+            _b1_inputs(bars, lines), _b1_volume_factor(bars, 2.4 if volume_ratio is None else volume_ratio),
+            name, default_j if j_threshold is None else j_threshold, period,
+        )
+        if not touch_lines:
+            return result
+        factors = result["factors"]
+        for key, label in touch_lines:
+            level = lines[-1].get(key)
+            hit = int(bars[-1]["low"] <= level <= bars[-1]["high"]) if level is not None else None
+            factors.append(_factor(label, hit, ">=", 1))
+        return _rule(name, factors, period)
+    return _daily_signal_rules(bars, lines, change)[name]
+
+
+class StockDiagnosisService:
+    def __init__(self, observations=None):
+        self.observations = observations or WatchlistObservationService()
+
+    def detail(self, code, period, as_of=None, *, include_signals=True):
+        detail = self.observations.detail(code, "daily", as_of=as_of)
+        daily = detail["bars"]
+        lines = detail["indicators"]
+        weekly = aggregate_bars(daily, "weekly")
+        line = lines[-1] if lines else {}
+        change = detail["change"]
+        short, long = line.get("white"), line.get("yellow")
+        signal_rules = _daily_signal_rules(daily, lines, change)
+        weekly_lines = calculate_indicators(weekly)
+        rules = [
+            _rule("MACD底部共振", [_unknown("策略条件", "原站当前未展示逐项规则")]),
+            _red_brick_rule(daily, lines, change),
+            _rule("底部暴力K", [_unknown("策略条件", "原站当前未展示逐项规则")]),
+            signal_rules["规则B1"],
+            _weekly_b1(weekly, weekly_lines),
+            signal_rules["规则B1宽松版"],
+            signal_rules["规则B2"],
+            signal_rules["规则B3"],
+            _rule("规则Tepu", [
+                _tepu_breakout_factor(daily, change),
+                _factor("平台整理时长（根日 K）", operator=">=", threshold=10,
+                        reason="按交易日 K 线计，平台起算点待核实"),
+                _unknown("突破短压", "短压计算与比较方式待核实"),
+                _factor("趋势确认", short, ">", long),
+            ]),
+            _single_needle_rule(daily),
+        ]
+        if period != "daily":
+            bars = weekly if period == "weekly" else aggregate_bars(daily, period)
+            detail.update(bars=bars, indicators=weekly_lines if period == "weekly" else calculate_indicators(bars))
+        signals = _signal_history(daily, lines, signal_rules) if period == "daily" and include_signals else None
+        if signals is not None:
+            signals["groups"].insert(0, {"id": "S1", "pending": []})
+            signals["markers"].extend(_s1_markers(daily))
+            signals["markers"].sort(key=lambda marker: marker["date"])
+        return {**detail, "period": period, "rules": rules, "signals": signals}

@@ -1,0 +1,151 @@
+"""Completed-session index refresh, shared by the API worker and market review."""
+import logging
+import threading
+from datetime import datetime, timedelta, timezone
+
+from src.config import get_config
+from src.core.trading_calendar import get_effective_trading_date
+from src.storage import DatabaseManager, IndexBoardUpdateState, StockDaily
+from sqlalchemy import select
+
+logger = logging.getLogger(__name__)
+FULL_MARKET_NOTIFICATION_STATE_KEY = "full_market_daily_notification"
+
+
+def _format_full_market_daily_message(result):
+    """Build the short Feishu completion notice for one completed session."""
+    elapsed = float(result.get("elapsed_seconds") or 0)
+    minutes, seconds = divmod(int(round(elapsed)), 60)
+    duration = f"{minutes} 分 {seconds} 秒" if minutes else f"{seconds} 秒"
+    return "\n".join([
+        "# 📊 全市场日线更新完成",
+        "",
+        f"- 交易日：{result.get('target') or '未知'}",
+        f"- 待更新：{int(result.get('total') or 0)} 只",
+        f"- 更新成功：{int(result.get('updated') or 0)} 只",
+        f"- 写入记录：{int(result.get('inserted') or 0)} 条",
+        f"- 更新失败：{int(result.get('failed') or 0)} 只",
+        f"- 耗时：{duration}",
+    ])
+
+
+def _notify_full_market_daily_completion(result, *, config, db=None):
+    """Send one Feishu completion notice per target trading session."""
+    if not getattr(config, "full_market_daily_notify_enabled", False):
+        return False
+    if result.get("status") != "completed" or not result.get("target"):
+        return False
+
+    target = datetime.fromisoformat(str(result["target"])).date()
+    db = db or DatabaseManager.get_instance()
+    with db.get_session() as session:
+        state = session.get(IndexBoardUpdateState, FULL_MARKET_NOTIFICATION_STATE_KEY)
+        if state and state.completed_target and state.completed_target >= target:
+            return False
+
+    from src.notification import NotificationChannel, NotificationService
+
+    notifier = NotificationService()
+    if NotificationChannel.FEISHU not in notifier.get_available_channels():
+        logger.warning("Full-market daily completion notice skipped: Feishu channel unavailable")
+        return False
+    if not notifier.send_to_feishu(_format_full_market_daily_message(result)):
+        logger.warning("Full-market daily completion notice failed target=%s", target)
+        return False
+
+    def mark_sent(session):
+        state = session.get(IndexBoardUpdateState, FULL_MARKET_NOTIFICATION_STATE_KEY)
+        state = state or IndexBoardUpdateState(key=FULL_MARKET_NOTIFICATION_STATE_KEY)
+        state.completed_target = target
+        state.last_attempt = datetime.now(timezone.utc).replace(tzinfo=None)
+        state.error = None
+        session.add(state)
+
+    db._run_write_transaction("record full-market daily notification", mark_sent)
+    logger.info("Full-market daily completion notice sent target=%s", target)
+    return True
+
+
+def ensure_indices_current(db=None, *, target=None, force=False):
+    from src.services.index_board_service import CATALOG, IndexBoardService
+    db = db or DatabaseManager.get_instance()
+    service = IndexBoardService(db)
+    target = target or get_effective_trading_date('cn')
+    outcomes = {}
+    for key, (code, _) in CATALOG.items():
+        if code is None:
+            continue
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        def claim(session):
+            state = session.get(IndexBoardUpdateState, key)
+            has_target = session.scalar(select(StockDaily.id).where(StockDaily.code == code, StockDaily.date == target).limit(1)) is not None
+            if not force and state:
+                if state.completed_target and state.completed_target >= target and has_target:
+                    return {'status': 'current', 'target': str(target)}
+                if state.last_attempt and now - state.last_attempt < timedelta(minutes=30):
+                    return {'status': 'retry_later', 'target': str(target), 'error': state.error}
+            state = state or IndexBoardUpdateState(key=key)
+            state.last_attempt = now
+            session.add(state)
+            return None
+        skipped = db._run_write_transaction('claim index refresh attempt', claim)
+        if skipped:
+            outcomes[key] = skipped
+            continue
+        error = None
+        try:
+            refreshed = service.refresh(key, completed_target=target)
+            # A non-empty response isn't sufficient: the completed target session must exist.
+            available = bool(refreshed.get('target_returned') and db.get_data_range(code, target, target))
+            if not available:
+                error = '数据源尚未覆盖目标交易日'
+        except Exception as exc:
+            available = False
+            error = str(exc)[:300]
+            logger.warning('Index board update failed key=%s error_type=%s', key, type(exc).__name__)
+        def finish(session):
+            state = session.get(IndexBoardUpdateState, key)
+            if available:
+                state.completed_target = target
+            state.error = error
+        db._run_write_transaction('record index refresh outcome', finish)
+        outcomes[key] = {'status': 'updated' if available else 'stale', 'target': str(target), 'error': error}
+    return outcomes
+
+
+class IndexBoardUpdateWorker:
+    """Refresh completed-session indices, then the local full-market daily ledger."""
+    def __init__(self, config_provider=get_config):
+        self.config_provider = config_provider
+        self.stopped = threading.Event()
+        self.thread = None
+
+    def run_once(self):
+        config = self.config_provider()
+        outcomes = {}
+        if getattr(config, 'index_board_auto_update_enabled', False):
+            outcomes['indices'] = ensure_indices_current()
+        if getattr(config, 'full_market_daily_auto_update_enabled', False):
+            from src.services.full_market_daily_updates import ensure_full_market_daily_current
+
+            outcomes['full_market_daily'] = ensure_full_market_daily_current()
+            _notify_full_market_daily_completion(
+                outcomes['full_market_daily'], config=config,
+            )
+        return outcomes
+
+    def start(self):
+        def loop():
+            while not self.stopped.is_set():
+                try:
+                    self.run_once()
+                except Exception:
+                    logger.exception('Index board update check failed')
+                self.stopped.wait(60)
+        self.thread = threading.Thread(target=loop, name='index-board-update', daemon=True)
+        self.thread.start()
+
+    def stop(self):
+        self.stopped.set()
+        if self.thread:
+            self.thread.join(timeout=1)

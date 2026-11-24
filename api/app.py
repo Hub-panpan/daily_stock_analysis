@@ -289,6 +289,16 @@ async def app_lifespan(app: FastAPI):
     app.state.system_config_service = SystemConfigService(
         runtime_scheduler=app.state.runtime_scheduler_service,
     )
+    from src.config import get_config
+    from src.services.index_board_updates import IndexBoardUpdateWorker
+    index_board_worker = IndexBoardUpdateWorker()
+    update_config = get_config()
+    if runtime_owns_schedule and not runtime_suppress_start and (
+        getattr(update_config, 'index_board_auto_update_enabled', False)
+        or getattr(update_config, 'full_market_daily_auto_update_enabled', False)
+    ):
+        index_board_worker.start()
+    app.state.index_board_worker = index_board_worker
     _schedule_stock_index_background_refresh(app, "startup")
     # 名称解析器的 AkShare 缓存预热：命中磁盘缓存则零网络加载，否则发起
     # 后台单飞拉取。把冷启动等待从首个用户请求挪到进程启动窗口。
@@ -305,6 +315,9 @@ async def app_lifespan(app: FastAPI):
                 await refresh_task
         if hasattr(app.state, "system_config_service"):
             delattr(app.state, "system_config_service")
+        index_board_worker = getattr(app.state, "index_board_worker", None)
+        if index_board_worker is not None:
+            index_board_worker.stop()
         runtime_scheduler = getattr(app.state, "runtime_scheduler_service", None)
         if runtime_scheduler is not None:
             runtime_scheduler.stop()

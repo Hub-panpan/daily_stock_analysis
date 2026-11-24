@@ -2161,6 +2161,14 @@ def main(argv: Optional[List[str]] = None) -> int:
                     )
 
             background_tasks = []
+            if (
+                getattr(config, 'index_board_auto_update_enabled', False)
+                or getattr(config, 'full_market_daily_auto_update_enabled', False)
+            ):
+                from src.services.index_board_updates import IndexBoardUpdateWorker
+                index_board_worker = IndexBoardUpdateWorker(config_provider=_reload_runtime_config)
+                background_tasks.append({"task": index_board_worker.run_once, "interval_seconds": 60,
+                                         "run_immediately": True, "name": "index_board_update"})
             if getattr(config, 'agent_event_monitor_enabled', False):
                 from src.services.alert_worker import AlertWorker
 

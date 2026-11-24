@@ -9,6 +9,8 @@ otherwise Yahoo Finance returns 404 and the daily-data chain breaks.
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pandas as pd
+
 from data_provider.yfinance_fetcher import YfinanceFetcher
 
 
@@ -133,3 +135,13 @@ class TestETFAndSuffixUnchanged:
 
     def test_with_ss_suffix(self) -> None:
         assert YfinanceFetcher()._convert_stock_code("600519.SS") == "600519.SS"
+
+
+@patch("yfinance.download")
+def test_hk_daily_request_includes_target_date(download):
+    download.return_value = pd.DataFrame({"Close": [27.64]})
+
+    YfinanceFetcher()._fetch_raw_data("HK01810", "2026-11-01", "2026-11-20")
+
+    assert download.call_args.kwargs["tickers"] == "1810.HK"
+    assert download.call_args.kwargs["end"] == "2026-11-21"

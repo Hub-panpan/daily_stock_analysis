@@ -248,6 +248,14 @@ class MarketPoster:
     catalysts: list[str] = field(default_factory=list)
     plan: list[str] = field(default_factory=list)
     risks: list[str] = field(default_factory=list)
+    amv_state: str = ""
+    amv_days: str = ""
+    amv_position: str = ""
+    amv_sentiment: str = ""
+    amv_change: str = ""
+    amv_change_tone: str = ""
+    amv_last_signal: str = ""
+    amv_detail: str = ""
 
 
 @dataclass
@@ -1608,7 +1616,10 @@ def _market_data_from_payload(
         poster.title = payload_title
     poster.report_date = _clean_value(payload.get("date"), limit=18) or poster.report_date
     color_scheme = str(payload.get("color_scheme") or "").strip().lower()
-    if color_scheme == "red_up":
+    is_cn = str(payload.get("region") or "").strip().lower() == "cn" or isinstance(
+        payload.get("amv_context"), Mapping
+    )
+    if is_cn or color_scheme == "red_up":
         positive_tone = "red"
     elif color_scheme == "green_up":
         positive_tone = "green"
@@ -1622,10 +1633,18 @@ def _market_data_from_payload(
     negative_tone = _opposite_color(positive_tone)
 
     light = payload.get("market_light")
+    amv = payload.get("amv_context")
+    has_amv = isinstance(amv, Mapping) and bool(amv.get("as_of"))
+    if has_amv:
+        # The active-market regime is the A-share primary state. Do not let a
+        # legacy Markdown market-light score restore a contradictory hero card.
+        poster.score = ""
+        poster.signal = ""
+        poster.temperature = ""
     if isinstance(light, Mapping):
-        if _market_light_overlay_allowed(light) and light.get("score") is not None:
+        if not has_amv and _market_light_overlay_allowed(light) and light.get("score") is not None:
             poster.score = _number_text(light.get("score"))
-        if _market_light_overlay_allowed(light):
+        if not has_amv and _market_light_overlay_allowed(light):
             poster.temperature = _clean_value(light.get("temperature_label"), limit=12) or poster.temperature
             poster.signal = (
                 _clean_value(light.get("label"), limit=12)
@@ -1653,6 +1672,63 @@ def _market_data_from_payload(
                         numeric_score = 0
                     tone = "positive" if numeric_score >= 70 else "warning" if numeric_score >= 50 else "negative"
                     poster.dimensions.append((label, f"{score}/100", tone))
+        elif has_amv and _market_light_overlay_allowed(light) and light.get("score") is not None:
+            score = _number_text(light.get("score"))
+            poster.amv_sentiment = f"短线情绪 {score}/100"
+
+    if has_amv:
+        regime = amv.get("regime") if isinstance(amv.get("regime"), Mapping) else {}
+        trade_position = (
+            amv.get("trade_position")
+            if isinstance(amv.get("trade_position"), Mapping)
+            else {}
+        )
+        indicator = amv.get("indicator") if isinstance(amv.get("indicator"), Mapping) else {}
+        is_long = regime.get("kind") == 1
+        poster.amv_state = "多头区间" if is_long else "空头区间"
+        days = regime.get("days")
+        poster.amv_days = f"连续 {days} 天" if days is not None else ""
+        poster.amv_position = "B/S 持仓" if trade_position.get("holding") else "B/S 空仓"
+        change_pct = amv.get("change_pct")
+        if change_pct is not None:
+            try:
+                numeric_change = float(change_pct)
+                poster.amv_change = f"最新涨跌幅 {numeric_change:+.2f}%"
+                poster.amv_change_tone = "up" if numeric_change >= 0 else "down"
+            except (TypeError, ValueError):
+                pass
+        last_signal = trade_position.get("last_signal")
+        if isinstance(last_signal, Mapping):
+            kind = "B" if last_signal.get("kind") == 1 else "S"
+            reasons = last_signal.get("reasons") or []
+            reason_labels = {
+                "daily_drop": "单日跌幅达到 2.3%",
+                "below_ma10": "收盘跌破 MA10",
+                "daily_rise": "单日涨幅达到 4.0%",
+                "two_day_rise": "两日涨幅合计达到 4.0%",
+            }
+            reason = " / ".join(reason_labels.get(str(item), str(item)) for item in reasons)
+            poster.amv_last_signal = f"上次 {kind}：{last_signal.get('date') or '-'}"
+            if reason:
+                poster.amv_last_signal += f"，{reason}"
+        white = _number_text(indicator.get("white"))
+        yellow = _number_text(indicator.get("yellow"))
+        brick_direction = indicator.get("brick_direction")
+        details = []
+        if white and yellow:
+            details.append(f"白线 {white} / 黄线 {yellow}")
+        if brick_direction is not None:
+            details.append("砖形上升" if float(brick_direction) > 0 else "砖形下降")
+        poster.amv_detail = " · ".join(details)
+
+        plan_section = _section(markdown_text, "明日交易计划", "tomorrow's trading plan")
+        position_match = re.search(
+            r"规则[^账户\n]{0,8}账户[^\n。；;]*?(?:0%|空仓).*?主观[^\n。；;]*?([0-9]+%\s*[—～~-]\s*[0-9]+%)",
+            plan_section,
+            re.IGNORECASE | re.DOTALL,
+        )
+        if position_match:
+            poster.plan.insert(0, f"规则账户 0% · 主观账户 {position_match.group(1)}")
 
     indices = payload.get("indices")
     if isinstance(indices, list):
@@ -1873,6 +1949,26 @@ def _stock_body(data: StockPoster, fallback_html: str) -> str:
 
 def _market_body(data: MarketPoster, fallback_html: str, markdown_text: str) -> str:
     language = data.language
+    amv = ""
+    if data.amv_state:
+        state_class = "long" if "多头" in data.amv_state else "short"
+        detail_parts = "".join(
+            f"<p>{_escape(value)}</p>"
+            for value in (data.amv_last_signal, data.amv_detail)
+            if value
+        )
+        amv = (
+            f'<section class="amv-state {state_class}">'
+            '<div class="amv-state-main"><span>市场活跃情绪</span>'
+            f'<strong>{_escape(data.amv_state)}</strong><small>{_escape(data.amv_days)}</small>'
+            f'<em class="{_escape(data.amv_change_tone)}">{_escape(data.amv_change or "最新涨跌幅 --")}</em></div>'
+            '<div class="amv-badges">'
+            f'<div class="amv-position">{_escape(data.amv_position)}</div>'
+            f'<div class="amv-position sentiment">{_escape(data.amv_sentiment)}</div>'
+            '</div>'
+            f'<div class="amv-details">{detail_parts}</div>'
+            '</section>'
+        )
     signal = ""
     if data.score:
         signal = (
@@ -1947,10 +2043,10 @@ def _market_body(data: MarketPoster, fallback_html: str, markdown_text: str) -> 
     ) if data.catalysts else ""
     plan = _section_html(_poster_text(language, "strategy"), "✓", _list_html(data.plan), "strategy-strip") if data.plan else ""
     risks = _section_html(_poster_text(language, "risks"), "!", _list_html(data.risks), "risk-strip") if data.risks else ""
-    structured = any((signal, indices, breadth, dimensions, sector_dual, detail_dual, catalysts, plan, risks))
+    structured = any((amv, signal, indices, breadth, dimensions, sector_dual, detail_dual, catalysts, plan, risks))
     keep_fallback = not structured or _should_keep_market_fallback(markdown_text, data)
     fallback = f'<section class="report-fallback"><article class="report-content">{fallback_html}</article></section>' if keep_fallback else ""
-    return f"{signal}{indices}{breadth}{dimensions}{sector_dual}{detail_dual}{catalysts}{plan}{risks}{fallback}"
+    return f"{amv}{signal}{indices}{breadth}{dimensions}{sector_dual}{detail_dual}{catalysts}{plan}{risks}{fallback}"
 
 
 def _generic_body(report_html: str) -> str:
@@ -2154,6 +2250,7 @@ def build_share_image_html(
     .watch-grid{{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px}} .watch-card{{min-height:78px;padding:12px 16px;border:1px solid #d2deef;border-left:4px solid #1768e8;border-radius:13px;background:linear-gradient(145deg,#f7faff,#fff)}} .watch-card.warning{{border-left-color:#f59e0b}} .watch-card.secondary{{border-left-color:#6d5dfc}} .watch-card span{{display:block;color:#52647f;font-size:16px;font-weight:750}} .watch-card p{{margin:4px 0 0;color:#152a4d;font-size:18px;font-weight:650;line-height:1.35}} .two-column {{ display:table; width:100%; border-spacing:12px 0; table-layout:fixed; }} .insight {{ display:table-cell; width:50%; padding:15px 20px; border:1px solid #d5e1f0; border-radius:15px; background:#fff; vertical-align:top; }} .insight.positive{{background:linear-gradient(145deg,#f1fff7,#fff)}} .insight.negative{{background:linear-gradient(145deg,#fff4f4,#fff)}} .insight h3{{margin:0 0 6px;color:#0a9c58;font-size:23px}} .insight.negative h3{{color:#ed343d}} .insight ul{{font-size:19px}} ul{{margin:4px 0;padding-left:25px}} li{{margin:5px 0}}
     .position-box {{ overflow:hidden; border:1px solid #d5e1f0; border-radius:15px; background:#fff; }} .position-row {{ display:table; width:100%; padding:10px 18px; border-bottom:1px solid #e5ecf5; }} .position-row:last-child{{border:0}} .position-row .pill,.position-row p{{display:table-cell;vertical-align:middle}} .position-row .pill{{width:92px;padding:5px 10px;border-radius:8px;color:#fff;text-align:center;font-size:18px;font-weight:750;background:#357dea}} .position-row .pill.warning{{background:#f2a20c}} .position-row .pill.positive{{background:#13a365}} .position-row .pill.negative{{background:#eb3e47}} .position-row p{{margin:0;padding-left:16px}}
     .market-signal {{ display:table; width:calc(100% - 20px); min-height:154px; margin:0 10px 24px; padding:20px 27px; border:1px solid #bfd4f4; border-radius:22px; background:linear-gradient(135deg,#fff 0%,#f1f7ff 58%,#ecfff6 100%); box-shadow:0 12px 34px rgba(18,71,153,.08); table-layout:fixed; }} .signal-main,.market-label,.signal-guidance{{display:table-cell;vertical-align:middle}} .signal-main{{width:25%}} .market-signal span{{display:block;font-weight:750}} .market-signal strong{{color:#1768e8;font-size:74px;line-height:1.05}} .market-signal small{{font-size:30px}} .market-label{{width:19%;padding:9px 12px;border:1px solid #23ad69;border-radius:10px;color:#0d9958;text-align:center;font-size:23px;font-weight:800;background:#f1fff7}} .signal-guidance{{width:56%;padding-left:28px;color:#233653}} .signal-guidance span{{color:#1768e8;font-size:18px;letter-spacing:1px}} .signal-guidance p{{margin:6px 0 0;font-size:23px;font-weight:700;line-height:1.45}}
+    .amv-state {{ display:grid; grid-template-columns:.86fr .92fr 1.22fr; align-items:center; width:calc(100% - 20px); min-height:154px; margin:0 10px 24px; padding:20px 26px; border:1px solid #ffc2c5; border-radius:22px; color:#6f1720; background:linear-gradient(135deg,#fff8f8,#fff0f1 58%,#fffafa); box-shadow:0 12px 32px rgba(208,43,55,.08); }} .amv-state.long{{border-color:#9ddcbd;color:#075f3d;background:linear-gradient(135deg,#f6fff9,#eafff2 58%,#fbfffc)}} .amv-state-main span{{display:block;color:#7b879c;font-size:18px;font-weight:750;letter-spacing:1px}} .amv-state-main strong{{display:block;margin-top:4px;color:#dc3440;font-size:39px;line-height:1.15}} .amv-state.long .amv-state-main strong{{color:#0a9c58}} .amv-state-main small{{display:block;margin-top:4px;font-size:18px;font-weight:750}} .amv-state-main em{{display:block;margin-top:5px;color:#45556f;font-size:17px;font-style:normal;font-weight:800}} .amv-state-main em.up{{color:#ed3f36}} .amv-state-main em.down{{color:#0a9c58}} .amv-badges{{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;padding:0 15px}} .amv-position{{min-height:72px;padding:10px 8px;border:1px solid currentColor;border-radius:12px;text-align:center;font-size:21px;font-weight:850;background:rgba(255,255,255,.68);display:flex;align-items:center;justify-content:center}} .amv-position.sentiment{{color:#1768e8;border-color:#7cabf2}} .amv-details{{padding-left:20px;border-left:1px solid rgba(126,50,57,.18)}} .amv-details p{{margin:4px 0;color:#31425d;font-size:17px;font-weight:650;line-height:1.45}}
     .index-grid {{ display:table; width:100%; margin:0 0 24px; border-spacing:10px 0; table-layout:fixed; }} .index-card{{display:table-cell;padding:16px 18px;border:1px solid #d0dced;border-radius:18px;background:linear-gradient(160deg,#fff,#f6f9ff);box-shadow:0 8px 22px rgba(25,78,153,.05)}} .index-card span,.index-card small{{display:block}} .index-card span{{font-weight:750}} .index-card strong{{display:block;margin:8px 0 0;font-size:35px}} .index-card strong.red{{color:#ed3f36}} .index-card strong.green{{color:#0a9c58}} .index-card small{{color:#3d506f;font-size:19px}}
     .breadth-grid .metric{{background:linear-gradient(160deg,#fff,#f7faff)}} .breadth-grid .metric strong{{font-size:29px}} .dimension-grid .metric{{height:94px;background:linear-gradient(145deg,#f7faff,#fff)}} .dimension-grid .metric strong{{font-size:33px}} .market-two-column{{display:table;width:calc(100% - 20px);margin:0 10px 24px;border-spacing:8px 0;table-layout:fixed}} .market-left,.market-right{{display:table-cell;width:50%;vertical-align:top}} .market-two-column .poster-section{{min-height:238px;margin:0;padding:20px 22px;border:1px solid #d3dfef;border-radius:19px;background:linear-gradient(160deg,#fff,#f8fbff)}} .ranking-row{{display:table;width:100%;padding:13px 0;border-bottom:1px solid #e6edf6}} .ranking-row:last-child{{border:0}} .ranking-row>*{{display:table-cell;vertical-align:middle}} .ranking-row b{{width:44px;color:#fff;border-radius:9px;text-align:center;background:linear-gradient(135deg,#1677ff,#6a5cff)}} .ranking-row:nth-child(2) b{{background:linear-gradient(135deg,#ff8a00,#ffb020)}} .ranking-row:nth-child(3) b{{background:linear-gradient(135deg,#12a66a,#37c98a)}} .ranking-row span{{padding-left:13px;font-weight:700}} .ranking-row strong{{text-align:right}} .ranking-row strong.red{{color:#ed3f36}} .ranking-row strong.green{{color:#0a9c58}} .ranking-row.lagging b{{background:linear-gradient(135deg,#64748b,#94a3b8)}} .market-details .poster-section{{min-height:214px}} .focus-row,.fund-row{{display:table;width:100%;padding:10px 0;border-bottom:1px solid #e6edf6}} .focus-row:last-child,.fund-row:last-child{{border:0}} .focus-row b,.focus-row span,.fund-row span,.fund-row strong{{display:table-cell;vertical-align:middle}} .focus-row b{{width:66px;color:#fff;border-radius:8px;text-align:center;background:#1677ff}} .focus-row.avoid b{{background:#ef4444}} .focus-row span{{padding-left:14px;font-weight:700}} .fund-row span{{color:#52647f}} .fund-row strong{{text-align:right;color:#1768e8}} .fund-row.positive strong{{color:#0a9c58}} .fund-row.warning strong{{color:#f59e0b}} .strategy-strip{{padding:16px 22px;border:1px solid #cbdcf4;border-radius:17px;background:linear-gradient(90deg,#f6faff,#fff)}} .strategy-strip ul{{display:table;width:100%;padding-left:25px}} .strategy-strip li{{display:table-cell;width:33.33%;padding-right:20px;font-size:19px;vertical-align:top}}
     .risk-strip{{padding:16px 22px;border:1px solid #ffc5c5;border-radius:17px;background:linear-gradient(90deg,#fff3f3,#fffafa)}} .risk-strip h2{{color:#e7373f}} .risk-strip ul{{padding-left:0}} .risk-strip li{{display:inline-block;width:50%;padding:5px 24px 5px 0;vertical-align:top;font-size:19px;overflow-wrap:anywhere}}

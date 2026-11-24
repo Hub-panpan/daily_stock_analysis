@@ -285,6 +285,8 @@ class EastmoneyMCPService:
         self,
         query: str,
         days: int = 3,
+        *,
+        timeout: Optional[float] = None,
     ) -> Dict[str, Any]:
         """
         财经资讯搜索
@@ -292,6 +294,7 @@ class EastmoneyMCPService:
         Args:
             query: 搜索关键词，如 "贵州茅台最新公告"
             days: 搜索时间范围（天）
+            timeout: 本次请求超时秒数；未传时保持原有 60 秒默认值
 
         Returns:
             {
@@ -305,7 +308,7 @@ class EastmoneyMCPService:
             "days": days,
             "toolContext": self._make_tool_context(),
         }
-        resp = self._request(_URL_SEARCH_NEWS, body, timeout=60.0)
+        resp = self._request(_URL_SEARCH_NEWS, body, timeout=timeout or 60.0)
 
         # ── DEBUG: 打印原始返回 ──
         logger.debug("[MCP] search_news 原始返回 | query=%s | days=%d | resp=%s", query, days, resp)

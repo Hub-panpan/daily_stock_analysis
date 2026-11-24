@@ -122,6 +122,8 @@ class AlertService:
         row = self.repo.get_rule(rule_id)
         if row is None:
             raise AlertNotFoundError(f"Alert rule not found: {rule_id}")
+        if row.source == "watchlist":
+            raise AlertServiceError("请在自选观察池修改此规则")
         if not payload:
             raise AlertServiceError("No fields provided for update")
         self._validate_rule_update_payload(payload)

@@ -1,0 +1,48 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import IndexBoardPage from '../IndexBoardPage';
+import { indexBoardApi } from '../../api/indexBoard';
+const { chartProps } = vi.hoisted(() => ({ chartProps: vi.fn() }));
+vi.mock('../../components/index-board/IndexChart', () => ({ default: (props: unknown) => { chartProps(props); return <div data-testid="chart" />; } }));
+vi.mock('../../api/indexBoard', () => ({ indexBoardApi: { history: vi.fn(), refresh: vi.fn(), signals: vi.fn().mockResolvedValue([]), scanImports: vi.fn().mockResolvedValue([]), applyImport: vi.fn() } }));
+const history = { key: 'amv', name: '活跃市值', data: [{ date: '2026-11-20', open: 10, close: 11, high: 12, low: 9, volume: 100 }], latest: { close: 11 }, change_pct: 10, unit: '点', trade_signals: [{ date: '2026-11-20', kind: 0, reasons: ['below_ma10'] }] };
+describe('index board', () => {
+  it('shows MACD and KDJ by default and toggles each independently', async () => {
+    vi.mocked(indexBoardApi.history).mockResolvedValue(history as never);
+    render(<IndexBoardPage />);
+    await screen.findByTestId('chart');
+    expect(within(screen.getByRole('group', { name: '指数切换' })).getAllByRole('button').map(button => button.textContent)).toEqual(['活跃市值', '上证', '深证', '科创50', '创业板']);
+    expect(indexBoardApi.history).toHaveBeenCalledWith('amv', 'daily', '1y', expect.any(AbortSignal));
+    expect(screen.getByRole('button', { name: /^MACD$/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: /^KDJ$/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(chartProps.mock.lastCall?.[0].subs).toEqual(['volume', 'macd', 'kdj', 'brick']);
+    expect(chartProps.mock.lastCall?.[0].trend).toBe(false);
+    expect(chartProps.mock.lastCall?.[0].signals).toMatchObject([{ date: '2026-11-20', label: 'S', placement: 'above' }]);
+    fireEvent.click(screen.getByRole('button', { name: 'B / S（MA10）' }));
+    expect(chartProps.mock.lastCall?.[0].signals).toEqual([]);
+    expect(chartProps.mock.lastCall?.[0].regimes).toBe(true);
+    expect(chartProps.mock.lastCall?.[0].ma).toEqual([10]);
+    fireEvent.click(screen.getByRole('button', { name: 'MA20' }));
+    fireEvent.click(screen.getByRole('button', { name: 'MA10' }));
+    expect(chartProps.mock.lastCall?.[0].ma).toEqual([20]);
+    fireEvent.click(screen.getByRole('button', { name: 'MA60' }));
+    expect(chartProps.mock.lastCall?.[0].ma).toEqual([20, 60]);
+    fireEvent.click(screen.getByRole('button', { name: /^MACD$/ }));
+    expect(chartProps.mock.lastCall?.[0].subs).toEqual(['volume', 'kdj', 'brick']);
+  });
+  it('retains cached chart if remote refresh fails', async () => {
+    vi.mocked(indexBoardApi.history).mockResolvedValue(history as never);
+    vi.mocked(indexBoardApi.refresh).mockRejectedValue(new Error('offline'));
+    render(<IndexBoardPage />);
+    await screen.findByTestId('chart');
+    vi.mocked(indexBoardApi.history).mockResolvedValue({ ...history, key: 'sh', name: '上证指数' } as never);
+    fireEvent.click(screen.getByRole('button', { name: /^上证$/ }));
+    await screen.findByRole('heading', { name: /上证指数/ });
+    expect(chartProps.mock.lastCall?.[0]).toMatchObject({ ma: [], trend: true });
+    fireEvent.click(screen.getByRole('button', { name: 'MA10' }));
+    expect(chartProps.mock.lastCall?.[0].ma).toEqual([10]);
+    fireEvent.click(screen.getByRole('button', { name: '更新行情' }));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('保留本地行情'));
+    expect(screen.getByTestId('chart')).toBeInTheDocument();
+  });
+});

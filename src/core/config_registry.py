@@ -75,6 +75,9 @@ WEB_SETTINGS_HIDDEN_FROM_UI = {
     # when a tool runs; it is not a Web settings or model-input field.
     "FXMACRODATA_API_KEY",
     "DATABASE_PATH",
+    # Startup-only index worker and local filesystem import root; edit .env and restart.
+    "INDEX_BOARD_AUTO_UPDATE_ENABLED",
+    "MARKET_SERIES_IMPORT_DIR",
     "SQLITE_WAL_ENABLED",
     "SQLITE_BUSY_TIMEOUT_MS",
     "SQLITE_WRITE_RETRY_MAX",

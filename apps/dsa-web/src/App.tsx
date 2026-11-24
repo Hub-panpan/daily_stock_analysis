@@ -18,17 +18,19 @@ import { useAgentChatStore } from './stores/agentChatStore';
 import { resolveLoginRedirect } from './utils/loginRedirect';
 import './App.css';
 
+const WatchlistPage = lazy(() => import("./pages/WatchlistPage"));
+const IndexBoardPage = lazy(() => import('./pages/IndexBoardPage'));
 const HomePage = lazy(() => import('./pages/HomePage'));
-const BacktestPage = lazy(() => import('./pages/BacktestPage'));
+const BacktestPage = lazy(() => import('./pages/BacktestWorkspacePage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const LoginPage = lazy(() => import('./pages/LoginPage'));
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage'));
 const ChatPage = lazy(() => import('./pages/ChatPage'));
-const PortfolioPage = lazy(() => import('./pages/PortfolioPage'));
+const PortfolioPage = lazy(() => import('./pages/PortfolioWorkspacePage'));
 const DecisionSignalsPage = lazy(() => import('./pages/DecisionSignalsPage'));
 const AlertsPage = lazy(() => import('./pages/AlertsPage'));
 const TokenUsagePage = lazy(() => import('./pages/TokenUsagePage'));
-const StockScreeningPage = lazy(() => import('./pages/StockScreeningPage'));
+const ScreeningWorkspacePage = lazy(() => import('./pages/ScreeningWorkspacePage'));
 const DataCenterPage = lazy(() => import('./pages/DataCenterPage'));
 
 const AppContent: React.FC = () => {
@@ -89,10 +91,13 @@ const AppContent: React.FC = () => {
 
 const routeChildren = [
   { path: '/', element: <HomePage /> },
+  { path: '/watchlist', element: <WatchlistPage key="watchlist" /> },
+  { path: '/diagnose', element: <WatchlistPage key="diagnosis" diagnosis /> },
+  { path: '/indices', element: <IndexBoardPage /> },
   { path: '/chat', element: <ChatPage /> },
   { path: '/portfolio', element: <PortfolioPage /> },
   { path: '/decision-signals', element: <DecisionSignalsPage /> },
-  { path: '/screening', element: <StockScreeningPage /> },
+  { path: '/screening', element: <ScreeningWorkspacePage /> },
   { path: '/data', element: <DataCenterPage /> },
   { path: '/backtest', element: <BacktestPage /> },
   { path: '/alerts', element: <AlertsPage /> },

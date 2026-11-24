@@ -1,0 +1,164 @@
+"""Read shared watchlist history and maintain close-based observation alerts."""
+import json
+from datetime import datetime, time, timedelta
+from math import isfinite
+
+from sqlalchemy import or_, select
+
+from src.core.trading_calendar import get_effective_trading_date, get_market_for_stock
+from src.services.index_board_service import aggregate_bars
+from src.services.market_series_indicators import calculate_indicators
+from src.storage import AlertRuleRecord, AlertTriggerRecord, DatabaseManager, StockDaily, WatchlistObservation
+
+SOURCE = "watchlist"
+LEVELS = {"target": ("目标价", "above"), "stop": ("止损价", "below")}
+
+
+class WatchlistObservationService:
+    def __init__(self, db=None):
+        self.db = db or DatabaseManager.get_instance()
+
+    def identity(self, code):
+        return self.db._derive_canonical_id(code) or code.upper()
+
+    def _bars(self, session, code, target, days=None):
+        query = select(StockDaily).where(
+            or_(StockDaily.canonical_id == self.identity(code), StockDaily.code == code),
+            StockDaily.date <= target,
+        )
+        if days is not None:
+            query = query.where(StockDaily.date >= target - timedelta(days=days))
+        rows = session.scalars(query.order_by(StockDaily.date, StockDaily.updated_at, StockDaily.id))
+        unique = {row.date: row for row in rows}
+        return [row for row in unique.values() if row.close and row.close > 0 and isfinite(row.close)]
+
+    def _rules(self, session, code):
+        return {json.loads(r.parameters)["level"]: r for r in session.scalars(
+            select(AlertRuleRecord).where(AlertRuleRecord.source == SOURCE,
+                                         AlertRuleRecord.target == self.identity(code),
+                                         AlertRuleRecord.enabled.is_(True))
+        )}
+
+    @staticmethod
+    def _target(code):
+        return get_effective_trading_date(get_market_for_stock(code) or "cn")
+
+    def _summary(self, session, code, rows, target):
+        obs = session.get(WatchlistObservation, self.identity(code))
+        last = rows[-1] if rows else None
+        prev = rows[-2] if len(rows) > 1 else None
+        rules = {key: json.loads(rule.parameters) for key, rule in self._rules(session, code).items()}
+        ref = obs.reference_price if obs else None
+        return {
+            "code": code, "group": obs.group_name if obs else "", "note": obs.note if obs else "",
+            "reference_price": ref, "reference_date": obs.reference_date if obs else None,
+            "days": (target - obs.added_at.date()).days + 1 if obs and obs.added_at else None,
+            "date": last.date if last else None, "close": last.close if last else None,
+            "stale": not last or last.date < target,
+            "change": last.pct_chg if last and last.pct_chg is not None else (
+                (last.close / prev.close - 1) * 100 if prev and prev.data_source == last.data_source else None),
+            "performance": (last.close / ref - 1) * 100 if last and ref and last.data_source == obs.reference_source else None,
+            "target": rules.get("target", {}).get("price"), "stop": rules.get("stop", {}).get("price"),
+            "alerts": [key for key, params in rules.items() if params.get("active")],
+        }
+
+    def list(self, codes):
+        with self.db.get_session() as session:
+            return [self._summary(session, code, self._bars(session, code, target, 30), target)
+                    for code in codes for target in [self._target(code)]]
+
+    def detail(self, code, period, as_of=None):
+        target = self._target(code)
+        if as_of is not None:
+            target = min(target, as_of)
+        with self.db.get_session() as session:
+            rows = self._bars(session, code, target)
+            summary = self._summary(session, code, rows, target)
+            bars = []
+            for index, row in enumerate(rows):
+                if not all(value and isfinite(value) for value in (row.open, row.high, row.low, row.close)):
+                    continue
+                previous = rows[index - 1] if index else None
+                change = row.pct_chg
+                if change is None and previous and previous.data_source == row.data_source:
+                    change = (row.close / previous.close - 1) * 100
+                bars.append({"date": row.date.isoformat(), "open": row.open, "high": row.high, "low": row.low,
+                             "close": row.close, "volume": row.volume,
+                             "change_pct": change if change is not None and isfinite(change) else None})
+            bars = aggregate_bars(bars, period)
+            return {**summary, "amount": rows[-1].amount if rows and rows[-1].amount is not None and isfinite(rows[-1].amount) else None,
+                    "bars": bars, "indicators": calculate_indicators(bars)}
+
+    def register(self, code):
+        def write(session):
+            key = self.identity(code)
+            if not session.get(WatchlistObservation, key):
+                session.add(WatchlistObservation(asset_key=key, added_at=datetime.now()))
+        self.db._run_write_transaction("register observation", write)
+
+    def save(self, code, *, group, note, target, stop):
+        session_day = self._target(code)
+        def write(session):
+            key = self.identity(code)
+            obs = session.get(WatchlistObservation, key) or WatchlistObservation(asset_key=key)
+            obs.group_name, obs.note = group, note
+            session.add(obs)
+            rules = self._rules(session, code)
+            for level, price in (("target", target), ("stop", stop)):
+                previous = rules.get(level)
+                if previous and json.loads(previous.parameters)["price"] == price:
+                    continue
+                if previous:
+                    previous.enabled = False
+                if price is not None:
+                    label, direction = LEVELS[level]
+                    session.add(AlertRuleRecord(
+                        source=SOURCE, target=key, name=f"{code} {label}", alert_type="price_cross",
+                        parameters=json.dumps({"level": level, "price": price, "direction": direction,
+                                               "checked": session_day.isoformat(), "active": False}),
+                    ))
+        self.db._run_write_transaction("save observation and alerts", write)
+
+    def refresh(self, code):
+        from data_provider.base import DataFetcherManager
+
+        target = self._target(code)
+        with self.db.get_session() as session:
+            cached = self._bars(session, code, target, 730)
+        days = 730 if len(cached) < 60 else min(730, max(10, (target - cached[-1].date).days + 10))
+        frame, source = DataFetcherManager().get_daily_data(
+            code, start_date=str(target - timedelta(days=days)), end_date=str(target), days=days,
+        )
+        if frame is None or frame.empty:
+            raise ValueError("行情源未返回数据")
+        returned_dates = {datetime.fromisoformat(str(value)).date() for value in frame["date"]}
+        if target not in returned_dates:
+            raise ValueError("行情源尚未返回目标交易日")
+        self.db.save_daily_data(frame, code, data_source=source, canonical_id=self.identity(code))
+        def write(session):
+            rows = self._bars(session, code, target, 730)
+            if not rows or rows[-1].date != target:
+                return
+            last = rows[-1]
+            obs = session.get(WatchlistObservation, self.identity(code))
+            if obs and obs.added_at and obs.reference_price is None:
+                obs.reference_date = last.date
+                obs.reference_price = last.close
+                obs.reference_source = last.data_source
+            for rule in self._rules(session, code).values():
+                params = json.loads(rule.parameters)
+                for row in rows:
+                    if row.date not in returned_dates or row.date.isoformat() <= params["checked"]:
+                        continue
+                    price = params["price"]
+                    hit = row.close >= price if params["direction"] == "above" else row.close <= price
+                    if hit and not params["active"]:
+                        session.add(AlertTriggerRecord(
+                            rule_id=rule.id, target=rule.target, observed_value=row.close,
+                            threshold=price, reason=rule.name, data_source=row.data_source,
+                            data_timestamp=datetime.combine(row.date, time.min),
+                        ))
+                    params["active"] = hit
+                    params["checked"] = row.date.isoformat()
+                rule.parameters = json.dumps(params)
+        self.db._run_write_transaction("evaluate watchlist close alerts", write)

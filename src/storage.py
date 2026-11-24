@@ -99,6 +99,66 @@ class DatabaseSchemaMigration(Base):
     applied_at = Column(DateTime, default=datetime.now, nullable=False, index=True)
 
 
+class MarketSeriesImport(Base):
+    __tablename__ = "market_series_imports"
+    sha256 = Column(String(64), primary_key=True)
+    source_file = Column(Text, nullable=False)
+    imported_at = Column(DateTime, default=datetime.now, nullable=False)
+    report_json = Column(Text, nullable=False)
+
+
+class MarketSeriesSignal(Base):
+    __tablename__ = "market_series_signals"
+    series_key = Column(String(32), primary_key=True)
+    period = Column(String(10), primary_key=True)
+    date = Column(Date, primary_key=True)
+    signal_type = Column(String(32), primary_key=True)
+    rule_version = Column(String(40), nullable=False)
+    payload_json = Column(Text, nullable=False)
+    source_sha256 = Column(String(64), nullable=False)
+    origin = Column(String(24), nullable=False)
+    created_at = Column(DateTime, default=datetime.now, nullable=False)
+
+
+class IndexBoardUpdateState(Base):
+    __tablename__ = "index_board_update_state"
+    key = Column(String(20), primary_key=True)
+    completed_target = Column(Date, nullable=True)
+    last_attempt = Column(DateTime, nullable=True)
+    error = Column(Text, nullable=True)
+
+
+class MarketSeriesRegime(Base):
+    """Source AMV regime intervals with their explicit rule/provenance."""
+
+    __tablename__ = "market_series_regimes"
+    series_key = Column(String(32), primary_key=True)
+    start_date = Column(Date, primary_key=True)
+    end_date = Column(Date, nullable=False)
+    kind = Column(Integer, nullable=False)
+    thresholds_json = Column(Text, nullable=False)
+    rule_version = Column(String(40), nullable=False)
+    source_sha256 = Column(String(64), nullable=False)
+
+
+class MarketSeriesDaily(Base):
+    """Imported non-exchange market series; kept separate from stock/index bars."""
+
+    __tablename__ = "market_series_daily"
+    series_key = Column(String(32), primary_key=True)
+    date = Column(Date, primary_key=True)
+    open = Column(Float, nullable=False)
+    high = Column(Float, nullable=False)
+    low = Column(Float, nullable=False)
+    close = Column(Float, nullable=False)
+    volume = Column(Float, nullable=True)
+    unit = Column(String(20), nullable=False)
+    source = Column(String(80), nullable=False)
+    source_file = Column(Text, nullable=False)
+    source_sha256 = Column(String(64), nullable=False)
+    imported_at = Column(DateTime, default=datetime.now, nullable=False)
+
+
 class StockDaily(Base):
     """
     股票日线数据模型
@@ -401,6 +461,20 @@ class AnalysisHistory(Base):
         }
 
 
+class HistoricalBacktestRun(Base):
+    """A completed candidate-pool simulation and its immutable inputs and fills."""
+
+    __tablename__ = 'historical_backtest_runs'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    start = Column(Date, nullable=False)
+    end = Column(Date, nullable=False)
+    codes = Column(Text, nullable=False)
+    config_json = Column(Text, nullable=False)
+    result_json = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=utc_naive_now, nullable=False)
+
+
 class BacktestResult(Base):
     """单条分析记录的回测结果。"""
 
@@ -570,6 +644,32 @@ class PortfolioTrade(Base):
         UniqueConstraint('account_id', 'dedup_hash', name='uix_portfolio_trade_dedup_hash'),
         Index('ix_portfolio_trade_account_date', 'account_id', 'trade_date'),
     )
+
+
+class PortfolioTradeReview(Base):
+    """User-authored review attached to the opening trade of a position cycle."""
+
+    __tablename__ = "portfolio_trade_reviews"
+
+    opening_trade_id = Column(Integer, primary_key=True)
+    account_id = Column(Integer, ForeignKey("portfolio_accounts.id"), nullable=False, index=True)
+    symbol = Column(String(16), nullable=False)
+    payload = Column(Text, nullable=False, default="{}")
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
+
+
+class PortfolioReviewTemplate(Base):
+    """Plans saved before trading and reusable discipline templates."""
+
+    __tablename__ = "portfolio_review_templates"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    kind = Column(String(12), nullable=False, index=True)
+    account_id = Column(Integer, ForeignKey("portfolio_accounts.id"), index=True)
+    symbol = Column(String(16))
+    title = Column(String(160), nullable=False)
+    payload = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=datetime.now, nullable=False)
 
 
 class PortfolioCashLedger(Base):
@@ -951,6 +1051,19 @@ _LLM_PROMPT_CACHE_TELEMETRY_COLUMNS = {
     "provider_min_cache_tokens",
     "eligibility_confidence",
 }
+
+
+class WatchlistObservation(Base):
+    """Metadata for the shared STOCK_LIST, keyed by canonical asset identity."""
+
+    __tablename__ = "watchlist_observations"
+    asset_key = Column(String(64), primary_key=True)
+    group_name = Column(String(50), nullable=False, default="")
+    note = Column(Text, nullable=False, default="")
+    added_at = Column(DateTime)
+    reference_date = Column(Date)
+    reference_price = Column(Float)
+    reference_source = Column(String(64))
 
 
 class AlertRuleRecord(Base):
@@ -2812,6 +2925,8 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 statement = statement.where(ScreeningRun.strategy == str(strategy).strip())
             if market:
                 statement = statement.where(ScreeningRun.market == str(market).strip())
+            else:
+                statement = statement.where(ScreeningRun.market != "rule_local")
             rows = session.execute(
                 statement.order_by(desc(ScreeningRun.created_at), desc(ScreeningRun.id)).limit(normalized_limit)
             ).scalars().all()

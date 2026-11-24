@@ -1,0 +1,130 @@
+"""Batch evaluation of the same rules used by stock diagnosis."""
+import logging
+from math import isclose, isfinite
+
+from sqlalchemy import select
+
+from src.core.trading_calendar import get_effective_trading_date, get_market_now, is_market_open
+from src.services.screening.snapshot import _parse_created_at, _read_last_good_snapshot
+from src.services.stock_diagnosis_service import StockDiagnosisService
+from src.services.watchlist_observation_service import WatchlistObservationService
+from src.storage import StockDaily
+
+logger = logging.getLogger(__name__)
+RULE_NAMES = {
+    "b1": "规则B1",
+    "b1_loose": "规则B1宽松版",
+    "b1_weekly": "周线B1",
+    "b2": "规则B2",
+    "red_brick": "形态红砖",
+    "single_needle": "单针",
+}
+
+
+def _number(value):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if isfinite(number) and number >= 0 else None
+
+
+def _same_session_snapshot(path, as_of):
+    frame = _read_last_good_snapshot(path, required_columns=["code", "price"], source_errors=[])
+    if frame is None:
+        return {}
+    captured = _parse_created_at(frame.attrs.get("last_good_created_at", ""))
+    if captured is None or get_effective_trading_date("cn", captured) != as_of:
+        return {}
+    captured_day = get_market_now("cn", captured).date()
+    if captured_day != as_of and is_market_open("cn", captured_day):
+        return {}
+    return {str(row["code"]).strip(): row for row in frame.to_dict(orient="records")}
+
+
+def _result_market_fields(quote, detail):
+    amount = _number(detail.get("amount"))
+    price = _number(quote.get("price"))
+    # A last-good snapshot can be older than its capture date. Verify its
+    # closing price matches the requested daily candle before joining metrics.
+    if price is None or not isclose(price, detail["close"], rel_tol=0, abs_tol=0.005):
+        return {"amount": amount}
+    raw_concepts = quote.get("concepts")
+    if isinstance(raw_concepts, str):
+        raw_concepts = raw_concepts.replace("，", ",").replace("、", ",").split(",")
+    concepts = list(dict.fromkeys(value.strip() for value in raw_concepts
+                                  if isinstance(value, str) and value.strip() not in {"", "-", "--"})) \
+        if isinstance(raw_concepts, list) else []
+    return {
+        "concepts": concepts,
+        "amount": _number(quote.get("amount")) if amount is None else amount,
+        "total_mv": _number(quote.get("total_mv")),
+        "circ_mv": _number(quote.get("circ_mv")),
+        "turnover_rate": _number(quote.get("turnover_rate")),
+        "industry": quote["industry"].strip()
+        if isinstance(quote.get("industry"), str) and quote["industry"].strip() not in {"", "-", "--"}
+        else None,
+    }
+
+
+class RuleScreeningService:
+    def __init__(self, db, snapshot_path=None):
+        self.db = db
+        self.snapshot_path = snapshot_path
+        self.observations = WatchlistObservationService(db)
+        self.diagnosis = StockDiagnosisService(self.observations)
+
+    def _local_codes(self, as_of):
+        with self.db.get_session() as session:
+            rows = session.execute(
+                select(StockDaily.canonical_id, StockDaily.code)
+                .where(StockDaily.date <= as_of).distinct()
+                .order_by(StockDaily.code)
+            ).all()
+        return list({canonical or self.observations.identity(code): code for canonical, code in rows}.values())
+
+    def screen(self, request, watchlist, run_id, progress):
+        as_of = request.as_of
+        codes = watchlist if request.scope == "watchlist" else self._local_codes(as_of)
+        unique = {}
+        for code in codes:
+            unique.setdefault(self.observations.identity(code), code)
+        codes = list(unique.values())
+        snapshot = _same_session_snapshot(self.snapshot_path, as_of) if self.snapshot_path else {}
+        results = []
+        counts = {"evaluated": 0, "no_quote": 0, "insufficient": 0, "failed": 0}
+        for index, code in enumerate(codes, 1):
+            try:
+                detail = self.diagnosis.detail(code, "daily", as_of, include_signals=False)
+                if not detail["bars"] or detail["bars"][-1]["date"] != as_of.isoformat():
+                    counts["no_quote"] += 1
+                else:
+                    by_name = {rule["name"]: rule["status"] for rule in detail["rules"]}
+                    statuses = {key: by_name[RULE_NAMES[key]] for key in request.rules}
+                    matched = [key for key, status in statuses.items() if status == "matched"]
+                    unresolved = any(status in {"insufficient", "unverified"} for status in statuses.values())
+                    hit = bool(matched) if request.match == "any" else len(matched) == len(statuses)
+                    decided = hit or not unresolved or (
+                        request.match == "all" and "unmatched" in statuses.values()
+                    )
+                    counts["evaluated" if decided else "insufficient"] += 1
+                    if hit:
+                        identity = self.observations.identity(code)
+                        quote = snapshot.get(identity[2:], {}) if identity[:2] in {"sh", "sz", "bj"} else {}
+                        results.append({"code": code, "close": detail["close"], "change": detail["change"],
+                                        "rules": matched, "statuses": statuses,
+                                        **_result_market_fields(quote, detail)})
+            except Exception:
+                counts["failed"] += 1
+                logger.exception("战法筛选读取失败 %s", code)
+            if index == len(codes) or index % 10 == 0:
+                progress(5 + int(index / len(codes) * 90), f"已检查 {index}/{len(codes)} 只")
+        results.sort(key=lambda row: (-len(row["rules"]), row["code"]))
+        payload = {
+            "run_id": run_id, "strategy": "rule_screening", "market": "rule_local",
+            "as_of": as_of.isoformat(), "scope": request.scope, "rules": request.rules,
+            "match": request.match, "total": len(codes), **counts,
+            "candidate_count": len(results), "results": results,
+        }
+        saved = bool(self.db.save_screening_run(payload))
+        return {**payload, "saved": saved}

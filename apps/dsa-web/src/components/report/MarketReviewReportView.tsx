@@ -260,7 +260,10 @@ const formatMarketHighLow = (high: unknown, low: unknown): string => {
 const MARKET_REVIEW_TEXT: Record<ReportLanguage, {
   reviewSummary: string;
   noReviewSummary: string;
-  noSentimentScore: string;
+  activitySentiment: string;
+  noActivityRegime: string;
+  activityRegime: (kind: 0 | 1, days: number) => string;
+  staleActivity: string;
   rotationAndFunds: string;
   noRotationView: string;
   riskAndWatch: string;
@@ -283,7 +286,10 @@ const MARKET_REVIEW_TEXT: Record<ReportLanguage, {
   zh: {
     reviewSummary: '复盘摘要',
     noReviewSummary: '暂无摘要',
-    noSentimentScore: '暂无评分',
+    activitySentiment: '市场活跃情绪',
+    noActivityRegime: '暂无活跃市值区间',
+    activityRegime: (kind, days) => `${kind === 1 ? '多头区间' : '空头区间'} · 已持续 ${days} 个交易日`,
+    staleActivity: '数据滞后',
     rotationAndFunds: '轮动与资金',
     noRotationView: '暂无轮动观点',
     riskAndWatch: '风险与观察',
@@ -306,7 +312,10 @@ const MARKET_REVIEW_TEXT: Record<ReportLanguage, {
   en: {
     reviewSummary: 'Review Summary',
     noReviewSummary: 'No review summary yet',
-    noSentimentScore: 'No score yet',
+    activitySentiment: 'Market Activity Sentiment',
+    noActivityRegime: 'No market activity regime data',
+    activityRegime: (kind, days) => `${kind === 1 ? 'Bullish regime' : 'Bearish regime'} · ${days} trading ${days === 1 ? 'day' : 'days'}`,
+    staleActivity: 'Stale data',
     rotationAndFunds: 'Rotation & Funds',
     noRotationView: 'No rotation view yet',
     riskAndWatch: 'Risks & Watchlist',
@@ -329,7 +338,10 @@ const MARKET_REVIEW_TEXT: Record<ReportLanguage, {
   ko: {
     reviewSummary: '리뷰 요약',
     noReviewSummary: '요약 없음',
-    noSentimentScore: '점수 없음',
+    activitySentiment: '시장 활성도 심리',
+    noActivityRegime: '시장 활성도 구간 데이터 없음',
+    activityRegime: (kind, days) => `${kind === 1 ? '강세 구간' : '약세 구간'} · ${days}거래일 지속`,
+    staleActivity: '데이터 지연',
     rotationAndFunds: '순환과 자금',
     noRotationView: '순환 관점 없음',
     riskAndWatch: '리스크와 관찰',
@@ -446,6 +458,12 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
     }
   }, [content]);
 
+  const amv = marketReviewPayload?.amvContext ?? marketReviewPayload?.markets?.cn?.amvContext;
+  const regime = amv?.regime;
+  const activityValue = regime && (regime.kind === 0 || regime.kind === 1) && Number.isInteger(regime.days) && regime.days > 0
+    ? marketReviewText.activityRegime(regime.kind, regime.days) + (amv?.stale ? ` · ${marketReviewText.staleActivity}` : '')
+    : marketReviewText.noActivityRegime;
+
   const insightCards = useMemo(() => [
     {
       icon: FileText,
@@ -454,10 +472,8 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
     },
     {
       icon: Gauge,
-      label: text.marketSentiment,
-      value: summary?.sentimentScore !== undefined
-        ? `${summary.sentimentScore} / 100`
-        : marketReviewText.noSentimentScore,
+      label: marketReviewText.activitySentiment,
+      value: activityValue,
     },
     {
       icon: Layers,
@@ -469,7 +485,7 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
       label: marketReviewText.riskAndWatch,
       value: summary?.trendPrediction || marketReviewText.noRiskWatch,
     },
-  ], [marketReviewText, summary, text.marketSentiment]);
+  ], [activityValue, marketReviewText, summary]);
 
   return (
     <div className={`animate-fade-in space-y-4 pb-8 ${className}`}>
@@ -553,9 +569,9 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
         </div>
       </Card>
 
-      {summary ? (
+      {summary || amv ? (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
-          {insightCards.map(({ icon: Icon, label, value }) => (
+          {insightCards.filter(card => summary || card.label === marketReviewText.activitySentiment).map(({ icon: Icon, label, value }) => (
             <Card key={label} variant="bordered" padding="sm" className="home-panel-card text-left">
               <div className="flex items-start gap-3">
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">

@@ -23,6 +23,7 @@ from api.v1.endpoints import (
     health,
     history,
     intelligence,
+    index_board,
     mcp,
     portfolio,
     stocks,
@@ -128,3 +129,5 @@ router.include_router(
     prefix="/mcp",
     tags=["MCP"]
 )
+
+router.include_router(index_board.router, prefix="/index-board", tags=["IndexBoard"])

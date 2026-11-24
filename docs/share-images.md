@@ -72,7 +72,8 @@ npx playwright install chromium
 | 图片区域 | 项目字段 / 生成来源 | 填充规则 |
 | --- | --- | --- |
 | 日期、市场范围 | `MarketOverview.date`、复盘区域 | 生成 A股/美股/港股/日股/韩股市场复盘标题；多市场报告逐段匹配 `market_review_payload.markets` |
-| 市场信号 | `market_light.score`、`temperature_label`、`label`、`guidance` | 使用确定性市场灯号结果，不由模板二次评分 |
+| 市场活跃情绪 | `amv_context.regime`、`change_pct`、`trade_position`、`indicator` | A 股载荷包含活跃市值上下文时，优先展示多/空头区间、连续天数、最新日涨跌幅、B/S 仓位、上次信号原因及白黄线/砖形方向；该状态与首页复盘口径一致 |
+| 短线情绪 | `market_light.score` | 存在活跃市值上下文时，与 B/S 仓位并列为顶部辅助状态，不再生成下方重复的信号拆解卡；旧记录没有活跃市值上下文时仍沿用市场灯号主卡 |
 | 指数表现 | `MarketOverview.indices`、`color_scheme` | 最多展示 4 个主要指数的最新值和涨跌幅；结构化 payload 持久化生成时的 `green_up` / `red_up` 颜色语义 |
 | 市场宽度 | `up_count`、`down_count`、`limit_up_count`、`limit_down_count`、`total_amount` | 仅在数据源支持且报告包含结构化数据时展示 |
 | 信号拆解 | `market_light.dimensions` | 只展示 `available != false` 的确定性评分；不把不支持的维度占位分 50 当作真实数据 |
@@ -150,7 +151,7 @@ png_bytes = markdown_to_image(
 
 ## 视觉与内容边界
 
-- 涨跌颜色优先使用结构化 payload 持久化的 `color_scheme`，旧记录则从最终报告颜色标记恢复；模板不按市场地区硬编码涨跌色。
+- A 股分享图统一使用“红涨绿跌”，避免活跃市值、指数、市场宽度和板块采用不同颜色口径；其他市场优先使用结构化 payload 持久化的 `color_scheme`，旧记录则从最终报告颜色标记恢复。
 - 分享图中的买入、止损和目标只保留可扫描的价格或“等待企稳”；完整条件始终保留在原报告中。
 - 没有真实价格序列时不绘制伪 K 线；顶部仅保留非数据化的品牌光晕。
 - 小红书 URL、昵称和二维码路径可由运行时配置覆盖；二维码下只显示昵称，不显示数字 ID。全部留空时使用内置昵称 `@霸天土小豆` 和仓库内置二维码。GitHub 固定展示仓库标识 `ZhuLinsen/daily_stock_analysis`，不生成二维码。

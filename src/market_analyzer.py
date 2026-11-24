@@ -14,9 +14,10 @@ import logging
 import re
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from inspect import getattr_static
 from typing import Optional, Dict, Any, List
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
@@ -35,7 +36,7 @@ from src.llm.backend_registry import (
 )
 from src.llm.generation_backend import GenerationError, GenerationResult
 from src.schemas.market_light import MARKET_LIGHT_REGIONS, MarketLightSnapshot
-from src.services.run_diagnostics import record_llm_run, record_llm_run_started
+from src.services.run_diagnostics import record_llm_run, record_llm_run_started, record_provider_run
 from src.services.intelligence_service import IntelligenceService
 from data_provider.base import DataFetcherManager
 
@@ -108,6 +109,7 @@ class MarketOverview:
     bottom_sectors: List[Dict] = field(default_factory=list)  # 跌幅前5板块
     top_concepts: List[Dict] = field(default_factory=list)    # 涨幅前5概念
     bottom_concepts: List[Dict] = field(default_factory=list) # 跌幅前5概念
+    amv_context: Optional[Dict[str, Any]] = None
 
 
 @dataclass
@@ -754,18 +756,20 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
     
     def search_market_news(self) -> List[Dict]:
         """
-        搜索市场新闻
+        搜索市场新闻。
+
+        大盘复盘优先使用东方财富妙想；妙想未配置、调用失败或
+        过滤后无有效证据时，再回退到通用新闻搜索。
         
         Returns:
             新闻列表
         """
+        mcp_news = self._search_mcp_market_news()
+        if mcp_news:
+            return mcp_news
         if not self.search_service:
-            logger.warning(
-                "[大盘] %s action=search_market_news status=skipped reason=no_search_service",
-                self._log_context(),
-            )
             return []
-        
+
         all_news = []
 
         # 按 region 使用不同的新闻搜索词
@@ -810,6 +814,71 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
             logger.error("[大盘] %s action=search_market_news status=failed error=%s", self._log_context(), e)
         
         return all_news
+
+    def _search_mcp_market_news(self) -> List[Dict]:
+        """Use configured Miaoxiang first; only dated, current evidence is accepted."""
+        if not (getattr(self.config, "mcp_enabled", True)
+                and getattr(self.config, "em_api_key", None)):
+            logger.info("[大盘] %s action=search_market_news status=skipped reason=no_search_channel",
+                        self._log_context())
+            return []
+
+        from src.eastmoney_mcp_service import EastmoneyMCPService
+
+        started = time.monotonic()
+        news = []
+        error = None
+        try:
+            days = max(1, int(self.config.get_effective_news_window_days()))
+            now = get_market_now(self.region)
+            cutoff = now - timedelta(days=days)
+            service = EastmoneyMCPService(
+                api_key=self.config.em_api_key,
+                timeout=self.config.mcp_timeout,
+                max_retries=1,
+            )
+            response = service.search_news(
+                "；".join(self.profile.news_queries), days=days,
+                timeout=self.config.mcp_timeout,
+            )
+            seen = set()
+            for item in response.get("results", []):
+                title = str(item.get("title") or "").strip()
+                url = str(item.get("url") or "").strip()
+                date = str(item.get("date") or "").strip()
+                try:
+                    published = datetime.fromisoformat(date.replace("Z", "+00:00"))
+                except ValueError:
+                    continue
+                if published.tzinfo is None:
+                    # Eastmoney date strings without offset use China local time.
+                    published = published.replace(tzinfo=ZoneInfo("Asia/Shanghai"))
+                key = url or title
+                if not title or key in seen or not cutoff <= published <= now:
+                    continue
+                seen.add(key)
+                news.append({
+                    "title": title, "url": url,
+                    "snippet": str(item.get("content") or ""),
+                    "source": str(item.get("source") or "东方财富妙想"),
+                    "published_date": published.isoformat(),
+                })
+                if len(news) >= 9:
+                    break
+        except Exception as exc:
+            error = exc
+            logger.warning("[大盘] %s action=search_market_news provider=EastmoneyMCP status=failed error_type=%s",
+                           self._log_context(), type(exc).__name__)
+        record_provider_run(
+            data_type="news_search", provider="EastmoneyMCP", operation="market_search_news",
+            success=bool(news), record_count=len(news),
+            latency_ms=int((time.monotonic() - started) * 1000),
+            error_type=type(error).__name__ if error else None,
+        )
+        logger.info("[大盘] %s action=search_market_news provider=EastmoneyMCP count=%d",
+                    self._log_context(), len(news))
+        return news
+
     
     def generate_market_review(self, overview: MarketOverview, news: List) -> str:
         """
@@ -1088,6 +1157,7 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
             "generated_at": datetime.now().isoformat(),
             "date": overview.date,
             "market_scope": self._get_market_scope_name(language),
+            "amv_context": getattr(overview, "amv_context", None),
             "indices": [idx.to_dict() for idx in overview.indices],
             "sectors": {
                 "top": list(overview.top_sectors or []),
@@ -1711,6 +1781,12 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
         return "\n\n".join(sections)
 
     def _build_review_prompt(self, overview: MarketOverview, news: List) -> str:
+        from src.services.market_series_context import format_amv_context
+        evidence = format_amv_context(getattr(overview, 'amv_context', None), self._get_output_language())
+        prompt = self._build_review_prompt_base(overview, news)
+        return prompt + ("\n\n" + evidence if evidence else "")
+
+    def _build_review_prompt_base(self, overview: MarketOverview, news: List) -> str:
         """构建复盘报告 Prompt"""
         review_language = self._get_review_language()
         # Korean reuses the English structural template but the model is told to
@@ -2106,6 +2182,18 @@ Market conditions can change quickly. The data above is for reference only and d
 
         # 1. 获取市场概览
         overview = self.get_market_overview()
+        if self.region == 'cn':
+            try:
+                from src.core.trading_calendar import get_effective_trading_date
+                from src.services.history_loader import get_frozen_target_date
+                from src.services.index_board_updates import ensure_indices_current
+                from src.services.market_series_context import build_amv_context
+                target = get_frozen_target_date() or get_effective_trading_date('cn')
+                if not get_frozen_target_date() and getattr(self.config, 'index_board_auto_update_enabled', False):
+                    ensure_indices_current(target=target)
+                overview.amv_context = build_amv_context(target=target)
+            except Exception:
+                logger.warning('大盘活跃市值上下文读取失败，继续原分析', exc_info=True)
 
         # 2. 搜索市场新闻
         news = self.search_market_news()
@@ -2113,6 +2201,14 @@ Market conditions can change quickly. The data above is for reference only and d
 
         # 3. 生成复盘报告
         report = self.generate_market_review(overview, news)
+        from src.services.market_series_context import format_amv_context
+        evidence = format_amv_context(getattr(overview, 'amv_context', None), self._get_output_language())
+        if evidence and report:
+            heading = re.search(r'(?m)^###\s', report)
+            if heading:
+                report = report[:heading.start()].rstrip() + '\n\n' + evidence + '\n\n' + report[heading.start():]
+            else:
+                report = report.rstrip() + '\n\n' + evidence
         snapshot = self.build_market_light_snapshot(overview) if self._supports_market_light() else None
         structured_payload = self.build_market_review_payload(
             overview,

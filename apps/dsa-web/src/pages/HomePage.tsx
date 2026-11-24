@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BarChart3, Check, SlidersHorizontal, X } from 'lucide-react';
@@ -1519,8 +1520,8 @@ const HomePage: React.FC = () => {
       data-testid="home-dashboard"
       className="flex h-[calc(100vh-5rem)] w-full flex-col overflow-hidden md:flex-row sm:h-[calc(100vh-5.5rem)] lg:h-[calc(100vh-2rem)]"
     >
-      <div className="flex-1 flex flex-col min-h-0 min-w-0 max-w-full lg:max-w-6xl mx-auto w-full">
-        <header className="relative z-30 flex min-w-0 flex-shrink-0 items-center overflow-visible px-3 py-3 md:px-4 md:py-4">
+      <div className="flex-1 flex flex-col min-h-0 min-w-0 w-full">
+        <header className="relative z-30 flex min-w-0 flex-shrink-0 items-center overflow-visible px-3 py-2.5 md:px-2">
           <div className="flex min-w-0 flex-1 flex-col gap-2.5 md:flex-row md:items-center">
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
               <button
@@ -1532,6 +1533,8 @@ const HomePage: React.FC = () => {
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
                 </svg>
               </button>
+              <Link to="/watchlist" className="flex-shrink-0 rounded-lg border border-border px-3 py-2 text-sm text-secondary-text hover:bg-hover">{t('layout.nav.watchlist')}</Link>
+              <Link to="/indices" className="flex-shrink-0 rounded-lg border border-border px-3 py-2 text-sm text-secondary-text hover:bg-hover">{t('layout.nav.indices')}</Link>
               <div className="relative min-w-0 flex-1">
                 <StockAutocomplete
                   value={query}
@@ -1648,7 +1651,7 @@ const HomePage: React.FC = () => {
         </header>
 
         {inputError || (duplicateError && duplicateBannerVisible) ? (
-          <div className="px-3 pb-2 md:px-4">
+          <div className="px-3 pb-2 md:px-2">
             {inputError ? (
               <InlineAlert
                 variant="danger"
@@ -1679,7 +1682,7 @@ const HomePage: React.FC = () => {
         ) : null}
 
         {setupNeedsAction ? (
-          <div className="px-3 pb-2 md:px-4">
+          <div className="px-3 pb-2 md:px-2">
             <InlineAlert
               variant="warning"
               title={t('home.setupIncomplete')}
@@ -1704,7 +1707,7 @@ const HomePage: React.FC = () => {
         ) : null}
 
         <div className="flex-1 flex min-h-0 overflow-hidden">
-          <div className="hidden min-h-0 w-64 shrink-0 flex-col overflow-hidden pl-4 pb-4 md:flex lg:w-72">
+          <div className="hidden min-h-0 w-56 shrink-0 flex-col overflow-hidden pl-2 pb-4 md:flex xl:w-64">
             {sidebarContent}
           </div>
 
@@ -1723,7 +1726,7 @@ const HomePage: React.FC = () => {
           <section
             ref={dashboardScrollRef}
             data-testid="home-dashboard-scroll"
-            className="flex-1 min-w-0 min-h-0 overflow-x-auto overflow-y-auto px-3 pb-4 md:px-6 touch-pan-y"
+            className="flex-1 min-w-0 min-h-0 overflow-x-auto overflow-y-auto px-3 pb-4 md:px-2 touch-pan-y"
           >
             {marketReviewNotice ? (
               <div className="mb-3">
@@ -1767,7 +1770,7 @@ const HomePage: React.FC = () => {
                 <DashboardStateBlock title={t('home.loadingReport')} loading />
               </div>
             ) : !marketReviewReport && selectedReport ? (
-              <div className={isHistoryTrendOpen ? 'max-w-6xl space-y-4 pb-8' : 'max-w-4xl space-y-4 pb-8'}>
+              <div className={isHistoryTrendOpen ? 'space-y-4 pb-8' : 'max-w-4xl space-y-4 pb-8'}>
                 <div className="flex flex-wrap items-center justify-end gap-2">
                   {!isMarketReviewHistoryReport ? (
                     <>

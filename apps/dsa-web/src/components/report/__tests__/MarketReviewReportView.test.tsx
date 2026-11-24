@@ -22,7 +22,7 @@ const englishMarketReviewReport: AnalysisReport = {
     analysisSummary: '',
     operationAdvice: '',
     trendPrediction: '',
-    sentimentScore: undefined as unknown as number,
+    sentimentScore: 50,
   },
 };
 
@@ -117,8 +117,9 @@ describe('MarketReviewReportView', () => {
 
     expect(screen.getByText('Review Summary')).toBeInTheDocument();
     expect(screen.getByText('No review summary yet')).toBeInTheDocument();
-    expect(screen.getByText('Market Sentiment')).toBeInTheDocument();
-    expect(screen.getByText('No score yet')).toBeInTheDocument();
+    expect(screen.getByText('Market Activity Sentiment')).toBeInTheDocument();
+    expect(screen.getByText('No market activity regime data')).toBeInTheDocument();
+    expect(screen.queryByText('50 / 100')).not.toBeInTheDocument();
     expect(screen.getByText('Rotation & Funds')).toBeInTheDocument();
     expect(screen.getByText('No rotation view yet')).toBeInTheDocument();
     expect(screen.getByText('Risks & Watchlist')).toBeInTheDocument();
@@ -211,9 +212,11 @@ describe('MarketReviewReportView', () => {
       language: 'en',
       title: 'Market Review',
       rootTitle: 'Market Review',
+      amvContext: { regime: { kind: 0, days: 11, start: '2026-11-06', asOf: '2026-11-20' } },
       breadth: {
         upCount: 4327,
         downCount: 1145,
+        flatCount: 100,
         limitUpCount: 222,
         limitDownCount: 12,
         totalAmount: 36822.49698199988,
@@ -231,12 +234,14 @@ describe('MarketReviewReportView', () => {
 
     render(
       <MarketReviewReportView
+        report={englishMarketReviewReport}
         payload={payload}
         content="# Market Review"
         reportLanguage="en"
       />,
     );
 
+    expect(screen.getByText('Bearish regime · 11 trading days')).toBeInTheDocument();
     expect(screen.getByText('36822.50 bn')).toBeInTheDocument();
     expect(screen.getByText('4112.45')).toBeInTheDocument();
     expect(screen.getByText('0.44%')).toBeInTheDocument();

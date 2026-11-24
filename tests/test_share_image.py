@@ -370,6 +370,73 @@ def test_market_share_image_prefers_structured_market_metrics():
     assert "20/100" not in html
 
 
+def test_market_share_image_uses_amv_as_primary_state_and_market_light_as_auxiliary():
+    payload = {
+        "kind": "market_review",
+        "region": "cn",
+        "market_light": {
+            "score": 78,
+            "temperature_label": "强势",
+            "label": "可进攻",
+        },
+        "color_scheme": "green_up",
+        "indices": [
+            {"name": "上证指数", "current": 3538.95, "change_pct": 0.15},
+            {"name": "科创50", "current": 1227.89, "change_pct": -0.26},
+        ],
+        "amv_context": {
+            "as_of": "2026-11-23",
+            "change_pct": 3.5855,
+            "regime": {"kind": 0, "days": 12},
+            "trade_position": {
+                "holding": False,
+                "last_signal": {
+                    "kind": 0,
+                    "date": "2026-11-06",
+                    "reasons": ["daily_drop", "below_ma10"],
+                },
+            },
+            "indicator": {
+                "white": 142016.98,
+                "yellow": 157694.54,
+                "brick_direction": 1,
+            },
+        },
+    }
+    html = build_share_image_html(
+        """# A股大盘复盘
+
+## 盘面总览
+
+- **盘面信号**：65/100（偏强，可进攻）
+
+## 明日交易计划
+
+- **仓位：** 执行所给新 B/S 规则的账户保持 **0%**，等待规则明确出现买入信号。独立采用主观策略的账户，参考 **0%—30%** 试探仓位上限。
+""",
+        generated_on=date(2026, 11, 23),
+        structured_payload=payload,
+    )
+
+    assert "市场活跃情绪" in html
+    assert "空头区间" in html
+    assert "连续 12 天" in html
+    assert "B/S 空仓" in html
+    assert "最新涨跌幅 +3.59%" in html
+    assert '<strong class="red">+0.15%</strong>' in html
+    assert '<strong class="green">-0.26%</strong>' in html
+    assert "上次 S：2026-11-06，单日跌幅达到 2.3% / 收盘跌破 MA10" in html
+    assert "白线 142016.98 / 黄线 157694.54 · 砖形上升" in html
+    assert "短线情绪" in html
+    assert "78/100" in html
+    assert '<div class="amv-position sentiment">短线情绪 78/100</div>' in html
+    assert '<div class="metric positive"><span>短线情绪</span>' not in html
+    assert "规则账户 0% · 主观账户 0%—30%" in html
+    assert '<div class="market-label">可进攻</div>' not in html
+    assert "<strong>78</strong><small>/100</small>" not in html
+    assert "<strong>65</strong><small>/100</small>" not in html
+
+
 def test_market_share_image_hides_unavailable_dimensions_and_uses_payload_color_scheme():
     payload = {
         "kind": "market_review",

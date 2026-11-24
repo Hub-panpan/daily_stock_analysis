@@ -1,0 +1,158 @@
+import { useEffect, useRef, useState } from 'react';
+import { useTheme } from 'next-themes';
+import { CandlestickSeries, HistogramSeries, LineSeries, createChart, ColorType, CrosshairMode, createSeriesMarkers } from 'lightweight-charts';
+import type { SeriesMarker, Time } from 'lightweight-charts';
+import type { IndexBar, SeriesIndicator, SubIndicator } from '../../api/indexBoard';
+import { extremaOverlay, gapOverlay, priceGap } from './priceAnnotations';
+import { regimeBackground } from './RegimeBackground';
+import { movingAverage, macd, kdj } from './indicators';
+
+export type ChartSignal = { date: string; label: string; detail: string; color?: string; placement?: 'above' | 'below' };
+
+type Props = { showExtrema?: boolean; showGaps?: boolean; signals?: readonly ChartSignal[]; initialWindowMonths?: number; showCrossovers?: boolean; levels?: { target: number | null; stop: number | null }; bars: IndexBar[]; ma: boolean | readonly number[]; subs: SubIndicator[]; unit: string; indicators: SeriesIndicator[]; trend: boolean | 'white' | 'yellow'; regimes: boolean; brickVersion: 'original' | 'optimized'; focusSignal?: {date: string; label: string} | null };
+const maStyles = [[5, '#d99b23'], [10, '#7c83f5'], [20, '#2b9ec4'], [60, '#cf6eaf']] as const;
+const up = '#ef4444'; const down = '#16a085';
+export default function IndexChart({ bars, ma, subs, unit, indicators, trend, regimes, brickVersion, focusSignal, levels, showCrossovers, initialWindowMonths, signals, showExtrema, showGaps }: Props) {
+  const container = useRef<HTMLDivElement>(null);
+  const { resolvedTheme } = useTheme();
+  const [hover, setHover] = useState<IndexBar | null>(null);
+  const selected = hover && bars.includes(hover) ? hover : (focusSignal ? bars.find(bar => bar.date === focusSignal.date) : null) ?? bars.at(-1);
+  useEffect(() => {
+    if (!container.current || !bars.length) return;
+    const dark = resolvedTheme === 'dark';
+    const chart = createChart(container.current, {
+      autoSize: true,
+      layout: { background: { type: ColorType.Solid, color: dark ? '#111827' : '#ffffff' }, textColor: dark ? '#aebbd0' : '#526176', attributionLogo: false, panes: { separatorColor: dark ? '#28364a' : '#e2e8f0', enableResize: true } },
+      grid: { vertLines: { visible: false }, horzLines: { color: dark ? '#1f2937' : '#edf1f6' } },
+      crosshair: { mode: CrosshairMode.Normal },
+      timeScale: { borderVisible: false, rightOffset: 5 },
+      rightPriceScale: { borderVisible: false },
+      localization: { locale: 'zh-CN' },
+    });
+    const candles = chart.addSeries(CandlestickSeries, { upColor: up, downColor: down, borderVisible: false, wickUpColor: up, wickDownColor: down, priceFormat: { type: 'price', precision: 2, minMove: 0.01 } });
+    candles.setData(bars.map(b => ({ time: b.date as Time, open: b.open, high: b.high, low: b.low, close: b.close })));
+    if (levels?.target != null) candles.createPriceLine({ price: levels.target, color: up, title: '目标价' });
+    if (levels?.stop != null) candles.createPriceLine({ price: levels.stop, color: down, title: '止损价' });
+    if (showExtrema) candles.attachPrimitive(extremaOverlay(chart, candles, bars, dark));
+    if (showGaps) candles.attachPrimitive(gapOverlay(chart, candles, bars));
+    if (regimes) candles.attachPrimitive(regimeBackground(chart, bars, dark));
+    if (trend) {
+      (['white', 'yellow'] as const).filter(field => trend === true || trend === field).forEach(field => {
+        const line = chart.addSeries(LineSeries, {
+          title: field === 'white' ? '白线' : '黄线',
+          color: field === 'white' ? (dark ? '#f8fafc' : '#53667c') : (dark ? '#facc15' : '#b18100'),
+          lineWidth: 2, priceLineVisible: false, lastValueVisible: true,
+        });
+        line.setData(indicators.filter(item => item[field] !== null).map(item => ({ time: item.date as Time, value: item[field]! })));
+      });
+    }
+    maStyles.forEach(([period, color]) => {
+      if (ma !== true && (!ma || !ma.includes(period))) return;
+      const line = chart.addSeries(LineSeries, { color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, title: `MA${period}` });
+      line.setData(movingAverage(bars, period).map(b => ({ ...b, time: b.time as Time })));
+    });
+    subs.forEach((sub, index) => {
+      const pane = index + 1;
+      if (sub === 'volume') {
+        const volume = chart.addSeries(HistogramSeries, { title: 'VOL', priceFormat: { type: 'volume' }, priceLineVisible: false }, pane);
+        volume.setData(bars.filter(b => b.volume !== null).map(b => ({ time: b.date as Time, value: b.volume!, color: b.close >= b.open ? '#ef444499' : '#16a08599' })));
+      } else if (sub === 'macd') {
+        const values = macd(bars);
+        const hist = chart.addSeries(HistogramSeries, { title: 'MACD', priceLineVisible: false }, pane);
+        hist.setData(values.map(b => ({ time: b.time as Time, value: b.histogram, color: b.histogram >= 0 ? up : down })));
+        (['dif', 'dea'] as const).forEach((field, i) => {
+          const line = chart.addSeries(LineSeries, { title: field.toUpperCase(), color: ['#d99b23', '#7c83f5'][i], lineWidth: 1, priceLineVisible: false }, pane);
+          line.setData(values.map(b => ({ time: b.time as Time, value: b[field] })));
+        });
+      } else if (sub === 'kdj') {
+        const values = kdj(bars);
+        (['k', 'd', 'j'] as const).forEach((field, i) => {
+          const line = chart.addSeries(LineSeries, { title: field.toUpperCase(), color: ['#d99b23', '#7c83f5', '#2b9ec4'][i], lineWidth: 1, priceLineVisible: false }, pane);
+          line.setData(values.map(b => ({ time: b.time as Time, value: b[field] })));
+        });
+      } else if (sub === 'brick') {
+        const bricks = chart.addSeries(CandlestickSeries, {
+          title: '砖形图', upColor: up, downColor: down, borderVisible: false,
+          wickVisible: false, priceLineVisible: false,
+        }, pane);
+        bricks.setData(indicators.filter(item => item.brick_previous !== null).map(item => {
+          const previous = item.brick_previous!;
+          const color = brickVersion === 'optimized' && item.brick_blue ? '#3b82f6' : item.brick_direction > 0 ? up : down;
+          return { time: item.date as Time, open: previous, close: item.brick,
+            high: Math.max(previous, item.brick), low: Math.min(previous, item.brick), color };
+        }));
+      }
+    });
+    chart.panes()[0].setStretchFactor(4);
+    chart.panes().slice(1).forEach(pane => pane.setStretchFactor(1));
+    const lookup = new Map(bars.map(b => [b.date, b]));
+    chart.subscribeCrosshairMove(param => setHover(lookup.get(String(param.time)) ?? null));
+    const markers: SeriesMarker<Time>[] = (signals ?? []).map(signal => ({
+      time: signal.date as Time,
+      position: signal.placement === 'above' ? 'aboveBar' : 'belowBar',
+      color: signal.color ?? (signal.placement === 'above' ? '#d97706' : '#2563eb'),
+      shape: signal.placement === 'above' ? 'arrowDown' : 'arrowUp',
+      text: signal.label,
+    }));
+    if (showCrossovers) {
+      let lastSide = 0;
+      for (const point of indicators) {
+        if (point.yellow === null) {
+          lastSide = 0;
+          continue;
+        }
+        const side = Math.sign(point.white - point.yellow);
+        if (side && lastSide && side !== lastSide) {
+          markers.push({
+            time: point.date as Time, position: side > 0 ? 'belowBar' : 'aboveBar',
+            color: side > 0 ? up : down, shape: side > 0 ? 'arrowUp' : 'arrowDown',
+            text: side > 0 ? '金叉' : '死叉',
+          });
+        }
+        if (side) lastSide = side;
+      }
+    }
+    const focusIndex = focusSignal ? bars.findIndex(bar => bar.date === focusSignal.date) : -1;
+    if (focusSignal && focusIndex >= 0) {
+      markers.push({ time: focusSignal.date as Time, position: 'belowBar', color: '#38bdf8', shape: 'arrowUp', text: focusSignal.label });
+      chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, focusIndex - 25), to: Math.min(bars.length - 1, focusIndex + 25) });
+    } else if (initialWindowMonths) {
+      const latest = bars[bars.length - 1];
+      const cutoff = new Date(latest.period_end ?? latest.date);
+      const day = cutoff.getUTCDate();
+      cutoff.setUTCDate(1);
+      cutoff.setUTCMonth(cutoff.getUTCMonth() - initialWindowMonths);
+      const monthEnd = new Date(Date.UTC(cutoff.getUTCFullYear(), cutoff.getUTCMonth() + 1, 0)).getUTCDate();
+      cutoff.setUTCDate(Math.min(day, monthEnd));
+      const cutoffDate = cutoff.toISOString().slice(0, 10);
+      const firstVisible = bars.findIndex(bar => (bar.period_end ?? bar.date) >= cutoffDate);
+      chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, firstVisible) - 0.5, to: bars.length - 1 + 5 });
+    } else chart.timeScale().fitContent();
+    if (markers.length) {
+      createSeriesMarkers(candles, markers.sort((a, b) => String(a.time).localeCompare(String(b.time))));
+    }
+    return () => chart.remove();
+  }, [bars, ma, subs, resolvedTheme, indicators, trend, regimes, brickVersion, focusSignal, levels, showCrossovers, initialWindowMonths, signals, showExtrema, showGaps]);
+  const selectedIndex = showGaps && selected ? bars.indexOf(selected) : -1;
+  const selectedGap = selectedIndex > 0 ? priceGap(bars[selectedIndex - 1], bars[selectedIndex]) : null;
+  const selectedIndicator = indicators.find(item => item.date === selected?.date);
+  return <>
+    <div className="flex min-h-9 flex-wrap items-center gap-x-5 gap-y-1 px-4 py-2 text-xs text-secondary-text tabular-nums" aria-live="off">
+      <span>{selected?.date ?? '—'}</span>
+      {selected && <><span>开 {selected.open.toFixed(2)}</span><span>高 {selected.high.toFixed(2)}</span><span>低 {selected.low.toFixed(2)}</span><span>收 {selected.close.toFixed(2)} {unit}</span></>}
+      {(trend === true || trend === 'white') && selectedIndicator && <span className="text-foreground">白 {selectedIndicator.white.toFixed(2)}</span>}
+      {(trend === true || trend === 'yellow') && selectedIndicator && <span style={{ color: '#c99b12' }}>黄 {selectedIndicator.yellow?.toFixed(2) ?? '不足114根'}</span>}
+      {selectedGap && <span>{selectedGap.direction === 'up' ? '向上缺口' : '向下缺口'} {selectedGap.low.toFixed(2)}–{selectedGap.high.toFixed(2)}</span>}
+      {signals?.filter(signal => signal.date === selected?.date).map(signal =>
+        <span key={signal.detail} className="text-cyan">{signal.detail}</span>
+      )}
+      {regimes && selected?.regime != null && <span>{selected.regime === 1 ? '多头区间' : '空头区间'}</span>}
+      {(ma === true || (ma && ma.length > 0)) && <span className="ml-auto inline-flex gap-2">
+        {maStyles.filter(([period]) => ma === true || (ma && ma.includes(period))).map(([period, color]) =>
+          <span key={period} style={{ color }}>MA{period}</span>
+        )}
+      </span>}
+    </div>
+    <div ref={container} className="h-[90vh] min-h-[720px] w-full" data-testid="index-chart" />
+  </>;
+}

@@ -7,6 +7,7 @@ Tools:
 """
 
 import logging
+from datetime import date
 from typing import Optional
 
 from src.agent.tools.registry import ToolParameter, ToolDefinition, ToolPolicy
@@ -524,9 +525,62 @@ analyze_pattern_tool = ToolDefinition(
 )
 
 
+def _handle_get_stock_diagnosis(stock_code: str, as_of: Optional[str] = None) -> dict:
+    """Read the current or historical strategy diagnosis without fetching quotes."""
+    from data_provider.base import normalize_stock_code
+    from src.services.history_loader import get_frozen_target_date
+    from src.services.stock_diagnosis_service import StockDiagnosisService
+    from src.services.stock_list_parser import ParseStatus, parse_analysis_target
+
+    target = parse_analysis_target(stock_code)
+    if target.asset_type != ParseStatus.STOCK or not target.display_code:
+        return {"status": "unsupported", "message": "请提供有效的个股或 ETF 证券代码。"}
+    try:
+        requested = date.fromisoformat(as_of) if as_of is not None else None
+    except ValueError:
+        return {"status": "invalid_date", "message": "日期须使用 YYYY-MM-DD。"}
+    frozen = get_frozen_target_date()
+    if frozen is not None:
+        requested = min(requested, frozen) if requested is not None else frozen
+
+    code = normalize_stock_code(target.display_code)
+    detail = StockDiagnosisService().detail(code, "daily", requested, include_signals=False)
+    if not detail["bars"]:
+        return {"status": "unavailable", "code": code, "message": "本地没有可用于战法诊断的日线。"}
+    return {
+        "status": "stale" if detail["stale"] else "available",
+        "source": "本地个股详情战法诊断",
+        "code": detail["code"],
+        "as_of": detail["bars"][-1]["date"],
+        "requested_date": requested.isoformat() if requested else None,
+        "rules": detail["rules"],
+    }
+
+
+get_stock_diagnosis_tool = ToolDefinition(
+    name="get_stock_diagnosis",
+    description=(
+        "读取 8001 个股详情的本地战法诊断。查询个股或 ETF 命中了哪些战法，或 B1、宽松 B1、"
+        "周线 B1、B2、形态红砖、单针等战法的因子匹配时调用。返回每条规则和因子的状态、实测值、"
+        "阈值及可用数据日期。insufficient 和 unverified 表示数据不足或规则待验证。"
+    ),
+    parameters=[
+        ToolParameter(name="stock_code", type="string", description="证券代码，例如 000513"),
+        ToolParameter(name="as_of", type="string", description="可选历史日期，YYYY-MM-DD", required=False),
+    ],
+    handler=_handle_get_stock_diagnosis,
+    category="analysis",
+    policy=ToolPolicy.declared(
+        read_only=True, side_effects=["db_read"], permissions=["market_data:read"],
+        scope_dimensions=["stock"], supported_asset_types=("stock",),
+    ),
+)
+
+
 ALL_ANALYSIS_TOOLS = [
     analyze_trend_tool,
     calculate_ma_tool,
     get_volume_analysis_tool,
     analyze_pattern_tool,
+    get_stock_diagnosis_tool,
 ]

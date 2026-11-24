@@ -1025,6 +1025,13 @@ class Config:
     finnhub_api_key: Optional[str] = None
     alphavantage_api_key: Optional[str] = None
 
+    index_board_auto_update_enabled: bool = False
+    full_market_daily_auto_update_enabled: bool = False
+    full_market_daily_notify_enabled: bool = False
+    full_market_daily_update_workers: int = 3
+    full_market_daily_request_interval_seconds: float = 0.65
+    market_series_import_dir: Optional[str] = None
+
     # === 东方财富妙想 MCP 平台 ===
     em_api_key: Optional[str] = None       # 东方财富妙想 API Key（需用户自行配置）
     mcp_enabled: bool = True               # 是否启用 MCP 服务
@@ -1965,6 +1972,22 @@ class Config:
             mx_priority=parse_env_int(os.getenv('MX_PRIORITY'), 6, field_name='MX_PRIORITY', minimum=0),
             finnhub_api_key=os.getenv('FINNHUB_API_KEY') or None,
             alphavantage_api_key=os.getenv('ALPHAVANTAGE_API_KEY') or None,
+            index_board_auto_update_enabled=parse_env_bool(os.getenv('INDEX_BOARD_AUTO_UPDATE_ENABLED'), default=False),
+            full_market_daily_auto_update_enabled=parse_env_bool(
+                os.getenv('FULL_MARKET_DAILY_AUTO_UPDATE_ENABLED'), default=False,
+            ),
+            full_market_daily_notify_enabled=parse_env_bool(
+                os.getenv('FULL_MARKET_DAILY_NOTIFY_ENABLED'), default=False,
+            ),
+            full_market_daily_update_workers=parse_env_int(
+                os.getenv('FULL_MARKET_DAILY_UPDATE_WORKERS'), 3,
+                field_name='FULL_MARKET_DAILY_UPDATE_WORKERS', minimum=1, maximum=3,
+            ),
+            full_market_daily_request_interval_seconds=parse_env_float(
+                os.getenv('FULL_MARKET_DAILY_REQUEST_INTERVAL_SECONDS'), 0.65,
+                field_name='FULL_MARKET_DAILY_REQUEST_INTERVAL_SECONDS', minimum=0.2,
+            ),
+            market_series_import_dir=os.getenv('MARKET_SERIES_IMPORT_DIR') or None,
             em_api_key=os.getenv('EM_API_KEY') or None,
             mcp_enabled=parse_env_bool(os.getenv('MCP_ENABLED'), default=True),
             mcp_timeout=int(os.getenv('MCP_TIMEOUT', '30')),
