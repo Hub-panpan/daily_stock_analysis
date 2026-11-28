@@ -1415,23 +1415,69 @@ def run_full_analysis(
         return False
 
 
+def _run_market_review_only(config: Config, args: argparse.Namespace, *, trigger_source: str) -> bool:
+    """Run market-only analysis with the shared calendar and review lock."""
+    from src.core.market_review import run_market_review
+    from src.core.market_review_runtime import build_market_review_runtime
+
+    # Issue #373: Trading day check for market-review-only mode.
+    # Do NOT use _compute_trading_day_filter here: that helper checks
+    # config.market_review_enabled, which would wrongly block an
+    # explicit --market-review invocation when the flag is disabled.
+    effective_region = None
+    if not getattr(args, 'force_run', False) and getattr(config, 'trading_day_check_enabled', True):
+        from src.core.trading_calendar import get_open_markets_today, compute_effective_region as _compute_region
+        open_markets = get_open_markets_today()
+        effective_region = _compute_region(
+            getattr(config, 'market_review_region', 'cn') or 'cn', open_markets
+        )
+        if effective_region == '':
+            logger.info(
+                "All markets relevant to market review are closed today, skipping run. "
+                "Use --force-run to force execution."
+            )
+            return True
+
+    logger.info("Mode: Market review only")
+    notifier, analyzer, search_service = build_market_review_runtime(config)
+
+    market_review_result = _run_market_review_with_shared_lock(
+        config,
+        run_market_review,
+        notifier=notifier,
+        analyzer=analyzer,
+        search_service=search_service,
+        send_notification=not args.no_notify,
+        override_region=effective_region,
+        trigger_source=trigger_source,
+    )
+    return bool(market_review_result)
+
+
 def run_scheduled_analysis(
     config: Config,
     args: argparse.Namespace,
     stock_codes: Optional[List[str]] = None,
 ) -> bool:
     """Run scheduled analysis with failures propagated to the scheduler."""
+    def run_scope(snapshot):
+        if getattr(snapshot, "schedule_analysis_scope", "full") == "market":
+            return _run_market_review_only(snapshot, args, trigger_source="schedule")
+        return run_full_analysis(
+            snapshot, args, stock_codes, raise_errors=True, refresh_watchlist=False,
+        )
+
     scheduled_for = getattr(args, "_scheduled_for", None)
     if scheduled_for is None:
+        if getattr(config, "schedule_analysis_scope", "full") == "market":
+            return run_scope(config)
         return run_full_analysis(config, args, stock_codes, raise_errors=True)
 
     from src.services.scheduled_analysis_claim import run_claimed_scheduled_analysis
 
     return run_claimed_scheduled_analysis(
         config, args, scheduled_for,
-        lambda snapshot: run_full_analysis(
-            snapshot, args, stock_codes, raise_errors=True, refresh_watchlist=False,
-        ),
+        run_scope,
     )
 
 
@@ -2055,41 +2101,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         # 模式1: 仅大盘复盘
         if args.market_review:
-            from src.core.market_review import run_market_review
-            from src.core.market_review_runtime import build_market_review_runtime
-
-            # Issue #373: Trading day check for market-review-only mode.
-            # Do NOT use _compute_trading_day_filter here: that helper checks
-            # config.market_review_enabled, which would wrongly block an
-            # explicit --market-review invocation when the flag is disabled.
-            effective_region = None
-            if not getattr(args, 'force_run', False) and getattr(config, 'trading_day_check_enabled', True):
-                from src.core.trading_calendar import get_open_markets_today, compute_effective_region as _compute_region
-                open_markets = get_open_markets_today()
-                effective_region = _compute_region(
-                    getattr(config, 'market_review_region', 'cn') or 'cn', open_markets
-                )
-                if effective_region == '':
-                    logger.info(
-                        "All markets relevant to market review are closed today, skipping run. "
-                        "Use --force-run to force execution."
-                    )
-                    return 0
-
-            logger.info("Mode: Market review only")
-            notifier, analyzer, search_service = build_market_review_runtime(config)
-
-            market_review_result = _run_market_review_with_shared_lock(
-                config,
-                run_market_review,
-                notifier=notifier,
-                analyzer=analyzer,
-                search_service=search_service,
-                send_notification=not args.no_notify,
-                override_region=effective_region,
-                trigger_source="cli",
-            )
-            return 0 if market_review_result else 1
+            return 0 if _run_market_review_only(config, args, trigger_source="cli") else 1
 
         # 模式2: 定时任务模式
         if args.schedule or config.schedule_enabled:
@@ -2144,6 +2156,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 if (
                     gated
                     and not force_run
+                    and getattr(runtime_config, "schedule_analysis_scope", "full") == "full"
                     and getattr(runtime_config, "schedule_startup_dedup", True)
                 ):
                     # Expected list = what THIS startup would actually
@@ -2184,7 +2197,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                 elif gated and force_run:
                     logger.info("--force-run specified, skipping startup dedup check")
                 if scheduled_for is None:
-                    result = run_full_analysis(runtime_config, args, scheduled_stock_codes)
+                    if getattr(runtime_config, "schedule_analysis_scope", "full") == "market":
+                        result = run_scheduled_analysis(runtime_config, args, scheduled_stock_codes)
+                    else:
+                        result = run_full_analysis(runtime_config, args, scheduled_stock_codes)
                 else:
                     from src.services.scheduled_analysis_claim import ScheduledAnalysisSkipped
 

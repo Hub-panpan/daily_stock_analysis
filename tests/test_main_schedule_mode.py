@@ -472,6 +472,26 @@ class MainScheduleModeTestCase(unittest.TestCase):
             "and reload the latest STOCK_LIST before each run."
         )
 
+    def test_market_scope_startup_ignores_full_analysis_dedup(self) -> None:
+        args = self._make_args(schedule=True)
+        config = self._make_config(schedule_enabled=False)
+        config.schedule_analysis_scope = "market"
+
+        with patch("main.parse_arguments", return_value=args), \
+             patch("main.get_config", return_value=config), \
+             patch("main._reload_runtime_config", return_value=config), \
+             patch("main.setup_logging"), \
+             patch("main._refresh_stock_index_cache_for_analysis"), \
+             patch("main._resolve_gate_expected_stock_codes") as gate, \
+             patch("main.run_full_analysis") as full, \
+             patch("main._run_market_review_only", return_value=True) as review, \
+             patch("src.scheduler.run_with_schedule", side_effect=lambda task, **kwargs: task()):
+            self.assertEqual(main.main(), 0)
+
+        gate.assert_not_called()
+        full.assert_not_called()
+        review.assert_called_once_with(config, args, trigger_source="schedule")
+
     def test_standalone_run_resolves_stocks_before_run_full_analysis(self) -> None:
         args = self._make_args(stocks="005930")
         config = self._make_config(run_immediately=True)

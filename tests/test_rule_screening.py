@@ -2,6 +2,10 @@ from datetime import date
 from types import SimpleNamespace
 
 from src.services.rule_screening_service import RULE_NAMES, RuleScreeningService
+
+
+def test_rule_inventory_includes_bottom_violent_k():
+    assert RULE_NAMES["bottom_violent_k"] == "底部暴力K"
 from src.storage import DatabaseManager
 
 
@@ -59,3 +63,48 @@ def test_rule_screening_market_fields_require_matching_close_and_session(tmp_pat
     assert matching["amount"] == 1000
     assert matching["concepts"] == ["中字头", "沪深300"]
     assert _result_market_fields(quote, {"close": 9.9, "amount": 1000}) == {"amount": 1000}
+
+
+def test_local_etf_scope_excludes_equities_indices_and_unconfirmed_funds(tmp_path, monkeypatch):
+    import pandas as pd
+    import src.services.rule_screening_service as module
+    from api.v1.endpoints.screening import RuleScreenRequest
+
+    db = DatabaseManager(db_url=f"sqlite:///{tmp_path / 'etf-rules.db'}")
+    service = RuleScreeningService(db)
+    as_of = date(2026, 11, 26)
+    dates = pd.bdate_range(end=as_of, periods=130)
+    frame = pd.DataFrame({'date': dates.date, 'open': 10., 'high': 11., 'low': 9.,
+                          'close': 10., 'volume': 100.})
+    # Same ETF stored with two aliases must only enter the run once.
+    for code in ['513130', '513130.SH', '159842', '603338', 'sh000300', '^GSPC', '512999']:
+        db.save_daily_data(frame.iloc[:-1] if code == '159842' else frame, code)
+    # A known ETF without any local history must not be added from the name list.
+    monkeypatch.setattr(module, 'load_etf_names', lambda: [
+        {'code': '513130', 'name': '恒生科技ETF', 'market': 'SH'},
+        {'code': '159842', 'name': '券商ETF', 'market': 'SZ'},
+        {'code': '512890', 'name': '红利低波ETF', 'market': 'SH'},
+    ])
+    candidates = service._local_codes(as_of, etf_only=True)
+    assert {service.observations.identity(code) for code in candidates} == {'sh513130', 'sz159842'}
+    assert len(candidates) == 2
+    assert service._local_codes(as_of) == ['603338']
+
+    request = RuleScreenRequest(as_of=as_of, scope='local_etf', rules=['b1'])
+    result = service.screen(request, ['603338'], 'etf-only', lambda *_: None)
+    assert result['total'] == 2 and result['no_quote'] == 1
+    assert result['scope'] == 'local_etf'
+    assert db.get_screening_run('etf-only')['result']['scope'] == 'local_etf'
+    assert RuleScreenRequest(as_of=as_of, rules=['b1']).scope == 'watchlist'
+    assert RuleScreenRequest(as_of=as_of, scope='local', rules=['b1']).scope == 'local'
+
+
+def test_missing_etf_catalogue_does_not_guess_fund_identity(tmp_path, monkeypatch):
+    import pandas as pd
+    import src.services.rule_screening_service as module
+    db = DatabaseManager(db_url=f"sqlite:///{tmp_path / 'no-names.db'}")
+    db.save_daily_data(pd.DataFrame([{'date': '2026-11-26', 'close': 1.}]), '513130')
+    monkeypatch.setattr(module, 'load_etf_names', lambda: [])
+    service = RuleScreeningService(db)
+    assert service._local_codes(date(2026, 11, 26), etf_only=True) == []
+    assert service._local_codes(date(2026, 11, 26)) == []

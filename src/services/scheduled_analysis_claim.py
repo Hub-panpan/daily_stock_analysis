@@ -26,11 +26,12 @@ def claim_scheduled_analysis(config: Any, args: Any, scheduled_for: datetime) ->
     reports. Callers must execute exactly this snapshot without refreshing it.
     """
     portfolio = getattr(args, "portfolio", None)
+    market_only = getattr(config, "schedule_analysis_scope", "full") == "market"
     workload = {
-        "stocks": [] if portfolio else sorted({
+        "stocks": [] if portfolio or market_only else sorted({
             str(code).strip().upper() for code in getattr(config, "stock_list", [])
         }),
-        "portfolio": portfolio,
+        "portfolio": None if market_only else portfolio,
         "options": {
             key: bool(getattr(args, key, False))
             for key in ("no_notify", "no_market_review", "dry_run", "force_run", "single_notify")
@@ -40,6 +41,12 @@ def claim_scheduled_analysis(config: Any, args: Any, scheduled_for: datetime) ->
         "report_language": getattr(config, "report_language", "zh"),
         "report_type": getattr(config, "report_type", "simple"),
     }
+    if market_only:
+        workload["analysis_scope"] = "market"
+        workload["market_review_enabled"] = True
+        workload["options"] = {
+            key: bool(getattr(args, key, False)) for key in ("no_notify", "force_run")
+        }
     workload_key = hashlib.sha256(
         json.dumps(workload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
@@ -77,7 +84,8 @@ def run_claimed_scheduled_analysis(
     dispatches never reach this boundary and therefore do not consume a claim.
     """
     snapshot = copy.copy(config)
-    if not getattr(args, "portfolio", None):
+    if (getattr(config, "schedule_analysis_scope", "full") != "market"
+            and not getattr(args, "portfolio", None)):
         refresh = getattr(snapshot, "refresh_stock_list", None)
         if callable(refresh):
             refresh()

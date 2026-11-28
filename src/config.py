@@ -1360,6 +1360,7 @@ class Config:
     https_proxy: Optional[str] = None # HTTPS 代理
     
     # === 定时任务配置 ===
+    schedule_analysis_scope: str = "full"    # full / market（仅定时任务）
     schedule_enabled: bool = False            # 是否启用定时任务
     schedule_time: str = "18:00"              # 每日推送时间（HH:MM 格式）
     schedule_times: List[str] = field(default_factory=lambda: ["18:00"])
@@ -1495,6 +1496,7 @@ class Config:
             "SCHEDULE_ENABLED",
             "SCHEDULE_TIME",
             "SCHEDULE_TIMES",
+            "SCHEDULE_ANALYSIS_SCOPE",
             "SCHEDULE_RUN_IMMEDIATELY",
             # Same startup-key treatment as SCHEDULE_RUN_IMMEDIATELY: a
             # bootstrap process env value (docker -e / compose / shell
@@ -1508,6 +1510,9 @@ class Config:
     _BOOTSTRAP_RUNTIME_ENV_PRESENT_KEYS = frozenset()
 
     def __post_init__(self) -> None:
+        self.schedule_analysis_scope = str(self.schedule_analysis_scope or "full").strip().lower()
+        if self.schedule_analysis_scope not in {"full", "market"}:
+            raise ValueError("SCHEDULE_ANALYSIS_SCOPE must be full or market")
         _log = logging.getLogger(__name__)
         if self.agent_arch not in self._VALID_AGENT_ARCH:
             _log.warning(
@@ -2414,6 +2419,9 @@ class Config:
                 default='false',
                 prefer_env_file=True,
             ).lower() == 'true',
+            schedule_analysis_scope=cls._resolve_env_value(
+                'SCHEDULE_ANALYSIS_SCOPE', default='full', prefer_env_file=True,
+            ),
             schedule_time=(schedule_time_value or '18:00').strip() or '18:00',
             schedule_times=normalize_schedule_times(
                 schedule_times_value,

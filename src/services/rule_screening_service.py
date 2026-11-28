@@ -4,6 +4,11 @@ from math import isclose, isfinite
 
 from sqlalchemy import select
 
+from data_provider.base import _is_etf_code
+from data_provider.us_index_mapping import is_us_index_code
+from src.services.etf_name_service import load_etf_names
+from src.services.stock_list_parser import ParseStatus, parse_analysis_target
+
 from src.core.trading_calendar import get_effective_trading_date, get_market_now, is_market_open
 from src.services.screening.snapshot import _parse_created_at, _read_last_good_snapshot
 from src.services.stock_diagnosis_service import StockDiagnosisService
@@ -12,6 +17,7 @@ from src.storage import StockDaily
 
 logger = logging.getLogger(__name__)
 RULE_NAMES = {
+    "bottom_violent_k": "底部暴力K",
     "b1": "规则B1",
     "b1_loose": "规则B1宽松版",
     "b1_weekly": "周线B1",
@@ -74,18 +80,33 @@ class RuleScreeningService:
         self.observations = WatchlistObservationService(db)
         self.diagnosis = StockDiagnosisService(self.observations)
 
-    def _local_codes(self, as_of):
+    def _local_codes(self, as_of, *, etf_only=False):
         with self.db.get_session() as session:
             rows = session.execute(
                 select(StockDaily.canonical_id, StockDaily.code)
                 .where(StockDaily.date <= as_of).distinct()
                 .order_by(StockDaily.code)
             ).all()
-        return list({canonical or self.observations.identity(code): code for canonical, code in rows}.values())
+        known_etfs = {f"{row['market'].lower()}{row['code']}" for row in load_etf_names()}
+        selected = {}
+        for _, code in rows:
+            target = parse_analysis_target(code)
+            if target.asset_type != ParseStatus.STOCK or is_us_index_code(code):
+                continue
+            etf_code = target.exchange in {"SH", "SZ"} and _is_etf_code(code)
+            if etf_only:
+                if not etf_code or target.canonical_id not in known_etfs:
+                    continue
+            elif etf_code:
+                # Unconfirmed fund codes are not ordinary stocks either.
+                continue
+            selected.setdefault(target.canonical_id, code)
+        return list(selected.values())
 
     def screen(self, request, watchlist, run_id, progress):
         as_of = request.as_of
-        codes = watchlist if request.scope == "watchlist" else self._local_codes(as_of)
+        codes = (watchlist if request.scope == "watchlist" else
+                 self._local_codes(as_of, etf_only=request.scope == "local_etf"))
         unique = {}
         for code in codes:
             unique.setdefault(self.observations.identity(code), code)

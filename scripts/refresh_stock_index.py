@@ -78,6 +78,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         _run([sys.executable, "scripts/generate_index_from_csv.py", "--source", "tushare"])
         _sync_static_index()
+        if not args.skip_fetch:
+            sys.path.insert(0, str(REPO_ROOT))
+            from src.services.etf_name_service import refresh_etf_names
+            result = refresh_etf_names(force=True)
+            print(f"[refresh_stock_index] ETF names: {result}", flush=True)
 
     except subprocess.CalledProcessError as exc:
         print(

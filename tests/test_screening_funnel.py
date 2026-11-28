@@ -30,7 +30,7 @@ from src.services.screening_funnel_service import (
 )
 from src.services.system_config_service import ConfigConflictError, SystemConfigService
 from src.services.task_queue import AnalysisTaskQueue, DuplicateTaskError
-from src.storage import DatabaseManager
+from src.storage import DatabaseManager, WatchlistObservation
 
 
 def _seed_screening_run(db: DatabaseManager, run_id: str = "run-w6-1") -> None:
@@ -94,6 +94,28 @@ def test_screening_funnel_promote_analyze_and_api(tmp_path) -> None:
     assert mock_queue.submit_task.call_args.kwargs["selection_source"] == "import"
 
     assert client.post("/api/v1/screening/runs/nonexistent-run/promote-watchlist").status_code == 404
+
+
+def test_screening_funnel_assigns_group_without_moving_existing_members(tmp_path) -> None:
+    db = DatabaseManager(db_url=f"sqlite:///{tmp_path / 'screen_groups.db'}")
+    _seed_screening_run(db)
+    with db.get_session() as session:
+        session.add(WatchlistObservation(asset_key="sh600519", group_name="长期持有"))
+        session.commit()
+
+    mock_cfg_svc = MagicMock()
+    mock_cfg_svc.get_watchlist_snapshot.return_value = (["600519"], "v-1")
+    result = promote_screening_to_watchlist(
+        "run-w6-1", top_n=3, group_name="底部暴力K·2026-11-25",
+        config_service=mock_cfg_svc, db_manager=db,
+    )
+
+    assert result["added"] == ["000858", "AAPL"]
+    assert result["grouped"] == ["000858", "AAPL"]
+    assert result["preserved_groups"] == [{"code": "600519", "group": "长期持有"}]
+    with db.get_session() as session:
+        assert session.get(WatchlistObservation, "sh600519").group_name == "长期持有"
+        assert session.get(WatchlistObservation, "sz000858").group_name == "底部暴力K·2026-11-25"
 
 
 def test_screening_funnel_enforces_feature_flag_403(tmp_path) -> None:
@@ -594,3 +616,32 @@ def test_screening_promotion_returns_409_after_four_conflicts(tmp_path) -> None:
     assert response.status_code == 409
     assert response.json()["error"] == "config_conflict"
     assert service.get_watchlist_snapshot.call_count == service.update.call_count == 4
+
+
+def test_promote_up_to_200_candidates_without_silent_truncation(tmp_path):
+    from pydantic import ValidationError
+    from api.v1.endpoints.screening import ScreeningPromoteRequest
+    import pytest
+
+    db = DatabaseManager(db_url=f"sqlite:///{tmp_path / 'promote-200.db'}")
+    codes = [str(600000 + index) for index in range(201)]
+    db.save_screening_run({
+        'run_id': 'large-group', 'strategy': 'rule_screening', 'market': 'rule_local',
+        'candidate_count': len(codes), 'results': [{'code': code, 'close': 10.} for code in codes],
+    })
+    env_path = tmp_path / '.env'
+    env_path.write_text('STOCK_LIST=000001\n')
+    service = SystemConfigService(manager=ConfigManager(env_path=env_path))
+    request = ScreeningPromoteRequest(top_n=200, group_name='批量200')
+    result = promote_screening_to_watchlist(
+        'large-group', top_n=request.top_n, group_name=request.group_name,
+        config_service=service, db_manager=db,
+    )
+    assert result['added'] == codes[:200]
+    assert len(result['grouped']) == 200
+    assert service.get_watchlist_snapshot()[0] == ['000001', *codes[:200]]
+    with db.get_session() as session:
+        assert session.query(WatchlistObservation).filter_by(group_name='批量200').count() == 200
+    assert len(extract_screening_candidates('large-group', top_n=999, db_manager=db)['candidates']) == 200
+    with pytest.raises(ValidationError):
+        ScreeningPromoteRequest(top_n=201)

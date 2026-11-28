@@ -21,6 +21,7 @@ def test_main_fetches_tushare_with_a_rk_by_default():
         patch.object(refresh_stock_index, "_has_tushare_token", return_value=True),
         patch.object(refresh_stock_index, "_run") as run,
         patch.object(refresh_stock_index, "_sync_static_index"),
+        patch("src.services.etf_name_service.refresh_etf_names", return_value={"status": "updated"}),
     ):
         exit_code = refresh_stock_index.main([])
 

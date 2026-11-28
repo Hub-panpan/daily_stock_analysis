@@ -49,7 +49,8 @@ class RuleBacktestRequest(BaseModel):
 def rule_backtest_options():
     from src.services.rule_screening_service import RULE_NAMES
 
-    return {"rules": RULE_NAMES, "latest_session": get_effective_trading_date("cn")}
+    rules = {key: value for key, value in RULE_NAMES.items() if key != "bottom_violent_k"}
+    return {"rules": rules, "latest_session": get_effective_trading_date("cn")}
 
 
 @router.post("/rules/run")

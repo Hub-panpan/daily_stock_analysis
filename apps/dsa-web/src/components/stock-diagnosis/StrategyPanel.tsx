@@ -41,10 +41,13 @@ export type DiagnosisRule = {
 
 const format = (value: number) => value.toLocaleString('zh-CN', { maximumFractionDigits: 4 });
 
-export default function StrategyPanel({ rules, date, error }: { rules?: DiagnosisRule[]; date?: string | null; error: string }) {
+export default function StrategyPanel({ rules, date, error, embedded = false }: { rules?: DiagnosisRule[]; date?: string | null; error: string; embedded?: boolean }) {
   const [filter, setFilter] = useState<'all' | DiagnosisRule['status']>('all');
-  const visible = rules?.filter(rule => filter === 'all' || rule.status === filter);
-  return <section aria-label="战法诊断" className="min-w-0 rounded-xl border border-border bg-card p-3 text-sm">
+  const visible = rules?.filter(rule => filter === 'all' || rule.status === filter).sort((left, right) => {
+    const rank = { matched: 0, unmatched: 1, insufficient: 2, unverified: 3 };
+    return rank[left.status] - rank[right.status];
+  });
+  return <section aria-label="战法诊断" className={`min-w-0 bg-card p-3 text-sm ${embedded ? '' : 'rounded-xl border border-border'}`}>
     <h2 className="font-semibold">战法诊断</h2>
     <p className="mt-1 text-xs text-secondary-text">{date ? `数据截至 ${date} · 本地规则校验` : '使用本地已完成行情'}</p>
     {rules ? <>
@@ -72,7 +75,7 @@ export default function StrategyPanel({ rules, date, error }: { rules?: Diagnosi
               <span className={`${pill} ${statusColors[rule.status === 'matched' ? 'positive' : rule.status === 'unmatched' ? 'negative' : 'neutral']}`}>
                 {ruleLabels[rule.status]}
               </span>
-              <span title={countDescription} aria-label={countDescription}
+              <span aria-label={countDescription}
                 className="min-w-9 shrink-0 text-right text-xs font-semibold tabular-nums text-secondary-text">
                 {passed}/{failed}
               </span>

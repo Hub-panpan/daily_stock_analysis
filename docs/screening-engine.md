@@ -55,7 +55,7 @@ SCREENING_EASTMONEY_JITTER_SEC=0.3
 | `/api/v1/screening/screen/tasks/{task_id}` | GET | 查询任务进度、错误或最终结果 |
 | `/api/v1/screening/history` | GET | 按策略、市场查询最近完成的选股运行摘要 |
 | `/api/v1/screening/history/{run_id}` | GET | 读取一条持久化的完整选股结果 |
-| `/api/v1/screening/runs/{run_id}/promote-watchlist` | POST | 将排名靠前的候选追加到自选，`top_n` 默认 10，上限 30 |
+| `/api/v1/screening/runs/{run_id}/promote-watchlist` | POST | 将排名靠前的候选追加到自选，`top_n` 默认 10，上限 200；可传 `group_name` 归入自选分组 |
 | `/api/v1/screening/runs/{run_id}/analyze-top` | POST | 为排名靠前的候选提交异步分析任务，`top_n` 默认 5，上限 10 |
 | `/api/v1/screening/source-history` | GET | 汇总历史运行中的快照源命中、错误和降级次数 |
 
@@ -228,3 +228,9 @@ AlphaSift 是参考来源，不是自动同步源。更新时应：
 仅有非法日期或盘前占位数据且无合法备用行情时，走已有聚合取数失败路径，不生成虚假交易日的技术因子；DSA 与文件缓存同样验证。
 
 日线通过交易日期验证后才计来源成功；非法日期响应累计现有失败计数与熔断，冷却后合法响应恢复，合法陈旧行情仍按成功取数及陈旧质量处理。
+
+## 战法选股的证券范围
+
+“证券范围”支持“我的自选”（`watchlist`）、“本地有行情的股票”（`local`）和“本地有行情的 ETF”（`local_etf`）。默认仍为我的自选，可包含股票和 ETF。`local` 保留原参数，但现在明确排除识别到的基金代码和指数；既有历史筛选结果不重算。`local_etf` 仅包含本地已有所选日期或更早日线、符合现有 ETF 代码规则且由本地 ETF 名称资料确认的沪深 ETF；按统一标识去重，排除股票、指数、联接基金与未确认的基金代码。名称资料缺失或尚未采集时，该范围不会猜测类型，可先等待后台名称更新。
+
+新增范围只读本地行情，不联网补抓或触发 AI 分析。仍检查所选交易日行情与所需历史长度，分别统计缺当天行情、历史不足和失败；ETF 沿用现有战法公式与口径，命中结果可继续保存分组和查看历史。不新增配置或数据库迁移。

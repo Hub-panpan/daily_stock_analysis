@@ -6,6 +6,7 @@ from math import isfinite
 from sqlalchemy import or_, select
 
 from src.core.trading_calendar import get_effective_trading_date, get_market_for_stock
+from src.data.stock_index_loader import get_index_stock_name
 from src.services.index_board_service import aggregate_bars
 from src.services.market_series_indicators import calculate_indicators
 from src.storage import AlertRuleRecord, AlertTriggerRecord, DatabaseManager, StockDaily, WatchlistObservation
@@ -50,7 +51,7 @@ class WatchlistObservationService:
         rules = {key: json.loads(rule.parameters) for key, rule in self._rules(session, code).items()}
         ref = obs.reference_price if obs else None
         return {
-            "code": code, "group": obs.group_name if obs else "", "note": obs.note if obs else "",
+            "code": code, "name": get_index_stock_name(code), "group": obs.group_name if obs else "", "note": obs.note if obs else "",
             "reference_price": ref, "reference_date": obs.reference_date if obs else None,
             "days": (target - obs.added_at.date()).days + 1 if obs and obs.added_at else None,
             "date": last.date if last else None, "close": last.close if last else None,
@@ -95,6 +96,32 @@ class WatchlistObservationService:
             if not session.get(WatchlistObservation, key):
                 session.add(WatchlistObservation(asset_key=key, added_at=datetime.now()))
         self.db._run_write_transaction("register observation", write)
+
+    def assign_group_if_empty(self, codes, group):
+        """Assign a group without moving members that already belong to one."""
+        group_name = str(group or "").strip()
+        if not group_name:
+            return {"grouped": [], "preserved_groups": []}
+
+        grouped = []
+        preserved = []
+
+        def write(session):
+            now = datetime.now()
+            for code in codes:
+                key = self.identity(code)
+                obs = session.get(WatchlistObservation, key)
+                if obs is None:
+                    obs = WatchlistObservation(asset_key=key, added_at=now)
+                if obs.group_name and obs.group_name != group_name:
+                    preserved.append({"code": code, "group": obs.group_name})
+                    continue
+                obs.group_name = group_name
+                session.add(obs)
+                grouped.append(code)
+
+        self.db._run_write_transaction("assign watchlist group", write)
+        return {"grouped": grouped, "preserved_groups": preserved}
 
     def save(self, code, *, group, note, target, stop):
         session_day = self._target(code)

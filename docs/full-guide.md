@@ -526,10 +526,14 @@ daily_stock_analysis/
 | `SCHEDULE_ENABLED` | 启用定时任务 | `false` |
 | `SCHEDULE_TIME` | 定时执行时间 | `18:00` |
 | `SCHEDULE_TIMES` | 多个定时执行时间，逗号分隔；为空时使用 `SCHEDULE_TIME` | 空 |
+| `SCHEDULE_ANALYSIS_SCOPE` | 定时分析范围：`full`（默认，自选池 + 按大盘开关执行复盘）；`market`（仅大盘） | `full` |
 | `DSA_RUNTIME_SCHEDULER_TIMEOUT_SECONDS` | Web/API runtime scheduler 单次分析硬超时（秒，最小 60 秒）；超时后终止独立分析进程，不阻塞后续任务 | `2700` |
 | `DSA_TIMEOUT_PARTIAL_NOTIFY` | **默认开启（行为变化）**：硬超时后对已落库个股发送「部分完成」通知；此前超时不推送。`false` 时仍写入结构化 `last_error`，但不推送 | `true` |
 | `LOG_DIR` | 日志目录 | `./logs` |
 | `SAVE_CONTEXT_SNAPSHOT` | 保存分析历史 `context_snapshot`；设为 `false` 时新历史不保存 enhanced_context、market_phase_summary、AnalysisContextPack overview 或诊断快照，但不关闭当次 Prompt 低敏摘要 | `true` |
+
+设置 `SCHEDULE_ANALYSIS_SCOPE=market` 可保留自选池，仅让内置 CLI/Web/API/Desktop 定时任务（含 CLI 启动立即执行）运行大盘复盘；手动分析不受影响。`market` 显式选择大盘，不受 `MARKET_REVIEW_ENABLED` 限制，仍遵循 `MARKET_REVIEW_REGION`、交易日检查和通知配置。该配置在下次定时执行时重读；非法值报错。大盘模式不使用自选池全量分析的启动去重记录。Docker 可通过 `.env` 或环境变量配置；GitHub Actions 的独立 cron 工作流不使用此范围，单次仅大盘请使用 `python main.py --market-review`。
+
 
 `PER_STOCK_TIMEOUT_SECONDS` 适用于 CLI、每日 GitHub Actions、定时分析及 Bot 批量分析。Web 和桌面的交互式分析请求通过 API 分析队列直接运行单股任务，使用该队列的执行机制。
 

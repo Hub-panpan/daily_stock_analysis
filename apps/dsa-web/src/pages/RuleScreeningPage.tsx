@@ -6,7 +6,7 @@ import { useStockIndex } from '../hooks/useStockIndex';
 import { normalizeStockCode } from '../utils/stockCode';
 
 type Options = { latest_session: string; rules: Record<string, string> };
-type Scope = 'watchlist' | 'local';
+type Scope = 'watchlist' | 'local' | 'local_etf';
 type Match = 'any' | 'all';
 type ResultRow = {
   code: string; close: number; change: number | null; rules: string[];
@@ -25,6 +25,10 @@ type Result = {
 };
 type Task = { status: string; progress: number; message?: string; error?: string; result?: Result };
 type HistoryRow = { run_id: string; created_at: string | null; candidate_count: number };
+type PromoteResult = {
+  added: string[]; already_present: string[]; grouped: string[];
+  preserved_groups: { code: string; group: string }[];
+};
 const endpoint = '/api/v1/screening/rules';
 const sessionKey = 'dsa-rule-screening-task';
 const resultKey = 'dsa-rule-screening-result';
@@ -50,6 +54,10 @@ export default function RuleScreeningPage() {
   const [maxCap, setMaxCap] = useState('');
   const [sort, setSort] = useState<SortKey | 'default'>('default');
   const [ascending, setAscending] = useState(false);
+  const [groupName, setGroupName] = useState('');
+  const [saveCount, setSaveCount] = useState(10);
+  const [savingGroup, setSavingGroup] = useState(false);
+  const [saveMessage, setSaveMessage] = useState('');
   const { index } = useStockIndex();
   const names = useMemo(() => new Map(index.map(item => [normalizeStockCode(item.canonicalCode), item.nameZh])), [index]);
 
@@ -171,6 +179,30 @@ export default function RuleScreeningPage() {
     }
   }
 
+  async function saveToWatchlistGroup() {
+    if (!result) return;
+    const fallback = `${rules.map(rule => options?.rules[rule] ?? rule).join('+')} · ${result.as_of}`;
+    const name = groupName.trim() || fallback.slice(0, 50);
+    setSavingGroup(true);
+    setSaveMessage('');
+    try {
+      const { data } = await api.post<PromoteResult>(
+        `/api/v1/screening/runs/${encodeURIComponent(result.run_id)}/promote-watchlist`,
+        { top_n: Math.min(saveCount, result.results.length, 200), group_name: name },
+      );
+      setGroupName(name);
+      const preserved = data.preserved_groups.length;
+      setSaveMessage(
+        `已保存到“${name}”：新增 ${data.added.length} 只，归组 ${data.grouped.length} 只`+
+        `${preserved ? `，${preserved} 只保留原分组` : ''}。`,
+      );
+    } catch {
+      setSaveMessage('保存失败，请稍后重试。');
+    } finally {
+      setSavingGroup(false);
+    }
+  }
+
   const rows = result?.results ?? [];
   const industries = [...new Set(rows.flatMap(row => [...(row.industry ? [row.industry] : []), ...(row.concepts ?? [])]))].sort();
   const hasCap = rows.some(row => row.total_mv != null);
@@ -198,9 +230,10 @@ export default function RuleScreeningPage() {
           <input type="date" className={input} required value={date} max={options?.latest_session}
             disabled={busy} onChange={event => setDate(event.target.value)} />
         </label>
-        <label className="grid gap-1">股票范围
+        <label className="grid gap-1">证券范围：
           <select className={input} value={scope} disabled={busy} onChange={event => setScope(event.target.value as Scope)}>
             <option value="watchlist">我的自选</option><option value="local">本地有行情的股票</option>
+            <option value="local_etf">本地有行情的 ETF</option>
           </select>
         </label>
         <label className="grid gap-1">匹配方式
@@ -227,6 +260,22 @@ export default function RuleScreeningPage() {
         <h2 className="font-semibold">筛选结果 <span className="text-secondary-text">{result.as_of}</span></h2>
         <p className="tabular-nums text-secondary-text">应评估 {result.total} · 已评估 {result.evaluated} · 缺当天行情 {result.no_quote} · 历史不足 {result.insufficient} · 失败 {result.failed} · 命中 {result.candidate_count}</p>
         {result.saved === false && <p className="text-danger">本次历史记录写入失败。</p>}
+        {rows.length > 0 && <div className="flex flex-wrap items-end gap-2 pt-2">
+          <label className="grid gap-1">新建自选分组
+            <input className={`${input} w-60`} maxLength={50} value={groupName}
+              placeholder={`${rules.map(rule => options?.rules[rule] ?? rule).join('+')} · ${result.as_of}`.slice(0, 50)}
+              onChange={event => setGroupName(event.target.value)} />
+          </label>
+          <label className="grid gap-1">保存前 N 只
+            <input type="number" className={`${input} w-24`} min="1" max={Math.min(rows.length, 200)}
+              value={Math.min(saveCount, rows.length, 200)}
+              onChange={event => setSaveCount(Math.max(1, Math.min(200, Number(event.target.value) || 1)))} />
+          </label>
+          <button type="button" className="btn-primary" disabled={savingGroup}
+            onClick={() => void saveToWatchlistGroup()}>{savingGroup ? '保存中…' : '保存到自选池'}</button>
+          <span className="pb-2 text-xs text-secondary-text">已有非空分组的股票不会被移动</span>
+        </div>}
+        {saveMessage && <p role="status" className="text-secondary-text">{saveMessage}</p>}
       </header>
       {rows.length > 0 && <div className="flex flex-wrap items-end gap-2 border-b border-border p-3">
         <label className="grid gap-1">板块筛选

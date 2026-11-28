@@ -20,7 +20,7 @@ def extract_screening_candidates(
 ) -> Dict[str, Any]:
     """Extract normalized top N candidates from a specific or latest persisted ``ScreeningRun``."""
     db = db_manager or DatabaseManager.get_instance()
-    safe_n = max(1, min(int(top_n), 30))
+    safe_n = max(1, min(int(top_n), 200))
 
     if run_id is not None:
         run_data = db.get_screening_run(str(run_id).strip())
@@ -80,6 +80,7 @@ def promote_screening_to_watchlist(
     run_id: str,
     *,
     top_n: int = 10,
+    group_name: str = "",
     config_service: Optional[SystemConfigService] = None,
     db_manager: Optional[DatabaseManager] = None,
 ) -> Dict[str, Any]:
@@ -104,11 +105,22 @@ def promote_screening_to_watchlist(
         return added, already_present
 
     codes, (added, already_present) = edit_watchlist(svc, append_candidates)
+    group_result = {"grouped": [], "preserved_groups": []}
+    normalized_group = str(group_name or "").strip()
+    if normalized_group:
+        from src.services.watchlist_observation_service import WatchlistObservationService
+
+        selected_codes = [candidate["code"] for candidate in extracted["candidates"]]
+        group_result = WatchlistObservationService(db_manager).assign_group_if_empty(
+            selected_codes, normalized_group,
+        )
     return {
         "ok": True,
         "run_id": extracted["run_id"],
         "added": added,
         "already_present": already_present,
+        "group": normalized_group,
+        **group_result,
         "total_watchlist": len(codes),
     }
 

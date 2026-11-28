@@ -137,6 +137,122 @@ def _red_brick_rule(bars, lines, change):
     ])
 
 
+def _rolling_average(values, end, window):
+    start = end - window + 1
+    if start < 0:
+        return None
+    selected = values[start:end + 1]
+    if any(value is None or not isfinite(value) or value < 0 for value in selected):
+        return None
+    return sum(selected) / window
+
+
+def _bottom_violent_k_rule(bars):
+    """Evaluate the deterministic rules documented by volume_pillar_key_k.yaml."""
+    # 67 bars let the oldest day in the 28-day trigger window have a complete
+    # 40-day moving-volume history (67 - 28 == index 39).
+    required = 67
+    if len(bars) < required:
+        return _rule("底部暴力K", [
+            _factor("历史窗口", None, ">=", required),
+            _factor("KDJ J 值", reason="需要至少 40 根日 K"),
+            _factor("阳量／阴量比", reason="需要至少 40 根日 K"),
+            _factor("28 日整理结构", reason="需要至少 40 根日 K"),
+            _factor("28 日最大量为阳量", reason="需要至少 40 根日 K"),
+            _factor("倍量柱或关键 K", reason="需要至少 40 根日 K"),
+        ])
+
+    closes = [float(bar["close"]) for bar in bars]
+    opens = [float(bar["open"]) for bar in bars]
+    highs = [float(bar["high"]) for bar in bars]
+    lows = [float(bar["low"]) for bar in bars]
+    volumes = [bar.get("volume") for bar in bars]
+
+    frame = pd.DataFrame({"close": closes, "high": highs, "low": lows})
+    low9 = frame["low"].rolling(9).min()
+    high9 = frame["high"].rolling(9).max()
+    rsv = ((frame["close"] - low9) / (high9 - low9).where(high9 != low9) * 100).fillna(50)
+    k = rsv.ewm(alpha=1 / 3, adjust=False).mean()
+    d = k.ewm(alpha=1 / 3, adjust=False).mean()
+    j = _latest(3 * k - 2 * d)
+
+    def real_positive(index):
+        return index > 0 and closes[index] > opens[index] and closes[index] >= closes[index - 1]
+
+    def real_negative(index):
+        return index > 0 and closes[index] < opens[index] and closes[index] <= closes[index - 1]
+
+    def volume_sum(window, predicate):
+        start = len(bars) - window
+        values = [volumes[index] for index in range(start, len(bars)) if predicate(index)]
+        return None if any(value is None or not isfinite(value) or value < 0 for value in values) else sum(values)
+
+    ratios = []
+    ratio_evidence = []
+    for window in (21, 14):
+        positive = volume_sum(window, real_positive)
+        negative = volume_sum(window, real_negative)
+        ratio = positive / negative if positive is not None and negative not in (None, 0) else None
+        ratios.append(ratio)
+        ratio_evidence.append(f"{window}日 {ratio:.2f}" if ratio is not None else f"{window}日 无法计算")
+    best_ratio = max((value for value in ratios if value is not None), default=None)
+
+    recent28 = range(len(bars) - 28, len(bars))
+    open_low, open_high = min(opens[index] for index in recent28), max(opens[index] for index in recent28)
+    r85 = open_low + (open_high - open_low) * 0.85
+    latest = len(bars) - 1
+    high_volume_decline = (
+        closes[latest] >= r85
+        and volumes[latest] is not None and volumes[latest - 1] is not None
+        and volumes[latest] > 1.15 * volumes[latest - 1]
+        and closes[latest] < closes[latest - 1]
+    )
+
+    valid_volume_indices = [index for index in recent28 if volumes[index] is not None and isfinite(volumes[index])]
+    max_index = max(valid_volume_indices, key=lambda index: volumes[index]) if len(valid_volume_indices) == 28 else None
+    max_on_positive = int(real_positive(max_index)) if max_index is not None else None
+
+    pillar_dates = []
+    for index in recent28:
+        average40 = _rolling_average(volumes, index, 40)
+        if (index > 0 and average40 is not None and volumes[index] > 1.8 * volumes[index - 1]
+                and closes[index] > opens[index] and volumes[index] > average40):
+            pillar_dates.append(str(bars[index].get("date") or index))
+
+    average40 = _rolling_average(volumes, latest, 40)
+    close_low, close_high = min(closes[-40:]), max(closes[-40:])
+    r55 = close_low + (close_high - close_low) * 0.55
+    key_k = int(
+        average40 is not None
+        and closes[latest] > closes[latest - 1]
+        and closes[latest] >= opens[latest]
+        and volumes[latest] > 1.75 * average40
+        and closes[latest] > r55
+    )
+    trigger = int(len(pillar_dates) >= 3 or key_k == 1)
+    trigger_evidence = f"倍量阳柱 {len(pillar_dates)} 次"
+    if pillar_dates:
+        trigger_evidence += f"：{'、'.join(pillar_dates)}"
+    trigger_evidence += f" · 关键K {'是' if key_k else '否'} · R55 {r55:.3f}"
+
+    latest_volume_ratio = (
+        volumes[-1] / volumes[-2]
+        if volumes[-1] is not None and volumes[-2] not in (None, 0)
+        else None
+    )
+    factors = [
+        _factor("KDJ J 值", j, "<=", 13),
+        {**_factor("阳量／阴量比", best_ratio, ">", 1.5), "evidence": " · ".join(ratio_evidence)},
+        {**_factor("28 日整理结构", int(not high_volume_decline), ">=", 1),
+         "evidence": f"当前收盘 {closes[-1]:.3f} · 85% 位 {r85:.3f} · 当日/前日量 "
+                     + (f"{latest_volume_ratio:.2f}" if latest_volume_ratio is not None else "无法计算")},
+        {**_factor("28 日最大量为阳量", max_on_positive, ">=", 1),
+         "evidence": None if max_index is None else f"最大量日 {bars[max_index].get('date')} · 成交量 {volumes[max_index]:,.0f}"},
+        {**_factor("倍量柱或关键 K", trigger, ">=", 1), "evidence": trigger_evidence},
+    ]
+    return _rule("底部暴力K", factors)
+
+
 _SIGNAL_GROUPS = {
     "B1": ("规则B1", "规则B1宽松版"),
     "B2": ("规则B2",),
@@ -284,6 +400,8 @@ def evaluate_historical_rule(name, bars, lines, *, j_threshold=None, volume_rati
         return _red_brick_rule(bars, lines, change)
     if name == "单针":
         return _single_needle_rule(bars)
+    if name == "底部暴力K":
+        return _bottom_violent_k_rule(bars)
     if name in {"规则B1", "规则B1宽松版", "周线B1"}:
         period = "weekly" if name == "周线B1" else "daily"
         if period == "weekly":
@@ -322,7 +440,7 @@ class StockDiagnosisService:
         rules = [
             _rule("MACD底部共振", [_unknown("策略条件", "原站当前未展示逐项规则")]),
             _red_brick_rule(daily, lines, change),
-            _rule("底部暴力K", [_unknown("策略条件", "原站当前未展示逐项规则")]),
+            _bottom_violent_k_rule(daily),
             signal_rules["规则B1"],
             _weekly_b1(weekly, weekly_lines),
             signal_rules["规则B1宽松版"],

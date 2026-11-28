@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 > Release notes are generated from merged PRs and archived here by version. For the published notes, see [GitHub Releases](https://github.com/ZhuLinsen/daily_stock_analysis/releases).
 
 ## [Unreleased]
+- [修复] 桌面更新入口复用统一提示组件；修正信号刷新测试的固定日期，避免随时间推移超出查询范围。
+- [改进] 战法选股保存到自选分组的单次上限从 30 只提高至 200 只，同步前端、接口校验与后台提取限制。
+- [改进] 战法选股“股票范围”改为“证券范围”，新增本地沪深 ETF 范围；本地股票范围排除基金代码和指数，保留既有参数与历史记录。
+- [修复] 名称库补充东方财富 ETF 名单，只保存名称、代码及上市市场；独立缓存并合并到自选名称和搜索，失败保留原资料。
+- [修复] 自选观察池接口直接携带本地证券名称，手机端名称库下载超时或失败时仍可显示已保存分组的中文名称。
+- [改进] 自选观察池手机端采用可展开的证券列表、顶部行情摘要和底部固定切股栏，支持在当前分组内连续预览。
+- [修复] 独立行情更新合并自选池股票、ETF 与港股，按市场收盘日期补齐日线；复用证券解析消除 `003` 等前缀遗漏，避免完成标记跳过新增自选证券，并保留个股数据源故障切换。
+- [改进] 指数看板“数据更新与信号记录”默认查询最近六个月，保留手动调整日期范围。
+- [新功能] 新增 `SCHEDULE_ANALYSIS_SCOPE=market`，内置定时任务可仅执行大盘复盘，保留自选池与手动分析行为；默认 `full` 兼容原流程。
 - [改进] Fork 同步上游至 2026-11-21，保留妙想 MCP、自定义策略和本地 CLI 适配；新增依赖与验证边界见 `docs/upstream-updates/SYNC-2026-11-21.md`。
 - [修复] 本地 CLI 分析后端保留显式代理环境变量，使需要代理的 Codex 网络连接可用。
 - [修复] 生成后端连接测试接受经 API 转换的整数浮点超时参数（如 45.0），避免误报 unsafe_config；小数超时仍按整数约束拒绝。

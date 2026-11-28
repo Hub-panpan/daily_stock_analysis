@@ -198,10 +198,10 @@ def screening_check(
 
 class RuleScreenRequest(BaseModel):
     as_of: date
-    scope: Literal["watchlist", "local"] = "watchlist"
+    scope: Literal["watchlist", "local", "local_etf"] = "watchlist"
     match: Literal["any", "all"] = "any"
-    rules: list[Literal["b1", "b1_loose", "b1_weekly", "b2", "red_brick", "single_needle"]] = Field(
-        min_length=1, max_length=6,
+    rules: list[Literal["bottom_violent_k", "b1", "b1_loose", "b1_weekly", "b2", "red_brick", "single_needle"]] = Field(
+        min_length=1, max_length=7,
     )
 
     @field_validator("rules")
@@ -384,7 +384,8 @@ def screening_source_history(
 
 
 class ScreeningPromoteRequest(BaseModel):
-    top_n: int = Field(10, ge=1, le=30)
+    top_n: int = Field(10, ge=1, le=200)
+    group_name: str = Field("", max_length=50)
 
 
 class ScreeningAnalyzeTopRequest(BaseModel):
@@ -406,7 +407,8 @@ def promote_screening_run_to_watchlist(
     req = request or ScreeningPromoteRequest()
     try:
         return promote_screening_to_watchlist(
-            run_id, top_n=req.top_n, db_manager=db_manager, config_service=config_service,
+            run_id, top_n=req.top_n, group_name=req.group_name,
+            db_manager=db_manager, config_service=config_service,
         )
     except HTTPException:
         raise

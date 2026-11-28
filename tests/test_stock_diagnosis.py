@@ -144,6 +144,52 @@ def test_tepu_volume_ratio_uses_previous_five_bars():
     assert _tepu_breakout_factor(bars[-5:], 3)["status"] == "insufficient"
 
 
+def test_bottom_violent_k_implements_volume_pillar_conditions_without_yaml_runtime():
+    from src.services.stock_diagnosis_service import _bottom_violent_k_rule
+
+    bars = []
+    previous = 10.0
+    pillar_indices = {55, 60, 65}
+    for index in range(70):
+        positive = index % 2 == 1 or index in pillar_indices
+        close = previous + (0.08 if positive else -0.02)
+        volume = 260 if index in pillar_indices else (140 if positive else 40)
+        bars.append({
+            "date": f"2026-01-{index + 1:02d}",
+            "open": close - 0.05 if positive else close + 0.05,
+            "high": close + 0.1,
+            "low": close - 0.1,
+            "close": close,
+            "volume": volume,
+        })
+        previous = close
+
+    with patch("src.services.stock_diagnosis_service._latest", return_value=10):
+        rule = _bottom_violent_k_rule(bars)
+
+    assert rule["status"] == "matched"
+    assert [factor["status"] for factor in rule["factors"]] == ["passed"] * 5
+    assert "倍量阳柱" in rule["factors"][-1]["evidence"]
+    assert "2026-01-56" in rule["factors"][-1]["evidence"]
+
+    bars[-1]["close"] = bars[-2]["close"] - 0.01
+    bars[-1]["open"] = bars[-1]["close"] + 0.05
+    bars[-1]["volume"] = bars[-2]["volume"] * 2
+    with patch("src.services.stock_diagnosis_service._latest", return_value=10):
+        failed = _bottom_violent_k_rule(bars)
+    assert failed["status"] == "unmatched"
+    assert failed["factors"][2]["status"] == "failed"
+
+
+def test_bottom_violent_k_requires_history_for_each_28_day_volume_average():
+    from src.services.stock_diagnosis_service import _bottom_violent_k_rule
+
+    bars = [{"open": 1, "high": 1, "low": 1, "close": 1, "volume": 1}] * 66
+    rule = _bottom_violent_k_rule(bars)
+    assert rule["status"] == "insufficient"
+    assert rule["factors"][0]["threshold"] == 67
+
+
 def test_b2_uses_local_first_version_thresholds():
     from src.services.stock_diagnosis_service import _b2_rule
 

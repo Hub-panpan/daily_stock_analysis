@@ -113,7 +113,8 @@ def _load_stock_index_payload(index_path: Path) -> list:
         raise ValueError(
             f"Unexpected {_STOCK_INDEX_FILENAME} payload type: {type(raw_items).__name__}"
         )
-    return raw_items
+    from src.services.etf_name_service import merge_etf_index_rows
+    return merge_etf_index_rows(raw_items)
 
 
 def _build_stock_name_map(raw_items: list) -> Dict[str, str]:

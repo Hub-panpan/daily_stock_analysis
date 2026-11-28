@@ -1,21 +1,30 @@
-"""Completed-session incremental refresh for locally stored A-share daily bars."""
+"""Completed-session refresh for the A-share universe and persisted watchlist."""
 from __future__ import annotations
 
+import copy
 import json
+import math
 import logging
 import threading
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy import func, select
 
+import pandas as pd
+
+from data_provider import DataFetcherManager
 from data_provider.yfinance_fetcher import YfinanceFetcher
 from src.config import get_config
-from src.core.trading_calendar import get_effective_trading_date
+from src.core.trading_calendar import (
+    MarketPhase, get_effective_trading_date, get_market_for_stock, infer_market_phase,
+)
+from src.services.stock_list_parser import ParseStatus, parse_analysis_target
 from src.storage import DatabaseManager, IndexBoardUpdateState, StockDaily
 
 logger = logging.getLogger(__name__)
@@ -37,13 +46,12 @@ def _candidate_identities(db: DatabaseManager) -> set[str]:
     code_idx = columns.index("code")
     amount_idx = columns.index("amount")
     identities: set[str] = set()
-    prefixes = ("600", "601", "603", "605", "000", "001", "002", "300", "301", "688")
     for row in payload["data"]:
         code = str(row[code_idx]).zfill(6)
-        if code.startswith(prefixes) and float(row[amount_idx] or 0) > 0:
-            identity = db._derive_canonical_id(code)
-            if identity:
-                identities.add(identity)
+        parsed = parse_analysis_target(code)
+        if (parsed.asset_type == ParseStatus.STOCK and parsed.exchange in {"SH", "SZ", "BJ"}
+                and float(row[amount_idx] or 0) > 0):
+            identities.add(parsed.canonical_id)
     return identities
 
 
@@ -83,27 +91,101 @@ def _wait_for_request_slot(interval_seconds: float) -> None:
         time.sleep(min(1.0, delay))
 
 
-def _fetch_symbol(item: tuple[str, str, date], *, target: date, interval: float):
-    canonical_id, code, latest_date = item
-    provider = YfinanceFetcher()
+@dataclass(frozen=True)
+class DailyUpdateItem:
+    canonical_id: str
+    code: str
+    latest: date
+    target: date
+    watchlist: bool = False
+    error: str | None = None
+
+
+def _prepare_items(db, config, target):
+    # Freeze the persisted watchlist once; never mutate the shared Config object.
+    config = copy.copy(config)
+    config.refresh_stock_list()
+    now = datetime.now(timezone.utc)
+    cn_target = min(target, get_effective_trading_date("cn", current_time=now))
+    items = {
+        identity: DailyUpdateItem(identity, code, latest, cn_target)
+        for identity, code, latest in _stale_symbols(db, cn_target)
+    }
+    targets = {}
+    with db.get_session() as session:
+        for code in config.stock_list:
+            parsed = parse_analysis_target(code)
+            if parsed.asset_type == ParseStatus.UNSUPPORTED:
+                items[code] = DailyUpdateItem(
+                    code, code, target - timedelta(days=120), target, True, "unsupported_target",
+                )
+                continue
+            identity = parsed.canonical_id
+            market = ({"SH": "cn", "SZ": "cn", "BJ": "cn", "HK": "hk", "US": "us"}
+                      .get(parsed.exchange) or get_market_for_stock(code))
+            if market not in targets:
+                phase = infer_market_phase(market, current_time=now)
+                targets[market] = (
+                    (cn_target if market == "cn" else
+                     get_effective_trading_date(market, current_time=now)),
+                    "calendar_unavailable" if phase == MarketPhase.UNKNOWN else None,
+                )
+            completed, error = targets[market]
+            # Check the actual target bar, not only MAX(date): a partial/future
+            # bar must not hide a missing completed session or be used as close.
+            close = session.scalar(select(StockDaily.close).where(
+                StockDaily.canonical_id == identity, StockDaily.date == completed,
+                StockDaily.close > 0,
+            ).limit(1))
+            if close is not None and math.isfinite(close) and not error:
+                items.pop(identity, None)
+                continue
+            latest = session.scalar(select(func.max(StockDaily.date)).where(
+                StockDaily.canonical_id == identity, StockDaily.date < completed,
+            )) or completed - timedelta(days=120)
+            items[identity] = DailyUpdateItem(identity, code, latest, completed, True, error)
+    return list(items.values())
+
+
+def _fetch_symbol(item: DailyUpdateItem, *, interval: float):
+    if item.error:
+        logger.warning("Daily update skipped code=%s reason=%s", item.code, item.error)
+        return item, None, "", item.error
+    provider = DataFetcherManager() if item.watchlist else YfinanceFetcher()
+    source = ""
     for attempt in range(2):
         _wait_for_request_slot(interval)
         try:
-            frame = provider.get_daily_data(
-                code,
-                start_date=str(latest_date - timedelta(days=5)),
-                end_date=str(target),
+            # Use the parser's exchange for the bulk Yahoo path as well: bare
+            # 605xxx / 003xxx must not fall through provider-specific guesses.
+            code = item.code
+            if not item.watchlist:
+                parsed = parse_analysis_target(code)
+                suffix = {"SH": "SS", "SZ": "SZ", "BJ": "BJ"}[parsed.exchange]
+                code = f"{parsed.normalized_code or code.split('.')[0]}.{suffix}"
+            result = provider.get_daily_data(
+                code, start_date=str(item.latest - timedelta(days=5)), end_date=str(item.target),
             )
-            if frame is not None and not frame.empty and str(frame["date"].max())[:10] == str(target):
-                return item, frame, provider.name, None
+            if item.watchlist:
+                frame, source = result
+            else:
+                frame, source = result, provider.name
+            if frame is not None and not frame.empty:
+                dates = pd.to_datetime(frame["date"]).dt.date
+                frame = frame.loc[dates <= item.target].copy()
+                completed = frame.loc[pd.to_datetime(frame["date"]).dt.date == item.target, "close"]
+                if any(pd.notna(value) and math.isfinite(float(value)) and float(value) > 0
+                       for value in completed):
+                    return item, frame, source, None
             reason = "missing_latest_bar"
-        except Exception as exc:  # noqa: BLE001 - one symbol must not abort the market batch.
+        except Exception as exc:  # noqa: BLE001 - isolate individual symbols.
             reason = type(exc).__name__
         time.sleep(1 + attempt)
-    return item, None, provider.name, reason
+    logger.warning("Daily update failed code=%s target=%s reason=%s", item.code, item.target, reason)
+    return item, None, source, reason
 
 
-def refresh_full_market_daily(db=None, *, target: date | None = None) -> dict[str, Any]:
+def refresh_full_market_daily(db=None, *, target: date | None = None, _items=None) -> dict[str, Any]:
     """Incrementally update every locally seeded A-share to the completed session."""
     if not _RUN_LOCK.acquire(blocking=False):
         return {"status": "running"}
@@ -111,7 +193,7 @@ def refresh_full_market_daily(db=None, *, target: date | None = None) -> dict[st
         db = db or DatabaseManager.get_instance()
         config = get_config()
         target = target or get_effective_trading_date("cn")
-        items = _stale_symbols(db, target)
+        items = _prepare_items(db, config, target) if _items is None else _items
         if not items:
             return {"status": "current", "target": str(target), "total": 0, "updated": 0, "failed": 0}
 
@@ -124,19 +206,19 @@ def refresh_full_market_daily(db=None, *, target: date | None = None) -> dict[st
         logger.info("[FullMarketDaily] target=%s stale=%d workers=%d", target, len(items), workers)
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="full-market-daily") as pool:
             pending = {
-                pool.submit(_fetch_symbol, item, target=target, interval=interval): item
+                pool.submit(_fetch_symbol, item, interval=interval): item
                 for item in items
             }
             for completed, future in enumerate(as_completed(pending), start=1):
-                (canonical_id, code, _), frame, provider, error = future.result()
+                item, frame, provider, error = future.result()
                 if frame is None:
                     failures[error or "unknown"] += 1
                 else:
                     inserted += db.save_daily_data(
                         frame,
-                        code,
+                        item.code,
                         data_source=provider,
-                        canonical_id=canonical_id,
+                        canonical_id=item.canonical_id,
                     )
                     updated += 1
                 if completed % 250 == 0:
@@ -167,12 +249,13 @@ def ensure_full_market_daily_current(db=None, *, target: date | None = None, for
     """Claim and run one full-market update per completed trading session."""
     db = db or DatabaseManager.get_instance()
     target = target or get_effective_trading_date("cn")
+    items = _prepare_items(db, get_config(), target)
     now = datetime.now(timezone.utc).replace(tzinfo=None)
 
     def claim(session):
         state = session.get(IndexBoardUpdateState, STATE_KEY)
         if not force and state:
-            if state.completed_target and state.completed_target >= target:
+            if state.completed_target and state.completed_target >= target and not items:
                 return {"status": "current", "target": str(target), "error": state.error}
             if state.last_attempt and now - state.last_attempt < timedelta(minutes=30):
                 return {"status": "retry_later", "target": str(target), "error": state.error}
@@ -185,7 +268,7 @@ def ensure_full_market_daily_current(db=None, *, target: date | None = None, for
     if skipped:
         return skipped
     try:
-        result = refresh_full_market_daily(db, target=target)
+        result = refresh_full_market_daily(db, target=target, _items=items)
         error = None if not result.get("failed") else f"{result['failed']} symbols failed"
     except Exception as exc:
         logger.exception("Full-market daily update failed")

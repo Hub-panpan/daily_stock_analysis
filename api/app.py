@@ -202,6 +202,9 @@ async def _refresh_stock_index_cache_in_background(reason: str) -> None:
 
         settings = settings_from_config(get_config())
         result = await run_in_threadpool(refresh_remote_stock_index_cache, settings)
+        if settings.enabled:
+            from src.services.etf_name_service import refresh_etf_names
+            await run_in_threadpool(refresh_etf_names)
         if result.refreshed:
             logger.info("[stock-index] background refresh completed (%s): %s", reason, result.cache_path)
     except asyncio.CancelledError:
@@ -513,6 +516,10 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
                 status_code=404,
                 media_type="text/plain",
             )
+        from src.services.etf_name_service import load_etf_names, merge_etf_index_rows
+        if load_etf_names():
+            payload = json.loads(index_path.read_text(encoding="utf-8"))
+            return JSONResponse(merge_etf_index_rows(payload), headers=_STOCK_INDEX_HEADERS)
         return FileResponse(
             index_path,
             media_type="application/json",

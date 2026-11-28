@@ -36,3 +36,18 @@ def test_watchlist_observation_close_alert_and_retry(tmp_path):
         triggers = session.scalars(select(AlertTriggerRecord)).all()
         assert len(triggers) == 1
         assert triggers[0].data_timestamp.date() == dates[1]
+
+
+def test_saved_group_names_are_included_without_frontend_index(tmp_path):
+    db = DatabaseManager(db_url=f"sqlite:///{tmp_path / 'names.db'}")
+    service = WatchlistObservationService(db)
+    codes = ['603338', '603366', '000039.SZ']
+    service.assign_group_if_empty(codes, '20261126保存')
+    with patch.object(service, '_target', return_value=date(2026, 11, 26)):
+        rows = service.list(codes)
+        detail = service.detail('603338', 'daily')
+        missing = service.list(['999999'])[0]
+    assert [row['name'] for row in rows] == ['浙江鼎力', '日出东方', '中集集团']
+    assert all(row['group'] == '20261126保存' for row in rows)
+    assert detail['name'] == '浙江鼎力'
+    assert missing['name'] is None and missing['code'] == '999999'
