@@ -40,7 +40,7 @@ test('switches language during a screening run and on its completed results', as
   });
   await page.clock.install();
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto('/screening');
+  await page.goto('/screening?mode=strategy');
   const runButton = page.getByRole('button', { name: 'Run screening', exact: true });
   await expect(runButton).toBeEnabled();
   const initialStatusRequests = statusRequests;

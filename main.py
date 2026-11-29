@@ -821,7 +821,7 @@ def _resolve_daily_market_context_market(market: str, normalized_region: str) ->
     if "," not in normalized_region:
         return market
     parts = [item.strip() for item in normalized_region.split(",") if item.strip()]
-    if parts and all(item in {"jp", "kr", "tw"} for item in parts):
+    if parts and all(item in {"jp", "kr", "tw", "au"} for item in parts):
         return parts[0]
     return market
 
@@ -831,7 +831,7 @@ def _resolve_daily_market_context_target_date(
     current_time: datetime,
 ) -> date:
     normalized_region = str(region or "cn").strip().lower()
-    market = normalized_region if normalized_region in {"cn", "hk", "us", "jp", "kr", "tw"} else "cn"
+    market = normalized_region if normalized_region in {"cn", "hk", "us", "jp", "kr", "tw", "au"} else "cn"
 
     from src.core.trading_calendar import get_effective_trading_date
 
@@ -1536,6 +1536,9 @@ def start_api_server(host: str, port: int, config: Config) -> None:
 
     probe = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_STREAM)
     try:
+        # Match Uvicorn's Unix bind behavior during a graceful restart.
+        if os.name != "nt":
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         probe.bind((host, port))
     except OSError as exc:
         raise RuntimeError(f"FastAPI port is not available: {host}:{port}") from exc

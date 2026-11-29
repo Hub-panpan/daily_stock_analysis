@@ -11,6 +11,12 @@ for (const state of ['disabled', 'error', 'unavailable'] as const) {
       if (pathname.endsWith('/auth/status')) {
         return route.fulfill({ json: { authEnabled: false, loggedIn: true, setupState: 'no_password' } });
       }
+      if (pathname.endsWith('/screening/rules')) {
+        return route.fulfill({ json: { latest_session: '2026-11-27', rules: { b1: '规则B1' } } });
+      }
+      if (pathname.endsWith('/screening/rules/history')) {
+        return route.fulfill({ json: { runs: [] } });
+      }
       if (pathname.endsWith('/screening/status')) {
         if (failed) return route.fulfill({ status: 503, json: { detail: 'Fixture status unavailable' } });
         return route.fulfill({ json: { enabled: state === 'unavailable', available: state !== 'unavailable' } });
@@ -25,6 +31,7 @@ for (const state of ['disabled', 'error', 'unavailable'] as const) {
     const nav = page.getByRole('complementary', { name: '桌面侧边导航' });
     await nav.getByRole('link', { name: '选股', exact: true }).click();
     await expect(page).toHaveURL(/\/screening$/);
+    await page.getByRole('link', { name: '策略选股', exact: true }).click();
     await expect(page.getByRole('button', { name: /运行选股/ })).toBeDisabled();
     if (state === 'disabled') {
       await expect(page.getByRole('button', { name: '开启选股', exact: true })).toBeVisible();

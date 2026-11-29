@@ -268,7 +268,10 @@ class TestPrefetchStockNames(unittest.TestCase):
             def disconnect(self):
                 return None
 
-        with patch.object(pytdx, "_get_pytdx", return_value=_FakeApi):
+        with (
+            patch("data_provider.base.get_index_stock_name", return_value=None),
+            patch.object(pytdx, "_get_pytdx", return_value=_FakeApi),
+        ):
             first = manager.get_stock_name("159559", allow_realtime=False)
             second = manager.get_stock_name("159560", allow_realtime=False)
 

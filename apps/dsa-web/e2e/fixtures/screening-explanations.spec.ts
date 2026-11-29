@@ -73,7 +73,7 @@ for (const state of ['complete', 'local-only', 'inferred', 'awaiting-evidence'] 
       await route.fulfill({ json });
     });
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.goto('/screening');
+    await page.goto('/screening?mode=strategy');
     const run = page.getByRole('button', { name: '运行选股', exact: true });
     await expect(run).toBeEnabled();
     await run.click();
@@ -144,7 +144,7 @@ test('legacy history restores a summary without inventing provenance', async ({ 
     await route.fulfill({ json });
   });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto('/screening');
+  await page.goto('/screening?mode=strategy');
   const selected = page.getByText('为什么入选', { exact: true }).locator('..');
   const now = page.getByText('为什么现在', { exact: true }).locator('..');
   await expect(selected).toContainText('历史摘要（来源未记录）：旧版保存的估值理由');
