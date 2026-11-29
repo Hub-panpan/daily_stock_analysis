@@ -34,15 +34,6 @@
 > [!TIP]
 > 🔎 **不知道選哪檔股？** 開源選股 [AlphaSift](https://github.com/ZhuLinsen/alphasift) 每日選股+策略追蹤 → [**免安裝線上看今日選股**](https://alphasift.zhulinsen.tech/?lang=zh&utm_source=dsa_readme)
 
-<details open>
-<summary><strong>💖 贊助商 (Sponsors)</strong></summary>
-<table>
-  <tr><td align="center"><a href="https://modelflare.dev/sign-up?utm_source=github&amp;utm_campaign=daily_stock_analysis"><img src="assets/modelflare_banner_cht.png" alt="Modelflare" width="720"></a><br>感謝 <strong>Modelflare</strong> 贊助本項目！由美國 Havenbyte LLC 營運，滿血穩定不摻水，低成本接入 GPT、Claude、Gemini、Grok 及 40+ 圖片/影片模型。指定 OpenAI 分組提供 <strong>65% / 75% / 85% 每日快取命中率保障</strong>；單筆儲值 <strong>US$20 解鎖 GPT 0.015x</strong>，<strong>US$50 解鎖 Claude 0.03x</strong>。<a href="https://modelflare.dev/sign-up?utm_source=github&amp;utm_campaign=daily_stock_analysis">專屬連結註冊</a></td></tr>
-  <tr><td align="center"><a href="https://console.x6pro.io/register?code=zJ2qSdns"><img src="./assets/x6ai_banner.png" alt="x6.ai" width="720" height="187"></a><br>100+ 模型 $5 包月，Claude 1.9 折、GPT 0.9 折、DeepSeek 5.8 折，首充立減 20%。<a href="https://console.x6pro.io/register?code=zJ2qSdns">專屬連結註冊</a></td></tr>
-  <tr><td align="center"><a href="https://serpapi.com/github-daily-stock-analysis" target="_blank"><img src="assets/serpapi_banner_zh.png" alt="輕鬆抓取搜尋引擎上的即時金融新聞數據 - SerpApi" width="300" height="141" style="width: 300px; height: 141px; object-fit: contain;"></a></td></tr>
-</table>
-</details>
-
 ## 🖥️ 產品預覽
 
 <p align="center">
@@ -57,6 +48,9 @@
 | AI 決策報告 | 核心結論、評分、趨勢、買賣點位、風險警報、催化因素、操作檢查清單 |
 | 多市場數據聚合 | 覆蓋 A股、港股、美股、日股、韓股、台股和 ETF，支援行情、K 線、技術指標、新聞、公告、基本面與報告輔助數據；不同市場的數據源和能力邊界見 [市場支持邊界](./market-support.md) |
 | Web / 桌面工作台 | 手動分析、任務進度、歷史報告、完整 Markdown、回測、持倉、配置管理、淺色 / 深色主題 |
+| 指數看板與大盤復盤 | 指數日／週／月 K 線、本地匯入的活躍市值、多空區間、白黃線和磚形圖；A 股復盤引用同源活躍市值事實，詳見 [指數看板（簡體中文）](./index-board.md) |
+| 自選觀察池 | 分組管理、個股 K 線和戰法訊號，支援疊加近兩年活躍市值曲線與多空背景，詳見 [觀察池（簡體中文）](./watchlist-observations.md) |
+| 選股與歷史回測 | 量化選股、基於本地行情的戰法篩選、結果儲存至自選分組及規則歷史回測，詳見 [選股引擎（簡體中文）](./screening-engine.md) 與 [歷史回測（簡體中文）](./historical-backtest.md) |
 | Agent 策略問股 | 多輪追問，支援均線、纏論、波浪、趨勢、量化因子、熱點、事件、成長、預期等 20 種內建策略，覆蓋 Web/Bot/API |
 | 智能匯入與補全 | 圖片、CSV/Excel、剪貼簿匯入；股票代碼/名稱/拼音/別名補全 |
 | 自動化與推送 | GitHub Actions、Docker、本地定時任務、FastAPI 服務和企業微信/飛書/Telegram/Discord/Slack/郵件推送 |
@@ -167,7 +161,7 @@ Windows 原始碼安裝建議使用較短的專案路徑（例如 `C:\dsa`）。
 
 ```bash
 # 克隆項目
-git clone https://github.com/ZhuLinsen/daily_stock_analysis.git && cd daily_stock_analysis
+git clone https://github.com/Hub-panpan/daily_stock_analysis.git && cd daily_stock_analysis
 
 # 安裝依賴
 pip install -r requirements.txt
@@ -267,14 +261,6 @@ python main.py --webui-only
       <a href="mailto:zhuls345@gmail.com">zhuls345@gmail.com</a><br>
       項目諮詢、部署支援與功能擴展
     </td>
-    <td align="center" rowspan="3" valign="middle" width="148">
-      <a href="http://xhslink.com/m/tU520DWCKT" target="_blank"><img src="assets/xiaohongshu_tick.jpg" width="112" alt="小紅書二維碼"></a><br>
-      <sub>掃碼關注小紅書</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="92" valign="top"><strong>小紅書</strong></td>
-    <td valign="top"><a href="http://xhslink.com/m/tU520DWCKT">歡迎關注小紅書</a></td>
   </tr>
   <tr>
     <td width="92" valign="top"><strong>問題反饋</strong></td>

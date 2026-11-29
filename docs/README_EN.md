@@ -34,15 +34,6 @@ English | [简体中文](../README.md) | [繁體中文](README_CHT.md)
 > [!TIP]
 > 🔎 **Need stock ideas?** Open-source [AlphaSift](https://github.com/ZhuLinsen/alphasift): daily picks + strategy tracking → [**Today's picks (no install)**](https://alphasift.zhulinsen.tech/?lang=en&utm_source=dsa_readme)
 
-<details open>
-<summary><strong>💖 Sponsors</strong></summary>
-<table>
-  <tr><td align="center"><a href="https://modelflare.dev/sign-up?utm_source=github&amp;utm_campaign=daily_stock_analysis"><img src="assets/modelflare_banner_en.png" alt="Modelflare" width="720"></a><br>Thanks to <strong>Modelflare</strong> for sponsoring this project! Operated by US-based Havenbyte LLC, it offers full-strength, stable GPT, Claude, Gemini, Grok and 40+ image/video models at lower cost. Selected OpenAI groups offer <strong>65% / 75% / 85% daily cache-hit guarantees</strong>; a single <strong>US$20 top-up unlocks GPT at 0.015x</strong>, and <strong>US$50 unlocks Claude at 0.03x</strong>. <a href="https://modelflare.dev/sign-up?utm_source=github&amp;utm_campaign=daily_stock_analysis">Register via this exclusive link</a></td></tr>
-  <tr><td align="center"><a href="https://console.x6pro.io/register?code=zJ2qSdns"><img src="./assets/x6ai_banner.png" alt="x6.ai" width="720" height="187"></a><br>100+ models from $5/month. Claude 81% off, GPT 91% off, DeepSeek 42% off, plus 20% off your first top-up. <a href="https://console.x6pro.io/register?code=zJ2qSdns">Register</a></td></tr>
-  <tr><td align="center"><a href="https://serpapi.com/github-daily-stock-analysis" target="_blank"><img src="assets/serpapi_banner_en.png" alt="Easily scrape real-time financial news data from search engines - SerpApi" width="300" height="141" style="width: 300px; height: 141px; object-fit: contain;"></a></td></tr>
-</table>
-</details>
-
 ## 🖥️ Product Preview
 
 <p align="center">
@@ -57,6 +48,9 @@ English | [简体中文](../README.md) | [繁體中文](README_CHT.md)
 | AI decision reports | Core conclusion, score, trend, entry/exit levels, risk alerts, catalysts, and action checklist |
 | Multi-market data | Covers A-shares, Hong Kong, US, Japanese, Korean, Taiwan stocks, and ETFs, with quotes, K-lines, technical indicators, news, announcements, fundamentals, and report context. Data-source coverage and market boundaries are documented in [market boundaries](./market-support_EN.md) |
 | Web / desktop workspace | Manual analysis, task progress, history, full Markdown reports, backtest, portfolio, settings, and light/dark themes |
+| Index board & market review | Daily/weekly/monthly index charts, locally imported active market value (AMV), regimes, trend lines, and bricks; A-share reviews use the same AMV evidence. See [index board (Chinese)](./index-board.md) |
+| Watchlist observations | Groups, stock charts, and strategy signals, with AMV curves and regime backgrounds covering the latest two years. See [watchlist observations (Chinese)](./watchlist-observations.md) |
+| Screening & historical backtests | Quantitative screening, local-data strategy screening, saving results to watchlist groups, and rule-based historical backtests. See [screening engine (Chinese)](./screening-engine.md) and [historical backtests (Chinese)](./historical-backtest.md) |
 | Agent strategy chat | Multi-turn Q&A with 21 built-in strategies across Web/Bot/API |
 | Smart import & autocomplete | Image, CSV/Excel, clipboard import; code/name/pinyin/alias autocomplete |
 | Automation & notifications | GitHub Actions, Docker, local scheduler, FastAPI service, and WeChat Work / Feishu / Telegram / Discord / Slack / Email delivery |
@@ -168,7 +162,7 @@ For a Windows source install, use a short project path such as `C:\dsa`. See [in
 
 ```bash
 # Clone the project
-git clone https://github.com/ZhuLinsen/daily_stock_analysis.git && cd daily_stock_analysis
+git clone https://github.com/Hub-panpan/daily_stock_analysis.git && cd daily_stock_analysis
 
 # Install dependencies
 pip install -r requirements.txt
@@ -288,14 +282,6 @@ After configuring any available AI API key, the Web `/chat` page can use strateg
       <a href="mailto:zhuls345@gmail.com">zhuls345@gmail.com</a><br>
       Project consulting, deployment support, and feature extensions
     </td>
-    <td align="center" rowspan="3" valign="middle" width="148">
-      <a href="http://xhslink.com/m/tU520DWCKT" target="_blank"><img src="assets/xiaohongshu_tick.jpg" width="112" alt="Xiaohongshu QR code"></a><br>
-      <sub>Follow on Xiaohongshu</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="92" valign="top"><strong>Xiaohongshu</strong></td>
-    <td valign="top"><a href="http://xhslink.com/m/tU520DWCKT">Follow on Xiaohongshu</a></td>
   </tr>
   <tr>
     <td width="92" valign="top"><strong>Feedback</strong></td>
