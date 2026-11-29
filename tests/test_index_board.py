@@ -188,6 +188,9 @@ def test_full_history_warmup_is_independent_of_display_window(db, tmp_path):
     short = service.read('amv', window='1y')['indicators']
     assert len(short) < len(full)
     assert short[-1] == full[-1]
+    two_year = service.read('amv', window='2y')['indicators']
+    assert len(short) < len(two_year) < len(full)
+    assert two_year[-1] == full[-1]
     for period in ('weekly', 'monthly'):
         full = service.read('amv', period=period, window='all')['indicators']
         short = service.read('amv', period=period, window='1y')['indicators']

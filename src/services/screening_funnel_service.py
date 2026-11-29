@@ -12,10 +12,15 @@ from src.services.watchlist_service import canonicalize_watchlist_code, edit_wat
 from src.storage import DatabaseManager
 
 
+class InvalidScreeningSelection(ValueError):
+    """Selected codes must belong to the saved screening run."""
+
+
 def extract_screening_candidates(
     run_id: Optional[str] = None,
     *,
     top_n: int = 10,
+    selected_codes: Optional[List[str]] = None,
     db_manager: Optional[DatabaseManager] = None,
 ) -> Dict[str, Any]:
     """Extract normalized top N candidates from a specific or latest persisted ``ScreeningRun``."""
@@ -43,6 +48,12 @@ def extract_screening_candidates(
         [],
     )
 
+    selected_keys = None
+    if selected_codes is not None:
+        if not 1 <= len(selected_codes) <= 200:
+            raise InvalidScreeningSelection("选择的证券数量须在 1 至 200 之间")
+        selected_keys = list(dict.fromkeys(watchlist_match_key(code.strip()) for code in selected_codes))
+    selected_set = set(selected_keys or [])
     candidates: List[Dict[str, Any]] = []
     seen_codes: set[str] = set()
     for row in raw_rows:
@@ -55,6 +66,8 @@ def extract_screening_candidates(
         identity = watchlist_match_key(norm_code)
         if identity in seen_codes or (identity.startswith("stock:") and not is_code_like(norm_code)):
             continue
+        if selected_keys is not None and identity not in selected_set:
+            continue
         seen_codes.add(identity)
         score = next((row[key] for key in ("score", "rank_score", "composite_score") if row.get(key) is not None), None)
         price = row.get("price")
@@ -65,8 +78,14 @@ def extract_screening_candidates(
             "price": row.get("close") if price is None else price,
             "reason": str(row.get("reason") or row.get("rationale") or "")[:180],
         })
-        if len(candidates) >= safe_n:
+        if len(candidates) >= (len(selected_keys) if selected_keys is not None else safe_n):
             break
+
+    if selected_keys is not None:
+        by_key = {watchlist_match_key(candidate["code"]): candidate for candidate in candidates}
+        if not selected_set.issubset(by_key):
+            raise InvalidScreeningSelection("选择的证券不在本次筛选结果中")
+        candidates = [by_key[key] for key in selected_keys]
 
     return {
         "run_id": run_data.get("run_id"),
@@ -81,11 +100,14 @@ def promote_screening_to_watchlist(
     *,
     top_n: int = 10,
     group_name: str = "",
+    selected_codes: Optional[List[str]] = None,
     config_service: Optional[SystemConfigService] = None,
     db_manager: Optional[DatabaseManager] = None,
 ) -> Dict[str, Any]:
     """Idempotently append top screening candidates into persisted ``STOCK_LIST``."""
-    extracted = extract_screening_candidates(run_id, top_n=top_n, db_manager=db_manager)
+    extracted = extract_screening_candidates(
+        run_id, top_n=top_n, selected_codes=selected_codes, db_manager=db_manager,
+    )
     svc = config_service or SystemConfigService()
 
     def append_candidates(codes: list[str]) -> tuple[list[str], list[str]]:
@@ -110,9 +132,9 @@ def promote_screening_to_watchlist(
     if normalized_group:
         from src.services.watchlist_observation_service import WatchlistObservationService
 
-        selected_codes = [candidate["code"] for candidate in extracted["candidates"]]
+        group_codes = [candidate["code"] for candidate in extracted["candidates"]]
         group_result = WatchlistObservationService(db_manager).assign_group_if_empty(
-            selected_codes, normalized_group,
+            group_codes, normalized_group,
         )
     return {
         "ok": True,

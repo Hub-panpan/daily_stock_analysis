@@ -11,6 +11,8 @@ import type { DiagnosisRule } from '../components/stock-diagnosis/StrategyPanel'
 import api from '../api';
 import { systemConfigApi } from '../api/systemConfig';
 import type { IndexBar, Period, SeriesIndicator, SubIndicator } from '../api/indexBoard';
+import { indexBoardApi } from '../api/indexBoard';
+import { alignAmvBars, mergeAmvRegime } from '../utils/amvOverlay';
 import IndexChart from '../components/index-board/IndexChart';
 import type { ChartSignal } from '../components/index-board/IndexChart';
 import { StockAutocomplete } from '../components/StockAutocomplete';
@@ -76,6 +78,9 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
   const [showExtrema, setShowExtrema] = useState(true);
   const [showGaps, setShowGaps] = useState(false);
   const [showCrossovers, setShowCrossovers] = useState(false);
+  const [showRegimeBg, setShowRegimeBg] = useState(false);
+  const [showAmv, setShowAmv] = useState(false);
+  const [amv, setAmv] = useState<{ period: Period; bars: IndexBar[] } | null>(null);
   const [ma, setMa] = useState<number[]>([]);
   const [subcharts, setSubcharts] = useState<SubIndicator[]>(['volume', 'macd', 'kdj', 'brick']);
   const [brickVersion, setBrickVersion] = useState<'original' | 'optimized'>('original');
@@ -105,6 +110,16 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
     return () => controller.abort();
   }, [code, period, revision, asOf]);
 
+  useEffect(() => {
+    if (!showRegimeBg && !showAmv) return;
+    if (amv?.period === period) return;
+    const controller = new AbortController();
+    indexBoardApi.history('amv', period, '2y', controller.signal)
+      .then(data => { if (!controller.signal.aborted) setAmv({ period, bars: data.data }); })
+      .catch(() => { if (!controller.signal.aborted) setMessage('活跃市值数据读取失败，叠加功能暂不可用。'); });
+    return () => controller.abort();
+  }, [showRegimeBg, showAmv, period, amv]);
+
   async function act(action: () => Promise<unknown>, success: string) {
     setBusy(true); setMessage('');
     try {
@@ -133,6 +148,16 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
   const index = visible.findIndex(row => row.code === code);
   const current = detail?.code === code && detail.period === period && detail.asOf === asOf ? detail.data : null;
   const signalHistory = period === 'daily' ? current?.signals : null;
+  const amvBars = amv?.period === period && amv.bars.length ? amv.bars : null;
+  const displayBars = useMemo(
+    () => (current?.bars?.length ? (showRegimeBg && amvBars ? mergeAmvRegime(current.bars, amvBars) : current.bars) : []),
+    [current, showRegimeBg, amvBars],
+  );
+  // Only the line is clipped; the full AMV series still drives the regime background.
+  const amvLineBars = useMemo(
+    () => (current?.bars?.length && amvBars ? alignAmvBars(current.bars, amvBars) : null),
+    [current, amvBars],
+  );
   const chartSignals = useMemo<ChartSignal[]>(() =>
     (signalHistory?.markers ?? []).filter(marker => enabledSignals.includes(marker.group)).map(marker => ({
       date: marker.date,
@@ -276,6 +301,16 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
               <button aria-pressed={yellow} className={indicatorButton(yellow)} onClick={() => setYellow(value => !value)}>黄线</button>
               {maOptions.map(days => <button key={days} aria-pressed={ma.includes(days)} className={indicatorButton(ma.includes(days))}
                 onClick={() => setMa(values => values.includes(days) ? values.filter(value => value !== days) : [...values, days])}>MA{days}</button>)}
+              <button aria-pressed={showRegimeBg} className={indicatorButton(showRegimeBg)}
+                aria-label="多空背景：按活跃市值判定的多空区间给个股 K 线着色"
+                onClick={() => setShowRegimeBg(value => !value)}>多空背景</button>
+              <button aria-pressed={showAmv} className={indicatorButton(showAmv)}
+                aria-label="活跃市值：左轴叠加活跃市值曲线，开启时自动显示多空背景"
+                onClick={() => {
+                  const next = !showAmv;
+                  setShowAmv(next);
+                  if (next) setShowRegimeBg(true);
+                }}>活跃市值</button>
             </div>
             <div role="group" aria-label="图表标记" className="flex flex-wrap items-center gap-1">
               <span className="w-16 text-secondary-text">图表标记</span>
@@ -308,8 +343,8 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
         {pendingSignals.length > 0 && <p role="status" className="px-3 py-1 text-xs text-secondary-text">
           {pendingSignals.join('、')}的部分规则口径待核实，暂不绘制对应命中。
         </p>}
-        {current?.bars.length ? <IndexChart bars={current.bars} ma={ma} subs={subcharts} unit="" indicators={current.indicators ?? emptyIndicators}
-          trend={white ? (yellow ? true : 'white') : (yellow ? 'yellow' : false)} regimes={false} brickVersion={brickVersion} levels={current} showCrossovers={showCrossovers} signals={allChartSignals} initialWindowMonths={6} showExtrema={showExtrema} showGaps={showGaps} />
+        {current?.bars.length ? <IndexChart bars={displayBars} ma={ma} subs={subcharts} unit="" indicators={current.indicators ?? emptyIndicators}
+          trend={white ? (yellow ? true : 'white') : (yellow ? 'yellow' : false)} regimes={showRegimeBg && !!amvBars?.length} amvBars={showAmv && amvLineBars?.length ? amvLineBars : undefined} brickVersion={brickVersion} levels={current} showCrossovers={showCrossovers} signals={allChartSignals} initialWindowMonths={6} rightOffset={8} showExtrema={showExtrema} showGaps={showGaps} />
           : <p className="p-8 text-center text-secondary-text">暂无本地 K 线，选择标的后更新行情。</p>}
         <p className="px-3 py-2 text-xs text-secondary-text"><a href="https://www.tradingview.com/">TradingView Lightweight Charts™</a> · Copyright © 2025 TradingView, Inc.</p>
       </section>

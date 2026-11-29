@@ -136,7 +136,7 @@ class IndexBoardService:
     def read(self, key, period="daily", window="1y", as_of=None):
         code, name = CATALOG[key]
         today = as_of or get_market_now("cn").date()
-        start = today - timedelta(days=366 if window == "1y" else 366 * 5) if window != "all" else date(1990, 1, 1)
+        start = today - timedelta(days=366 if window == "1y" else 366 * 2 if window == "2y" else 366 * 5) if window != "all" else date(1990, 1, 1)
         imported_at = None
         regimes = []
         regime_summary = None
@@ -235,7 +235,7 @@ class IndexBoardService:
             from data_provider.base import DataFetcherManager
             code, _ = CATALOG[key]
             today = get_market_now("cn").date()
-            requested_start = today - timedelta(days=366 if window == "1y" else 366 * 5) if window != "all" else date(1990, 1, 1)
+            requested_start = today - timedelta(days=366 if window == "1y" else 366 * 2 if window == "2y" else 366 * 5) if window != "all" else date(1990, 1, 1)
             cached = self.db.get_data_range(code, date(1990, 1, 1), today)
             # Backfill requested history if needed; otherwise refresh a recent overlap.
             start = requested_start

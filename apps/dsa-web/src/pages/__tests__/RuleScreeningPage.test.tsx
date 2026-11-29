@@ -1,0 +1,162 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import RuleScreeningPage from '../RuleScreeningPage';
+
+const { apiGet, apiPost, apiDelete } = vi.hoisted(() => ({
+  apiGet: vi.fn(),
+  apiPost: vi.fn(),
+  apiDelete: vi.fn(),
+}));
+
+vi.mock('../../api', () => ({
+  default: {
+    get: (...args: unknown[]) => apiGet(...args),
+    post: (...args: unknown[]) => apiPost(...args),
+    delete: (...args: unknown[]) => apiDelete(...args),
+  },
+}));
+
+vi.mock('../../hooks/useStockIndex', () => ({
+  useStockIndex: () => ({ index: [] }),
+}));
+
+vi.mock('../../components/common', () => ({
+  ConfirmDialog: ({ isOpen, title, message, onConfirm, onCancel }: {
+    isOpen: boolean; title: string; message: string;
+    onConfirm: () => void; onCancel: () => void;
+  }) => isOpen ? (
+    <div role="dialog" aria-label={title}>
+      <span>{message}</span>
+      <button onClick={onConfirm}>确认删除</button>
+      <button onClick={onCancel}>取消</button>
+    </div>
+  ) : null,
+}));
+
+const runs = [
+  { run_id: 'run-1', created_at: '2026-11-29T07:49:00', candidate_count: 0 },
+  { run_id: 'run-2', created_at: '2026-11-28T13:24:00', candidate_count: 237 },
+];
+
+function resultFor(runId: string) {
+  return {
+    run_id: runId, as_of: '2026-11-28', scope: 'watchlist', match: 'any', rules: ['b1'],
+    total: 1, evaluated: 1, no_quote: 0, insufficient: 0, failed: 0, candidate_count: 1,
+    results: [{ code: '600519', close: 1688, change: 1.2, rules: ['b1'] }],
+  };
+}
+
+describe('RuleScreeningPage', () => {
+  beforeEach(() => {
+    apiGet.mockReset();
+    apiDelete.mockReset();
+    sessionStorage.clear();
+    apiGet.mockImplementation((url: string) => {
+      if (url === '/api/v1/screening/rules') {
+        return Promise.resolve({ data: { latest_session: '2026-11-28', rules: { b1: '规则B1' } } });
+      }
+      if (url === '/api/v1/screening/rules/history') {
+        return Promise.resolve({ data: { runs } });
+      }
+      if (url.startsWith('/api/v1/screening/rules/history/')) {
+        return Promise.resolve({ data: resultFor(url.split('/').pop() ?? 'run-1') });
+      }
+      return Promise.resolve({ data: {} });
+    });
+  });
+
+  async function openHistorySection() {
+    render(<MemoryRouter><RuleScreeningPage /></MemoryRouter>);
+    fireEvent.click(await screen.findByText('战法筛选历史'));
+    await screen.findByRole('checkbox', { name: '全选历史' });
+  }
+
+  it('saves the currently filtered rows in the displayed order', async () => {
+    apiGet.mockImplementation((url: string) => {
+      if (url.endsWith('/history/run-2')) {
+        return Promise.resolve({ data: { ...resultFor('run-2'), results: [
+          { code: '600519', close: 10, rules: ['b1'], total_mv: 100e8, turnover_rate: 1 },
+          { code: '000001', close: 10, rules: ['b1'], total_mv: 300e8, turnover_rate: 4 },
+          { code: '000002', close: 10, rules: ['b1'], total_mv: 200e8, turnover_rate: 5 },
+          { code: '000003', close: 10, rules: ['b1'], total_mv: 50e8, turnover_rate: 7 },
+        ] } });
+      }
+      return Promise.resolve({ data: { runs, latest_session: '2026-11-28', rules: { b1: '规则B1' } } });
+    });
+    apiPost.mockResolvedValueOnce({ data: { added: [], grouped: [], preserved_groups: [] } });
+    await openHistorySection();
+    fireEvent.click(screen.getByRole('button', { name: /2026-11-28 13:24/ }));
+    fireEvent.change(await screen.findByLabelText('最低总市值（亿）'), { target: { value: '100' } });
+    fireEvent.change(screen.getByLabelText('最低换手率（%）'), { target: { value: '2' } });
+    fireEvent.change(screen.getByLabelText('排序指标'), { target: { value: 'turnover_rate' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存 2 只到自选池' }));
+    expect(apiPost).toHaveBeenCalledWith('/api/v1/screening/runs/run-2/promote-watchlist',
+      expect.objectContaining({ selected_codes: ['000002', '000001'] }));
+    await screen.findByRole('status');
+  });
+
+  it('selects runs and deletes them with confirmation, then refreshes the list', async () => {
+    await openHistorySection();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择 2026-11-28 13:24' }));
+    const deleteButton = screen.getByRole('button', { name: '删除选中（1）' });
+    expect(deleteButton).toBeEnabled();
+    fireEvent.click(deleteButton);
+
+    expect(screen.getByRole('dialog', { name: '删除筛选历史' })).toBeInTheDocument();
+    expect(screen.getByText(/确定删除选中的 1 条历史记录/)).toBeInTheDocument();
+
+    apiDelete.mockResolvedValueOnce({ data: { deleted: 1 } });
+    fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
+
+    await waitFor(() => {
+      expect(apiDelete).toHaveBeenCalledWith('/api/v1/screening/rules/history', {
+        data: { run_ids: ['run-2'] },
+      });
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('selects all runs and clears selection', async () => {
+    await openHistorySection();
+
+    const selectAll = screen.getByRole('checkbox', { name: '全选历史' });
+    fireEvent.click(selectAll);
+    expect(screen.getByRole('button', { name: '删除选中（2）' })).toBeEnabled();
+
+    fireEvent.click(selectAll);
+    expect(screen.getByRole('button', { name: '删除选中（0）' })).toBeDisabled();
+    expect(apiDelete).not.toHaveBeenCalled();
+  });
+
+  it('clears the currently viewed result when its run is deleted', async () => {
+    await openHistorySection();
+
+    fireEvent.click(screen.getByRole('button', { name: /2026-11-28 13:24/ }));
+    await screen.findByText('筛选结果');
+    expect(sessionStorage.getItem('dsa-rule-screening-result')).toBe('run-2');
+
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择 2026-11-28 13:24' }));
+    fireEvent.click(screen.getByRole('button', { name: '删除选中（1）' }));
+    apiDelete.mockResolvedValueOnce({ data: { deleted: 1 } });
+    fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
+
+    await waitFor(() => {
+      expect(sessionStorage.getItem('dsa-rule-screening-result')).toBeNull();
+    });
+    await waitFor(() => expect(screen.queryByText('筛选结果')).not.toBeInTheDocument());
+  });
+
+  it('shows an error and keeps the dialog open when deletion fails', async () => {
+    await openHistorySection();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择 2026-11-29 07:49' }));
+    fireEvent.click(screen.getByRole('button', { name: '删除选中（1）' }));
+    apiDelete.mockRejectedValueOnce(new Error('network'));
+    fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
+
+    expect(await screen.findByText('删除失败，请稍后重试。')).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+});

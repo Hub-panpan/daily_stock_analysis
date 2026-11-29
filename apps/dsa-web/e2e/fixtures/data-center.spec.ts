@@ -127,4 +127,16 @@ test('short desktop rail keeps settings and controls reachable', async ({ page }
   const screenshot = testInfo.outputPath('data-center-short-desktop-1280x720.png');
   await page.screenshot({ path: screenshot, animations: 'disabled' });
   await testInfo.attach('short-desktop-controls', { path: screenshot, contentType: 'image/png' });
+
+  await rail.getByRole('button', { name: '折叠侧边栏' }).click();
+  await expect(rail.getByRole('button', { name: '展开侧边栏' })).toHaveAttribute('aria-expanded', 'false');
+  const dataLink = rail.getByRole('link', { name: '数据中心' });
+  await expect(dataLink).toHaveAttribute('aria-current', 'page');
+  await expect(dataLink).toHaveText('');
+  await dataLink.focus();
+  await expect(page.getByRole('tooltip')).toHaveText('数据中心');
+  await page.reload();
+  await expect(rail.getByRole('button', { name: '展开侧边栏' })).toBeVisible();
+  await rail.getByRole('button', { name: '展开侧边栏' }).click();
+  await expect(dataLink).toHaveText('数据中心');
 });

@@ -2,7 +2,7 @@ import apiClient from './index';
 
 export type IndexKey = 'sh' | 'sz' | 'star50' | 'growth' | 'amv';
 export type Period = 'daily' | 'weekly' | 'monthly';
-export type WindowRange = '1y' | '5y' | 'all';
+export type WindowRange = '1y' | '2y' | '5y' | 'all';
 export interface IndexBar { date: string; open: number; high: number; low: number; close: number; volume: number | null; regime?: 0 | 1 | null; period_end?: string }
 export interface SeriesIndicator {
   date: string; white: number; yellow: number | null; brick: number;

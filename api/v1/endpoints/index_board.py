@@ -8,7 +8,7 @@ from src.services.index_board_service import CATALOG, IndexBoardService
 
 router = APIRouter()
 Key = Literal["sh", "sz", "star50", "growth", "amv"]
-Window = Literal["1y", "5y", "all"]
+Window = Literal["1y", "2y", "5y", "all"]
 
 
 @router.get("")

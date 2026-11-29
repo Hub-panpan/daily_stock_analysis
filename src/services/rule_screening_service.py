@@ -10,7 +10,12 @@ from src.services.etf_name_service import load_etf_names
 from src.services.stock_list_parser import ParseStatus, parse_analysis_target
 
 from src.core.trading_calendar import get_effective_trading_date, get_market_now, is_market_open
-from src.services.screening.snapshot import _parse_created_at, _read_last_good_snapshot
+from src.services.screening.config import Config as ScreeningConfig
+from src.services.screening.industry import enrich_industry_concepts
+from src.services.screening.snapshot import (
+    _parse_created_at, _read_last_good_snapshot, _write_last_good_snapshot,
+    fetch_snapshot_with_fallback,
+)
 from src.services.stock_diagnosis_service import StockDiagnosisService
 from src.services.watchlist_observation_service import WatchlistObservationService
 from src.storage import StockDaily
@@ -46,6 +51,66 @@ def _same_session_snapshot(path, as_of):
     if captured_day != as_of and is_market_open("cn", captured_day):
         return {}
     return {str(row["code"]).strip(): row for row in frame.to_dict(orient="records")}
+
+
+def _refresh_snapshot_for_session(path, as_of, progress=None):
+    """Ensure the last-good snapshot covers ``as_of`` before rule screening.
+
+    Rule screening reads market fields from the shared last-good snapshot but
+    never refreshes it - only the general screening pipeline does. When the user
+    only runs rule screening, that snapshot stays stale and every result loses
+    market cap / turnover. Refresh it here so a same-session run persists the
+    fields in the saved result (and the refreshed snapshot serves later runs).
+
+    Historical sessions are left alone: a live snapshot can never reproduce a
+    past session's closing quote, and overwriting the cache would break the
+    same-session guard for the current day.
+    """
+    if not path:
+        return
+    if as_of != get_effective_trading_date("cn"):
+        return
+
+    current = _read_last_good_snapshot(path, required_columns=["code", "price"], source_errors=[])
+    if current is not None:
+        captured = _parse_created_at(current.attrs.get("last_good_created_at", ""))
+        if captured is not None and get_effective_trading_date("cn", captured) == as_of:
+            return
+
+    if progress:
+        progress(2, "正在刷新当日行情快照")
+    try:
+        config = ScreeningConfig.from_env()
+        frame = fetch_snapshot_with_fallback(
+            config.snapshot_source_priority,
+            required_columns=[
+                "code", "price", "amount", "total_mv", "circ_mv", "turnover_rate"
+            ],
+            fallback_snapshot_path=path,
+            fallback_max_age_hours=config.snapshot_fallback_max_age_hours,
+            cache_ttl_seconds=config.snapshot_cache_ttl_seconds,
+        )
+        if frame.attrs.get("fallback_used") or frame.attrs.get("stale"):
+            # All live sources failed and the loader returned the old cache.
+            # Writing it back would relabel stale data as a fresh snapshot.
+            logger.warning("Rule screening snapshot refresh used stale cache; skipping rewrite")
+            return
+        if config.industry_provider not in {"", "none", "off", "false"} or config.industry_map_files:
+            frame, notes = enrich_industry_concepts(
+                frame,
+                map_files=config.industry_map_files,
+                provider=config.industry_provider,
+                max_boards=config.industry_provider_max_boards,
+                provider_cache_dir=config.industry_provider_cache_dir,
+                provider_cache_ttl_hours=config.industry_provider_cache_ttl_hours,
+            )
+            for note in notes:
+                logger.info("Rule screening industry enrichment: %s", note)
+        _write_last_good_snapshot(path, frame, source_priority=config.snapshot_source_priority)
+    except Exception:
+        # A stale snapshot is still usable for screening itself; only the
+        # market columns go empty. Never fail the run over a snapshot refresh.
+        logger.warning("Rule screening snapshot refresh failed", exc_info=True)
 
 
 def _result_market_fields(quote, detail):
@@ -105,6 +170,7 @@ class RuleScreeningService:
 
     def screen(self, request, watchlist, run_id, progress):
         as_of = request.as_of
+        _refresh_snapshot_for_session(self.snapshot_path, as_of, progress)
         codes = (watchlist if request.scope == "watchlist" else
                  self._local_codes(as_of, etf_only=request.scope == "local_etf"))
         unique = {}

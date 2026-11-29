@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import unittest
 from itertools import product
-from datetime import datetime
+from datetime import date, datetime
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -14,7 +14,11 @@ import pandas as pd
 
 from src.config import Config
 from src.services.screening import pipeline as screening_pipeline
+from src.services.rule_screening_service import (
+    _refresh_snapshot_for_session, _result_market_fields,
+)
 from src.services.screening.config import Config as ScreeningRuntimeConfig
+from src.services.screening import config as screening_config_module
 from src.services.screening.models import HardFilterConfig, Pick, ScreenResult, ScreeningConfig, Strategy
 from src.services.screening.post_analysis import run_post_analyzers
 from src.services.screening.ranker import rank_candidates_with_metadata
@@ -678,6 +682,179 @@ class ScreeningHistoryTestCase(unittest.TestCase):
         self.assertEqual(enriched["dsa_events"][0]["title"], "贵州茅台发布年度报告")
         self.assertEqual(enriched["dsa_context"]["events"], events)
         self.assertIn("DSA事件", enriched["dsa_analysis_summary"])
+
+
+class ScreeningRunDeletionTestCase(unittest.TestCase):
+    def setUp(self) -> None:
+        DatabaseManager.reset_instance()
+        self.db = DatabaseManager(db_url="sqlite:///:memory:")
+
+    def tearDown(self) -> None:
+        DatabaseManager.reset_instance()
+
+    def _save(self, run_id: str, market: str) -> None:
+        self.db.save_screening_run({
+            "run_id": run_id,
+            "strategy": "rule_screening",
+            "market": market,
+            "candidate_count": 0,
+            "result": {"run_id": run_id, "market": market},
+        })
+
+    def test_batch_delete_is_idempotent_and_scoped_to_market(self) -> None:
+        for run_id in ("rule-1", "rule-2", "rule-3", "other-1"):
+            self._save(run_id, "rule_local" if run_id.startswith("rule") else "cn")
+
+        deleted = self.db.delete_screening_runs(["rule-1", "rule-2", "other-1"], market="rule_local")
+        self.assertEqual(deleted, 2)
+
+        self.assertIsNone(self.db.get_screening_run("rule-1"))
+        self.assertIsNone(self.db.get_screening_run("rule-2"))
+        self.assertIsNotNone(self.db.get_screening_run("rule-3"))
+        self.assertIsNotNone(self.db.get_screening_run("other-1"))
+
+        self.assertEqual(self.db.delete_screening_runs(["rule-1", "rule-2"], market="rule_local"), 0)
+        self.assertEqual(self.db.delete_screening_runs(["rule-3"], market="rule_local"), 1)
+
+    def test_delete_rejects_empty_input_and_empty_market(self) -> None:
+        self._save("rule-1", "rule_local")
+        self.assertEqual(self.db.delete_screening_runs([], market="rule_local"), 0)
+        self.assertEqual(self.db.delete_screening_runs(["rule-1"], market=""), 0)
+        self.assertIsNotNone(self.db.get_screening_run("rule-1"))
+
+
+class RuleScreeningSnapshotRefreshTestCase(unittest.TestCase):
+    """Cover the same-session snapshot refresh feeding market columns."""
+
+    def setUp(self) -> None:
+        self.as_of = date(2026, 11, 27)
+        self.config = SimpleNamespace(
+            snapshot_source_priority=["sina", "efinance"],
+            snapshot_fallback_max_age_hours=None,
+            snapshot_cache_ttl_seconds=300,
+            industry_provider="none",
+            industry_map_files=[],
+            industry_provider_max_boards=80,
+            industry_provider_cache_dir=None,
+            industry_provider_cache_ttl_hours=24,
+        )
+
+    def _frame(self, *, stale=False, fallback_used=False):
+        frame = Mock()
+        frame.attrs = {"stale": stale, "fallback_used": fallback_used}
+        return frame
+
+    @patch("src.services.rule_screening_service._write_last_good_snapshot")
+    @patch("src.services.rule_screening_service.fetch_snapshot_with_fallback")
+    @patch.object(screening_config_module.Config, "from_env")
+    @patch("src.services.rule_screening_service._read_last_good_snapshot")
+    @patch("src.services.rule_screening_service.get_effective_trading_date")
+    def test_stale_snapshot_refreshed_for_current_session(
+        self, effective_date, read_snapshot, from_env, fetch, write,
+    ):
+        effective_date.return_value = self.as_of
+        read_snapshot.return_value = None  # no usable cache
+        from_env.return_value = self.config
+        fresh = self._frame()
+        fetch.return_value = fresh
+
+        _refresh_snapshot_for_session("/tmp/snap.json", self.as_of)
+
+        fetch.assert_called_once()
+        write.assert_called_once()
+        self.assertEqual(write.call_args[0][0], "/tmp/snap.json")
+        self.assertEqual(
+            write.call_args.kwargs.get("source_priority"),
+            ["sina", "efinance"],
+        )
+
+    @patch("src.services.rule_screening_service._write_last_good_snapshot")
+    @patch("src.services.rule_screening_service.fetch_snapshot_with_fallback")
+    @patch.object(screening_config_module.Config, "from_env")
+    @patch("src.services.rule_screening_service._read_last_good_snapshot")
+    @patch("src.services.rule_screening_service.get_effective_trading_date")
+    def test_fresh_same_session_snapshot_skips_fetch(
+        self, effective_date, read_snapshot, from_env, fetch, write,
+    ):
+        effective_date.return_value = self.as_of
+        current = Mock()
+        current.attrs = {"last_good_created_at": "2026-11-27T08:00:00+08:00"}
+        read_snapshot.return_value = current
+        from_env.return_value = self.config
+
+        _refresh_snapshot_for_session("/tmp/snap.json", self.as_of)
+
+        fetch.assert_not_called()
+        write.assert_not_called()
+
+    @patch("src.services.rule_screening_service._write_last_good_snapshot")
+    @patch("src.services.rule_screening_service.fetch_snapshot_with_fallback")
+    @patch("src.services.rule_screening_service._read_last_good_snapshot")
+    @patch("src.services.rule_screening_service.get_effective_trading_date")
+    def test_historical_session_skips_refresh(
+        self, effective_date, read_snapshot, fetch, write,
+    ):
+        effective_date.return_value = date(2026, 11, 28)  # current session != as_of
+        read_snapshot.return_value = None
+
+        _refresh_snapshot_for_session("/tmp/snap.json", self.as_of)
+
+        fetch.assert_not_called()
+        write.assert_not_called()
+
+    @patch("src.services.rule_screening_service._write_last_good_snapshot")
+    @patch("src.services.rule_screening_service.fetch_snapshot_with_fallback")
+    @patch.object(screening_config_module.Config, "from_env")
+    @patch("src.services.rule_screening_service._read_last_good_snapshot")
+    @patch("src.services.rule_screening_service.get_effective_trading_date")
+    def test_failed_fetch_degrades_without_rewrite(
+        self, effective_date, read_snapshot, from_env, fetch, write,
+    ):
+        effective_date.return_value = self.as_of
+        read_snapshot.return_value = None
+        from_env.return_value = self.config
+        fetch.side_effect = RuntimeError("all sources down")
+
+        _refresh_snapshot_for_session("/tmp/snap.json", self.as_of)
+
+        write.assert_not_called()  # exception swallowed; screening continues
+
+    @patch("src.services.rule_screening_service._write_last_good_snapshot")
+    @patch("src.services.rule_screening_service.fetch_snapshot_with_fallback")
+    @patch.object(screening_config_module.Config, "from_env")
+    @patch("src.services.rule_screening_service._read_last_good_snapshot")
+    @patch("src.services.rule_screening_service.get_effective_trading_date")
+    def test_stale_fallback_not_rewritten_as_fresh(
+        self, effective_date, read_snapshot, from_env, fetch, write,
+    ):
+        effective_date.return_value = self.as_of
+        read_snapshot.return_value = None
+        from_env.return_value = self.config
+        fetch.return_value = self._frame(stale=True, fallback_used=True)
+
+        _refresh_snapshot_for_session("/tmp/snap.json", self.as_of)
+
+        write.assert_not_called()
+
+    def test_market_fields_filled_when_snapshot_price_matches(self):
+        detail = {"amount": 1.2e8, "close": 10.5}
+        quote = {
+            "price": 10.5, "amount": 1.2e8, "total_mv": 5.0e10,
+            "circ_mv": 3.0e10, "turnover_rate": 2.4, "industry": "银行",
+            "concepts": "国企改革、高股息",
+        }
+        fields = _result_market_fields(quote, detail)
+        self.assertEqual(fields["total_mv"], 5.0e10)
+        self.assertEqual(fields["circ_mv"], 3.0e10)
+        self.assertEqual(fields["turnover_rate"], 2.4)
+        self.assertEqual(fields["industry"], "银行")
+        self.assertEqual(fields["concepts"], ["国企改革", "高股息"])
+
+    def test_market_fields_dropped_when_price_mismatch(self):
+        detail = {"amount": 1.2e8, "close": 10.5}
+        quote = {"price": 9.9, "total_mv": 5.0e10, "turnover_rate": 2.4}
+        fields = _result_market_fields(quote, detail)
+        self.assertEqual(fields, {"amount": 1.2e8})
 
 
 if __name__ == "__main__":

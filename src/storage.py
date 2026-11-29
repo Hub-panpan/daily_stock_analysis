@@ -2985,6 +2985,42 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 return None
             return self._screening_run_to_dict(row, include_result=True)
 
+    def delete_screening_runs(
+        self,
+        run_ids: List[str],
+        *,
+        market: str = "rule_local",
+    ) -> int:
+        """Delete screening runs, restricted to one market to avoid cross-feature loss.
+
+        Only rows matching both the requested run ids and `market` are removed;
+        unknown ids are ignored so repeated deletions are idempotent.
+
+        Args:
+            run_ids: Stable run ids to delete.
+            market: Market scope that must match every deleted row.
+
+        Returns:
+            Number of rows actually deleted.
+        """
+        normalized_ids = sorted({str(run_id).strip() for run_id in run_ids if str(run_id or "").strip()})
+        normalized_market = str(market or "").strip()
+        if not normalized_ids or not normalized_market:
+            return 0
+
+        def _write(session: Session) -> int:
+            result = session.execute(
+                delete(ScreeningRun).where(
+                    and_(
+                        ScreeningRun.run_id.in_(normalized_ids),
+                        ScreeningRun.market == normalized_market,
+                    )
+                )
+            )
+            return result.rowcount
+
+        return self._run_write_transaction("delete_screening_runs", _write)
+
     @staticmethod
     def _optional_int(value: Any) -> Optional[int]:
         if value is None or value == "":

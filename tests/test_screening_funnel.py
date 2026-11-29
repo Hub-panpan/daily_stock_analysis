@@ -645,3 +645,29 @@ def test_promote_up_to_200_candidates_without_silent_truncation(tmp_path):
     assert len(extract_screening_candidates('large-group', top_n=999, db_manager=db)['candidates']) == 200
     with pytest.raises(ValidationError):
         ScreeningPromoteRequest(top_n=201)
+
+
+
+def test_promote_explicit_screening_selection_validates_membership_and_order(tmp_path):
+    db = DatabaseManager(db_url=f"sqlite:///{tmp_path / 'filtered-group.db'}")
+    codes = [str(600000 + index) for index in range(235)]
+    db.save_screening_run({
+        'run_id': 'filtered-group', 'strategy': 'rule_screening', 'market': 'rule_local',
+        'candidate_count': len(codes), 'results': [{'code': code, 'close': 10.} for code in codes],
+    })
+    env_path = tmp_path / '.env'
+    env_path.write_text('STOCK_LIST=000001\n')
+    service = SystemConfigService(manager=ConfigManager(env_path=env_path))
+    app = create_app()
+    app.dependency_overrides[get_database_manager] = lambda: db
+    app.dependency_overrides[get_config_dep] = lambda: SimpleNamespace(screening_enabled=True)
+    app.dependency_overrides[get_system_config_service] = lambda: service
+    client = TestClient(app)
+    endpoint = '/api/v1/screening/runs/filtered-group/promote-watchlist'
+
+    assert client.post(endpoint, json={'selected_codes': [codes[-1], 'AAPL']}).status_code == 422
+    assert service.get_watchlist_snapshot()[0] == ['000001']
+    response = client.post(endpoint, json={'selected_codes': [codes[-1], codes[10]], 'group_name': '筛选分组'})
+    assert response.status_code == 200
+    assert response.json()['added'] == [codes[-1], codes[10]]
+    assert service.get_watchlist_snapshot()[0] == ['000001', codes[-1], codes[10]]

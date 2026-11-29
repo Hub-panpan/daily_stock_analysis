@@ -656,6 +656,12 @@ class EfinanceFetcher(BaseFetcher):
         if 'amount' not in df.columns:
             df['amount'] = 0
 
+        # efinance/东方财富 returns A-share and ETF volume in lots (手, 100 shares),
+        # while the project stores volume in shares consistently across all providers.
+        # Convert to shares so volume-based rules (e.g. B1 high/low volume structure)
+        # stay comparable when the data source switches.
+        df['volume'] = pd.to_numeric(df['volume'], errors='coerce').fillna(0) * 100
+
         
         # 如果没有 code 列，手动添加
         if 'code' not in df.columns:

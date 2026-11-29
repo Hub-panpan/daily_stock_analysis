@@ -1,0 +1,113 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
+import WatchlistPage from '../WatchlistPage';
+import api from '../../api';
+import { indexBoardApi } from '../../api/indexBoard';
+import { useStockIndex } from '../../hooks/useStockIndex';
+
+const { chartProps } = vi.hoisted(() => ({ chartProps: vi.fn() }));
+vi.mock('../../components/index-board/IndexChart', () => ({ default: (props: unknown) => { chartProps(props); return <div data-testid="chart" />; } }));
+vi.mock('../../api', () => ({ default: { get: vi.fn() } }));
+vi.mock('../../api/indexBoard', () => ({ indexBoardApi: { history: vi.fn(), refresh: vi.fn(), signals: vi.fn().mockResolvedValue([]), scanImports: vi.fn().mockResolvedValue([]), applyImport: vi.fn() } }));
+vi.mock('../../api/systemConfig', () => ({ systemConfigApi: {} }));
+vi.mock('../../hooks/useStockIndex', () => ({ useStockIndex: vi.fn(() => ({ index: [] })) }));
+
+const observation = {
+  code: '600519', name: '贵州茅台', group: '默认', note: '',
+  reference_price: null, reference_date: null, days: 1, date: '2026-11-27',
+  close: 1500, change: 1.2, performance: 2.5, stale: false,
+  target: null, stop: null, alerts: [],
+};
+const detail = {
+  ...observation,
+  bars: [
+    { date: '2026-11-26', open: 21, high: 22, low: 20.5, close: 21.5, volume: 100 },
+    { date: '2026-11-27', open: 21.5, high: 22.5, low: 21, close: 22, volume: 120 },
+  ],
+  indicators: [],
+};
+const amvHistory = {
+  key: 'amv', name: '活跃市值', unit: '亿元', latest: null, change_pct: null,
+  data: [
+    { date: '2026-11-26', open: 127, high: 128, low: 126, close: 127030, volume: null, regime: 0 as const },
+    { date: '2026-11-27', open: 141, high: 142, low: 140, close: 141398, volume: null, regime: 1 as const },
+  ],
+};
+
+function renderPage() {
+  render(<MemoryRouter><WatchlistPage /></MemoryRouter>);
+}
+
+describe('watchlist amv overlay', () => {
+  beforeEach(() => {
+    chartProps.mockClear();
+    vi.mocked(api.get).mockReset();
+    vi.mocked(indexBoardApi.history).mockReset();
+    vi.mocked(api.get).mockImplementation(async (url: string) => {
+      if (url.includes('/stocks/diagnosis/')) return { data: detail };
+      if (url.includes('/watchlist/observations')) return { data: [observation] };
+      throw new Error(`unexpected url: ${url}`);
+    });
+    vi.mocked(useStockIndex).mockReturnValue({ index: [] } as never);
+  });
+
+  it('does not fetch amv until an overlay toggle is on and merges regime into bars', async () => {
+    renderPage();
+    await screen.findByTestId('chart');
+    expect(indexBoardApi.history).not.toHaveBeenCalled();
+    expect(chartProps.mock.lastCall?.[0].regimes).toBe(false);
+    expect(chartProps.mock.lastCall?.[0].bars[0].regime).toBeUndefined();
+
+    fireEvent.click(screen.getByText('指标'));
+    vi.mocked(indexBoardApi.history).mockResolvedValue(amvHistory as never);
+    fireEvent.click(screen.getByRole('button', { name: /^多空背景/, hidden: true }));
+    await waitFor(() => expect(chartProps.mock.lastCall?.[0].regimes).toBe(true));
+    expect(indexBoardApi.history).toHaveBeenCalledWith('amv', 'daily', '2y', expect.any(AbortSignal));
+    expect(chartProps.mock.lastCall?.[0].bars).toEqual([
+      expect.objectContaining({ date: '2026-11-26', regime: 0 }),
+      expect.objectContaining({ date: '2026-11-27', regime: 1 }),
+    ]);
+  });
+
+  it('enabling amv line also enables the regime background', async () => {
+    renderPage();
+    await screen.findByTestId('chart');
+    fireEvent.click(screen.getByText('指标'));
+    vi.mocked(indexBoardApi.history).mockResolvedValue(amvHistory as never);
+    fireEvent.click(screen.getByRole('button', { name: /^活跃市值/, hidden: true }));
+    await waitFor(() => expect(chartProps.mock.lastCall?.[0].amvBars).toBeTruthy());
+    expect(chartProps.mock.lastCall?.[0].regimes).toBe(true);
+    expect(screen.getByRole('button', { name: /^多空背景/, hidden: true })).toHaveAttribute('aria-pressed', 'true');
+    expect(chartProps.mock.lastCall?.[0].amvBars).toEqual(amvHistory.data);
+  });
+
+  it('clips the amv line to stock dates within the last two years', async () => {
+    renderPage();
+    await screen.findByTestId('chart');
+    fireEvent.click(screen.getByText('指标'));
+    vi.mocked(indexBoardApi.history).mockResolvedValue({
+      ...amvHistory,
+      data: [
+        { ...amvHistory.data[0], date: '2021-11-25' },
+        { ...amvHistory.data[0], date: '2025-06-01' },
+        ...amvHistory.data,
+      ],
+    } as never);
+    fireEvent.click(screen.getByRole('button', { name: /^活跃市值/, hidden: true }));
+    await waitFor(() => expect(chartProps.mock.lastCall?.[0].amvBars).toBeTruthy());
+    expect(chartProps.mock.lastCall?.[0].amvBars.map((item: { date: string }) => item.date))
+      .toEqual(['2026-11-26', '2026-11-27']);
+  });
+
+  it('falls back silently when amv data cannot be loaded', async () => {
+    renderPage();
+    await screen.findByTestId('chart');
+    fireEvent.click(screen.getByText('指标'));
+    vi.mocked(indexBoardApi.history).mockRejectedValue(new Error('offline'));
+    fireEvent.click(screen.getByRole('button', { name: /^多空背景/, hidden: true }));
+    await screen.findByTestId('chart');
+    await waitFor(() => expect(screen.getAllByRole('status').some(node => node.textContent?.includes('活跃市值数据读取失败'))).toBe(true));
+    expect(chartProps.mock.lastCall?.[0].regimes).toBe(false);
+  });
+});

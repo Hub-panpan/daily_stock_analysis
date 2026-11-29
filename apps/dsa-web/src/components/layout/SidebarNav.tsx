@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Activity, BarChart3, Bell, BriefcaseBusiness, Database, Gauge, Home, LogOut, MessageSquareQuote, Search, Settings2 } from 'lucide-react';
+import { Activity, BarChart3, Bell, BriefcaseBusiness, Database, Gauge, Home, LogOut, MessageSquareQuote, PanelLeftClose, PanelLeftOpen, Search, Settings2 } from 'lucide-react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { useAgentChatStore } from '../../stores/agentChatStore';
@@ -8,11 +8,13 @@ import type { UiTextKey } from '../../i18n/uiText';
 import { cn } from '../../utils/cn';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { StatusDot } from '../common/StatusDot';
+import { Tooltip } from '../common/Tooltip';
 import { UiLanguageToggle } from '../i18n/UiLanguageToggle';
 import { ThemeToggle } from '../theme/ThemeToggle';
 
 type SidebarNavProps = {
   collapsed?: boolean;
+  onToggleCollapsed?: () => void;
   onNavigate?: () => void;
   variant?: 'default' | 'rail';
 };
@@ -65,7 +67,7 @@ const NAV_GROUPS: NavGroup[] = [
   },
 ];
 
-export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onNavigate, variant = 'default' }) => {
+export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onToggleCollapsed, onNavigate, variant = 'default' }) => {
   const { authEnabled, logout } = useAuth();
   const location = useLocation();
   const { t } = useUiLanguage();
@@ -74,10 +76,10 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onNav
   const isRail = variant === 'rail';
   const itemBaseClass = cn(
     'group relative flex h-[var(--nav-item-height)] w-full items-center overflow-hidden rounded-2xl border border-transparent text-sm leading-none text-secondary-text transition-all',
-    isRail
-      ? 'justify-start gap-2.5 px-2'
-      : collapsed
-        ? 'justify-center px-0'
+    collapsed
+      ? 'justify-center px-0'
+      : isRail
+        ? 'justify-start gap-2.5 px-2'
         : 'gap-3 px-[var(--nav-item-padding-x)]'
   );
   const itemInteractiveClass = cn(
@@ -87,35 +89,54 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onNav
   const itemActiveClass = 'border-[var(--nav-active-border)] bg-[var(--nav-active-bg)] font-medium text-[hsl(var(--primary))]';
   const itemIconClass = cn(isRail ? 'h-[18px] w-[18px]' : 'h-5 w-5', 'shrink-0');
   const itemLabelClass = 'truncate text-left';
+  const toggleLabel = t(collapsed ? 'layout.expandSidebar' : 'layout.collapseSidebar');
 
   return (
     <div className={cn('flex min-h-0 w-full flex-col', isRail ? '' : 'h-full')}>
-      <NavLink
-        to="/"
-        end
-        onClick={onNavigate}
-        aria-label={t('layout.logoHome')}
-        title={t('layout.logoHome')}
-        className={cn(
-          'group flex shrink-0 items-center rounded-xl outline-none transition-colors hover:bg-[var(--nav-hover-bg)] focus-visible:ring-2 focus-visible:ring-[hsl(var(--primary))] focus-visible:ring-offset-2 focus-visible:ring-offset-background',
-          isRail ? 'mb-5 justify-center gap-2 pt-1' : 'mb-4 gap-2 px-1',
-          collapsed || isRail ? 'justify-center' : ''
+      <div className={cn('flex shrink-0 items-center gap-1', isRail && 'mb-4', collapsed ? 'justify-center' : 'justify-between')}>
+        {(!collapsed || !onToggleCollapsed) && (
+          <NavLink
+            to="/"
+            end
+            onClick={onNavigate}
+            aria-label={t('layout.logoHome')}
+            title={t('layout.logoHome')}
+            className={cn(
+              'group flex shrink-0 items-center rounded-xl outline-none transition-colors hover:bg-[var(--nav-hover-bg)] focus-visible:ring-2 focus-visible:ring-[hsl(var(--primary))] focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+              isRail ? 'min-w-0 gap-2 px-1' : 'mb-4 gap-2 px-1',
+              collapsed ? 'justify-center' : ''
+            )}
+          >
+            <img
+              src="/panda-logo.svg"
+              alt={collapsed ? 'DSA' : ''}
+              className={cn(
+                'shrink-0 transition-transform duration-150 group-hover:scale-[1.04] group-active:scale-[0.98]',
+                isRail ? 'h-9 w-9' : 'h-10 w-10',
+              )}
+            />
+            {!collapsed ? (
+              <p className={cn('min-w-0 truncate font-semibold text-foreground', isRail ? 'text-[0.95rem] leading-none' : 'text-sm')}>DSA</p>
+            ) : null}
+          </NavLink>
         )}
-      >
-        <img
-          src="/panda-logo.svg"
-          alt={collapsed ? 'DSA' : ''}
-          className={cn(
-            'shrink-0 transition-transform duration-150 group-hover:scale-[1.04] group-active:scale-[0.98]',
-            isRail ? 'h-9 w-9' : 'h-10 w-10',
-          )}
-        />
-        {!collapsed ? (
-          <p className={cn('min-w-0 truncate font-semibold text-foreground', isRail ? 'text-[0.95rem] leading-none' : 'text-sm')}>DSA</p>
-        ) : null}
-      </NavLink>
+        {onToggleCollapsed && (
+          <Tooltip content={toggleLabel}>
+            <button
+              type="button"
+              aria-label={toggleLabel}
+              aria-expanded={!collapsed}
+              aria-controls="desktop-sidebar-navigation"
+              onClick={onToggleCollapsed}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-secondary-text hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-[hsl(var(--primary))]"
+            >
+              {collapsed ? <PanelLeftOpen className="h-4 w-4" aria-hidden="true" /> : <PanelLeftClose className="h-4 w-4" aria-hidden="true" />}
+            </button>
+          </Tooltip>
+        )}
+      </div>
 
-      <nav className={cn('flex flex-col gap-1.5', isRail ? 'min-h-0 overflow-y-auto' : 'flex-1')} aria-label={t('layout.mainNav')}>
+      <nav id={onToggleCollapsed ? 'desktop-sidebar-navigation' : undefined} className={cn('flex flex-col gap-1.5', isRail ? 'min-h-0 overflow-y-auto' : 'flex-1')} aria-label={t('layout.mainNav')}>
         {NAV_GROUPS.map((group, groupIndex) => (
           <React.Fragment key={group.key}>
             {!collapsed && !isRail ? (
@@ -132,7 +153,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onNav
             ) : null}
             {group.items.map(({ key, labelKey, to, icon: Icon, exact, badge }) => {
               const label = t(labelKey);
-              return (
+              const link = (
                 <NavLink
                   key={key}
                   to={to}
@@ -166,6 +187,9 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onNav
                   )}
                 </NavLink>
               );
+              return collapsed
+                ? <Tooltip key={key} content={label} className="w-full shrink-0">{link}</Tooltip>
+                : link;
             })}
           </React.Fragment>
         ))}
@@ -197,6 +221,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onNav
         <button
           type="button"
           onClick={() => setShowLogoutConfirm(true)}
+          aria-label={t('layout.logout')}
           className={cn(
             itemInteractiveClass,
             'shrink-0',

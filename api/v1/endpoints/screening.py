@@ -267,6 +267,24 @@ def rule_screen_history_detail(run_id: str, db=Depends(get_database_manager)):
     return run["result"]
 
 
+class RuleScreenHistoryDeleteRequest(BaseModel):
+    run_ids: List[str] = Field(min_length=1, max_length=100)
+
+    @field_validator("run_ids")
+    @classmethod
+    def normalize_run_ids(cls, run_ids):
+        normalized = list(dict.fromkeys(run_id.strip() for run_id in run_ids if run_id.strip()))
+        if not normalized:
+            raise ValueError("run_ids must contain at least one non-empty id")
+        return normalized
+
+
+@router.delete("/rules/history")
+def delete_rule_screen_history(request: RuleScreenHistoryDeleteRequest, db=Depends(get_database_manager)):
+    deleted = db.delete_screening_runs(request.run_ids, market="rule_local")
+    return {"deleted": deleted}
+
+
 @router.post("/screen/tasks", status_code=202, response_model=ScreeningScreenAccepted)
 def screening_start_screen_task(
     request: ScreeningScreenRequest,
@@ -390,6 +408,7 @@ def screening_source_history(
 class ScreeningPromoteRequest(BaseModel):
     top_n: int = Field(10, ge=1, le=200)
     group_name: str = Field("", max_length=50)
+    selected_codes: list[str] | None = Field(None, min_length=1, max_length=200)
 
 
 class ScreeningAnalyzeTopRequest(BaseModel):
@@ -405,17 +424,19 @@ def promote_screening_run_to_watchlist(
     db_manager: DatabaseManager = Depends(get_database_manager),
     config_service: SystemConfigService = Depends(get_system_config_service),
 ) -> Dict[str, Any]:
-    from src.services.screening_funnel_service import promote_screening_to_watchlist
+    from src.services.screening_funnel_service import InvalidScreeningSelection, promote_screening_to_watchlist
 
     _ensure_screening_enabled(config)
     req = request or ScreeningPromoteRequest()
     try:
         return promote_screening_to_watchlist(
-            run_id, top_n=req.top_n, group_name=req.group_name,
+            run_id, top_n=req.top_n, group_name=req.group_name, selected_codes=req.selected_codes,
             db_manager=db_manager, config_service=config_service,
         )
     except HTTPException:
         raise
+    except InvalidScreeningSelection as exc:
+        raise api_error(422, "invalid_screening_selection", str(exc)) from exc
     except LookupError as exc:
         raise api_error(404, "screening_run_not_found", str(exc)) from exc
     except ConfigConflictError as exc:

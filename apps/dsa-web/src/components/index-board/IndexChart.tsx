@@ -3,16 +3,17 @@ import { useTheme } from 'next-themes';
 import { CandlestickSeries, HistogramSeries, LineSeries, createChart, ColorType, CrosshairMode, createSeriesMarkers } from 'lightweight-charts';
 import type { SeriesMarker, Time } from 'lightweight-charts';
 import type { IndexBar, SeriesIndicator, SubIndicator } from '../../api/indexBoard';
+import { formatAmv } from '../../utils/amvOverlay';
 import { extremaOverlay, gapOverlay, priceGap } from './priceAnnotations';
 import { regimeBackground } from './RegimeBackground';
 import { movingAverage, macd, kdj } from './indicators';
 
 export type ChartSignal = { date: string; label: string; detail: string; color?: string; placement?: 'above' | 'below' };
 
-type Props = { showExtrema?: boolean; showGaps?: boolean; signals?: readonly ChartSignal[]; initialWindowMonths?: number; showCrossovers?: boolean; levels?: { target: number | null; stop: number | null }; bars: IndexBar[]; ma: boolean | readonly number[]; subs: SubIndicator[]; unit: string; indicators: SeriesIndicator[]; trend: boolean | 'white' | 'yellow'; regimes: boolean; brickVersion: 'original' | 'optimized'; focusSignal?: {date: string; label: string} | null };
+type Props = { changeLabel?: string; showExtrema?: boolean; showGaps?: boolean; signals?: readonly ChartSignal[]; initialWindowMonths?: number; rightOffset?: number; showCrossovers?: boolean; levels?: { target: number | null; stop: number | null }; bars: IndexBar[]; ma: boolean | readonly number[]; subs: SubIndicator[]; unit: string; indicators: SeriesIndicator[]; trend: boolean | 'white' | 'yellow'; regimes: boolean; brickVersion: 'original' | 'optimized'; focusSignal?: {date: string; label: string} | null; amvBars?: readonly IndexBar[] };
 const maStyles = [[5, '#d99b23'], [10, '#7c83f5'], [20, '#2b9ec4'], [60, '#cf6eaf']] as const;
 const up = '#ef4444'; const down = '#16a085';
-export default function IndexChart({ bars, ma, subs, unit, indicators, trend, regimes, brickVersion, focusSignal, levels, showCrossovers, initialWindowMonths, signals, showExtrema, showGaps }: Props) {
+export default function IndexChart({ bars, ma, subs, unit, indicators, trend, regimes, brickVersion, focusSignal, levels, showCrossovers, initialWindowMonths, rightOffset = 5, signals, showExtrema, showGaps, changeLabel, amvBars }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const { resolvedTheme } = useTheme();
   const [hover, setHover] = useState<IndexBar | null>(null);
@@ -25,7 +26,7 @@ export default function IndexChart({ bars, ma, subs, unit, indicators, trend, re
       layout: { background: { type: ColorType.Solid, color: dark ? '#111827' : '#ffffff' }, textColor: dark ? '#aebbd0' : '#526176', attributionLogo: false, panes: { separatorColor: dark ? '#28364a' : '#e2e8f0', enableResize: true } },
       grid: { vertLines: { visible: false }, horzLines: { color: dark ? '#1f2937' : '#edf1f6' } },
       crosshair: { mode: CrosshairMode.Normal },
-      timeScale: { borderVisible: false, rightOffset: 5 },
+      timeScale: { borderVisible: false, rightOffset },
       rightPriceScale: { borderVisible: false },
       localization: { locale: 'zh-CN' },
     });
@@ -36,6 +37,16 @@ export default function IndexChart({ bars, ma, subs, unit, indicators, trend, re
     if (showExtrema) candles.attachPrimitive(extremaOverlay(chart, candles, bars, dark));
     if (showGaps) candles.attachPrimitive(gapOverlay(chart, candles, bars));
     if (regimes) candles.attachPrimitive(regimeBackground(chart, bars, dark));
+    if (amvBars?.length) {
+      const amv = chart.addSeries(LineSeries, {
+        priceScaleId: 'left', title: '活跃市值',
+        color: dark ? '#AFA9EC' : '#534AB7', lineWidth: 2,
+        priceLineVisible: false, lastValueVisible: true,
+        priceFormat: { type: 'custom', formatter: formatAmv },
+      });
+      amv.setData(amvBars.filter(bar => bar.close != null).map(bar => ({ time: bar.date as Time, value: bar.close })));
+      chart.priceScale('left').applyOptions({ scaleMargins: { top: 0.08, bottom: 0.08 } });
+    }
     if (trend) {
       (['white', 'yellow'] as const).filter(field => trend === true || trend === field).forEach(field => {
         const line = chart.addSeries(LineSeries, {
@@ -115,7 +126,9 @@ export default function IndexChart({ bars, ma, subs, unit, indicators, trend, re
     const focusIndex = focusSignal ? bars.findIndex(bar => bar.date === focusSignal.date) : -1;
     if (focusSignal && focusIndex >= 0) {
       markers.push({ time: focusSignal.date as Time, position: 'belowBar', color: '#38bdf8', shape: 'arrowUp', text: focusSignal.label });
-      chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, focusIndex - 25), to: Math.min(bars.length - 1, focusIndex + 25) });
+      const lastIndex = bars.length - 1;
+      const to = focusIndex + 25 >= lastIndex ? lastIndex + rightOffset : focusIndex + 25;
+      chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, focusIndex - 25), to });
     } else if (initialWindowMonths) {
       const latest = bars[bars.length - 1];
       const cutoff = new Date(latest.period_end ?? latest.date);
@@ -126,20 +139,27 @@ export default function IndexChart({ bars, ma, subs, unit, indicators, trend, re
       cutoff.setUTCDate(Math.min(day, monthEnd));
       const cutoffDate = cutoff.toISOString().slice(0, 10);
       const firstVisible = bars.findIndex(bar => (bar.period_end ?? bar.date) >= cutoffDate);
-      chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, firstVisible) - 0.5, to: bars.length - 1 + 5 });
+      chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, firstVisible) - 0.5, to: bars.length - 1 + rightOffset });
     } else chart.timeScale().fitContent();
     if (markers.length) {
       createSeriesMarkers(candles, markers.sort((a, b) => String(a.time).localeCompare(String(b.time))));
     }
     return () => chart.remove();
-  }, [bars, ma, subs, resolvedTheme, indicators, trend, regimes, brickVersion, focusSignal, levels, showCrossovers, initialWindowMonths, signals, showExtrema, showGaps]);
-  const selectedIndex = showGaps && selected ? bars.indexOf(selected) : -1;
-  const selectedGap = selectedIndex > 0 ? priceGap(bars[selectedIndex - 1], bars[selectedIndex]) : null;
+  }, [bars, ma, subs, resolvedTheme, indicators, trend, regimes, brickVersion, focusSignal, levels, showCrossovers, initialWindowMonths, rightOffset, signals, showExtrema, showGaps, amvBars]);
+  const selectedIndex = selected ? bars.indexOf(selected) : -1;
+  const previousBar = selectedIndex > 0 ? bars[selectedIndex - 1] : undefined;
+  const selectedGap = showGaps && previousBar && selected ? priceGap(previousBar, selected) : null;
+  const change = selected && previousBar && previousBar.close > 0
+    ? (selected.close / previousBar.close - 1) * 100
+    : NaN;
   const selectedIndicator = indicators.find(item => item.date === selected?.date);
+  const selectedAmv = amvBars?.find(bar => bar.date === selected?.date)?.close ?? null;
   return <>
     <div className="flex min-h-9 flex-wrap items-center gap-x-5 gap-y-1 px-4 py-2 text-xs text-secondary-text tabular-nums" aria-live="off">
       <span>{selected?.date ?? '—'}</span>
-      {selected && <><span>开 {selected.open.toFixed(2)}</span><span>高 {selected.high.toFixed(2)}</span><span>低 {selected.low.toFixed(2)}</span><span>收 {selected.close.toFixed(2)} {unit}</span></>}
+      {selected && <><span>开 {selected.open.toFixed(2)}</span><span>高 {selected.high.toFixed(2)}</span><span>低 {selected.low.toFixed(2)}</span><span>收 {selected.close.toFixed(2)} {unit}</span>
+        {changeLabel && <span>{changeLabel} {Number.isFinite(change) ? `${change > 0 ? '+' : ''}${change.toFixed(2)}%` : '—'}</span>}
+      </>}
       {(trend === true || trend === 'white') && selectedIndicator && <span className="text-foreground">白 {selectedIndicator.white.toFixed(2)}</span>}
       {(trend === true || trend === 'yellow') && selectedIndicator && <span style={{ color: '#c99b12' }}>黄 {selectedIndicator.yellow?.toFixed(2) ?? '不足114根'}</span>}
       {selectedGap && <span>{selectedGap.direction === 'up' ? '向上缺口' : '向下缺口'} {selectedGap.low.toFixed(2)}–{selectedGap.high.toFixed(2)}</span>}
@@ -147,6 +167,7 @@ export default function IndexChart({ bars, ma, subs, unit, indicators, trend, re
         <span key={signal.detail} className="text-cyan">{signal.detail}</span>
       )}
       {regimes && selected?.regime != null && <span>{selected.regime === 1 ? '多头区间' : '空头区间'}</span>}
+      {amvBars?.length ? <span style={{ color: '#534AB7' }}>AMV {selectedAmv != null ? formatAmv(selectedAmv) : '—'}</span> : null}
       {(ma === true || (ma && ma.length > 0)) && <span className="ml-auto inline-flex gap-2">
         {maStyles.filter(([period]) => ma === true || (ma && ma.includes(period))).map(([period, color]) =>
           <span key={period} style={{ color }}>MA{period}</span>
