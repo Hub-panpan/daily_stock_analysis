@@ -10,6 +10,17 @@ import {
 } from '../../../utils/priceChart';
 import { ReportPriceLevelsChart } from '../ReportPriceLevelsChart';
 
+type SharedChartProps = React.ComponentProps<typeof import('../../index-board/IndexChart').default>;
+const mockSharedChart = vi.hoisted(() => vi.fn<(props: SharedChartProps) => void>());
+vi.mock('../../index-board/IndexChart', () => ({
+  default: (props: SharedChartProps) => {
+    mockSharedChart(props);
+    return null;
+  },
+}));
+const sharedChart = () => mockSharedChart.mock.lastCall![0];
+const levelTitle = (price: number) => sharedChart().report?.levels.find(level => level.price === price)?.title;
+
 vi.mock('recharts', async () => {
   const ReactMod = await vi.importActual<typeof import('react')>('react');
   const ChartDataContext = ReactMod.createContext<unknown[]>([]);
@@ -246,11 +257,11 @@ describe('ReportPriceLevelsChart helpers & component', () => {
       />,
     );
 
-    expect(screen.getByTestId('composed-chart')).toBeInTheDocument();
-    expect(screen.getByTestId('ref-line-1480')).toBeInTheDocument();
-    expect(screen.getByTestId('ref-line-1680')).toBeInTheDocument();
-    expect(screen.getByTestId('ref-line-1400')).toBeInTheDocument();
-    expect(screen.getByTestId('ref-line-1700')).toBeInTheDocument();
+    expect(screen.getByTestId('report-candlestick-chart')).toBeInTheDocument();
+    expect(levelTitle(1480)).toBeDefined();
+    expect(levelTitle(1680)).toBeDefined();
+    expect(levelTitle(1400)).toBeDefined();
+    expect(levelTitle(1700)).toBeDefined();
     expect(screen.getByText('次优买点:')).toBeInTheDocument();
   });
 
@@ -269,8 +280,8 @@ describe('ReportPriceLevelsChart helpers & component', () => {
       />,
     );
 
-    expect(screen.getByTestId('composed-chart')).toBeInTheDocument();
-    expect(screen.queryByTestId(/^ref-line-/)).not.toBeInTheDocument();
+    expect(screen.getByTestId('report-candlestick-chart')).toBeInTheDocument();
+    expect(sharedChart().report?.levels.map(level => level.price)).toEqual([54]);
     expect(screen.queryByText('理想买点:')).not.toBeInTheDocument();
   });
 
@@ -291,15 +302,14 @@ describe('ReportPriceLevelsChart helpers & component', () => {
     );
 
     expect(screen.getByText('최근 종가:')).toBeInTheDocument();
-    expect(screen.getByText('종가:')).toBeInTheDocument();
     expect(screen.getByText('이상적 매수가:')).toBeInTheDocument();
     expect(screen.getByText('추가 매수가:')).toBeInTheDocument();
     expect(screen.getByText('손절가:')).toBeInTheDocument();
     expect(screen.getByText('목표가:')).toBeInTheDocument();
-    expect(screen.getByTestId('ref-line-220')).toHaveTextContent('매수 220');
-    expect(screen.getByTestId('ref-line-215')).toHaveTextContent('추가 매수 215');
-    expect(screen.getByTestId('ref-line-200')).toHaveTextContent('손절 200');
-    expect(screen.getByTestId('ref-line-260')).toHaveTextContent('목표 260');
+    expect(levelTitle(220)).toContain('매수 220');
+    expect(levelTitle(215)).toContain('추가 매수 215');
+    expect(levelTitle(200)).toContain('손절 200');
+    expect(levelTitle(260)).toContain('목표 260');
   });
 
   it('does not overlay saved levels when the report and current bars use different price scales', () => {
@@ -312,7 +322,7 @@ describe('ReportPriceLevelsChart helpers & component', () => {
     );
 
     expect(screen.getByRole('status')).toHaveTextContent('价格口径不一致');
-    expect(screen.queryByTestId(/^ref-line-/)).not.toBeInTheDocument();
+    expect(sharedChart().report?.levels).toEqual([]);
   });
 
   it('formats axis prices cleanly and merges identical reference lines with historical report notice', () => {
@@ -333,8 +343,8 @@ describe('ReportPriceLevelsChart helpers & component', () => {
     );
 
     expect(screen.getByRole('status')).toHaveTextContent('2026-08-02');
-    expect(screen.getByTestId('ref-line-47.47')).toHaveTextContent('次/损 47.47');
-    expect(screen.getByTestId('ref-line-55.13')).toHaveTextContent('盈 55.13');
+    expect(levelTitle(47.47)).toContain('次/损 47.47');
+    expect(levelTitle(55.13)).toContain('盈 55.13');
   });
 
   it('computes BOLL, MA60, RSI(14), MACD, KDJ, ATR, and quantitative risk telemetry accurately', () => {
@@ -419,10 +429,11 @@ describe('ReportPriceLevelsChart helpers & component', () => {
     // Zero native HTML title attributes (ui_governance)
     expect(container.querySelectorAll('[title]')).toHaveLength(0);
 
-    // Default telemetry strip & single chart (sub-panel Off by default)
+    // Default telemetry strip and all shared panes
     expect(screen.getByTestId('quant-telemetry-strip')).toHaveTextContent('盈亏比');
     expect(screen.getByTestId('quant-telemetry-strip')).toHaveTextContent('1:2.5');
-    expect(screen.queryByTestId(/^quant-subpanel-/)).not.toBeInTheDocument();
+    expect(sharedChart().subs).toEqual(['volume', 'macd', 'kdj']);
+    expect(sharedChart().report?.rsi).toBeDefined();
 
     // Switch timeframe 60D -> 20D -> All
     fireEvent.click(screen.getByRole('button', { name: '20D' }));
@@ -441,13 +452,14 @@ describe('ReportPriceLevelsChart helpers & component', () => {
 
     // Toggle synchronized sub-panels RSI -> MACD -> KDJ -> Off
     fireEvent.click(screen.getByRole('button', { name: 'RSI(14)' }));
-    expect(screen.getByTestId('quant-subpanel-rsi')).toBeInTheDocument();
+    expect(sharedChart().report?.rsi).toBeDefined();
     fireEvent.click(screen.getByRole('button', { name: 'MACD' }));
-    expect(screen.getByTestId('quant-subpanel-macd')).toBeInTheDocument();
+    expect(sharedChart().subs).toEqual(['volume', 'macd']);
     fireEvent.click(screen.getByRole('button', { name: 'KDJ' }));
-    expect(screen.getByTestId('quant-subpanel-kdj')).toBeInTheDocument();
+    expect(sharedChart().subs).toEqual(['volume', 'kdj']);
     fireEvent.click(screen.getByRole('button', { name: '关闭' }));
-    expect(screen.queryByTestId(/^quant-subpanel-/)).not.toBeInTheDocument();
+    expect(sharedChart().subs).toEqual(['volume']);
+    expect(sharedChart().report?.rsi).toBeUndefined();
 
     // Verify EN & KO localization
     rerender(
@@ -519,13 +531,11 @@ describe('ReportPriceLevelsChart helpers & component', () => {
     render(<ReportPriceLevelsChart bars={bars} language="zh" />);
 
     expect(screen.getAllByText('0.0056').length).toBeGreaterThanOrEqual(1);
-    const yAxis = screen.getByTestId('chart-yaxis');
-    const domain = JSON.parse(yAxis.getAttribute('data-domain') || '[]') as number[];
-    expect(domain[0]).toBeLessThan(0.0056);
-    expect(domain[1]).toBeGreaterThan(0.0056);
+    expect(sharedChart().report?.pricePrecision).toBeGreaterThanOrEqual(4);
+    expect(levelTitle(0.0056)).toBeDefined();
   });
 
-  it('anchors cross-year historical report markers by full ISO date and plots positive/negative MACD histogram bars', () => {
+  it('anchors cross-year historical reports and excludes subsequent candles', () => {
     const crossYearBars: StockKLineItem[] = [
       ...Array.from({ length: 25 }, (_, i) => ({
         date: `2025-11-${String(i + 1).padStart(2, '0')}`,
@@ -546,21 +556,15 @@ describe('ReportPriceLevelsChart helpers & component', () => {
     render(
       <ReportPriceLevelsChart
         bars={crossYearBars}
-        reportDate="2025-11-20"
+        reportDate="2025-11-20" historical reportCurrentPrice={65.2}
         language="zh"
       />,
     );
 
-    expect(screen.getByTestId('chart-xaxis')).toHaveAttribute('data-key', 'date');
-    expect(screen.getByTestId('ref-line-x-2025-11-20')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'MACD' }));
-    const histBar = screen.getByTestId('chart-bar-macdHist');
-    const cellFills = Array.from(histBar.querySelectorAll('[data-testid="chart-bar-cell"]')).map((el) =>
-      el.getAttribute('data-fill'),
-    );
-    expect(cellFills.some((f) => f === 'rgba(16, 185, 129, 0.65)')).toBe(true);
-    expect(cellFills.some((f) => f === 'rgba(244, 63, 94, 0.65)')).toBe(true);
+    expect(sharedChart().bars).toHaveLength(20);
+    expect(sharedChart().bars.at(-1)?.date).toBe('2025-11-20');
+    expect(sharedChart().signals?.[0].date).toBe('2025-11-20');
+    expect(levelTitle(65.2)).toBeDefined();
   });
 
   it('shows localized insufficient-session status messages in sub-panels on short history without native title attributes', () => {
@@ -811,7 +815,7 @@ describe('ReportPriceLevelsChart helpers & component', () => {
 
     rerender(<ReportPriceLevelsChart bars={bars26} language="zh" />);
     expect(screen.getByTestId('quant-telemetry-strip')).toHaveTextContent('MACD:多头');
-    expect(screen.getByTestId('chart-bar-macdHist')).toBeInTheDocument();
+    expect(sharedChart().subs).toEqual(['volume', 'macd']);
   });
 
   it('detects MACD golden cross on the exact 26th session when session 25 is hidden', () => {

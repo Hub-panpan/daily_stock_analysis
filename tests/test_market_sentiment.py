@@ -18,7 +18,7 @@ from data_provider.market_sentiment import LimitPool, LimitPoolUnavailable, fetc
 from src.config import Config
 from src.services import market_sentiment as sentiment
 from src.services.task_queue import AnalysisTaskQueue
-from src.storage import DatabaseManager, MarketSentimentSnapshot
+from src.storage import DatabaseManager, MarketSentimentSnapshot, StockDaily
 
 
 TARGET = date(2026, 11, 13)
@@ -108,6 +108,26 @@ def test_breadth_uses_manager_fallback_but_pool_failures_remain_missing(monkeypa
     assert checked["quality_status"] == "complete"
     assert checked["completeness"]["board_verified"]
     assert not checked["completeness"]["previous_closed_date_verified"]
+
+
+def test_tencent_coverage_marks_the_snapshot_partial(monkeypatch):
+    coverage = {
+        "received": 5412, "expected": 5500, "trade_date": TARGET.isoformat(), "closing_quotes_verified": True,
+    }
+    manager = SimpleNamespace(get_market_stats=lambda **_: {
+        "provider": "TencentFetcher", "up_count": 4000, "down_count": 1400, "flat_count": 12,
+        "total_amount": 15800.0, "coverage": coverage,
+    })
+    monkeypatch.setattr(sentiment, "get_market_now", lambda _: datetime(2026, 11, 13, 18))
+    monkeypatch.setattr(sentiment, "DataFetcherManager", lambda: manager)
+    monkeypatch.setattr(sentiment, "fetch_limit_pool", _pools)
+    snapshot = sentiment.compute_snapshot(TARGET, PREVIOUS)
+    trace = snapshot["provider_trace"]["market_stats"]
+    assert snapshot["quality_status"] == "partial"
+    assert trace["status"] == "partial"
+    assert trace["session_date_verified"]
+    assert trace["coverage"] == coverage
+    assert snapshot["metrics"]["advancing_count"] == 4000
 
 
 @pytest.mark.parametrize("refresh_succeeds", [True, False])
@@ -236,6 +256,31 @@ def api(tmp_path, monkeypatch):
         queue.shutdown()
         DatabaseManager.reset_instance()
         Config.reset_instance()
+
+
+def test_daily_review_counts_local_equities_without_funds_or_future_bars(api):
+    db = DatabaseManager.get_instance()
+    with db.session_scope() as session:
+        for code, identity, day, change in [
+            ("600001", "sh600001", TARGET, 3),
+            ("600001.SH", "sh600001", TARGET, 3),
+            ("300001", "sz300001", TARGET, -1),
+            ("512690", "sh512690", TARGET, 2),
+            ("399001", "sz399001", TARGET, 4),
+            ("600002", "sh600002", TARGET + timedelta(days=1), 5),
+        ]:
+            session.add(StockDaily(code=code, canonical_id=identity, date=day,
+                                   close=10, pct_chg=change, amount=100))
+
+    response = api.get(f"{BASE}/daily-review")
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["trade_date"] == str(TARGET)
+    assert data["breadth"] == {
+        "up": 1, "down": 1, "flat": 0, "count": 2, "amount_count": 2, "turnover": 200,
+        "distribution": [0, 0, 1, 0, 0, 1, 0],
+    }
+    assert data["sentiment"] is None
 
 
 def _wait_for_task(client, task_id):
@@ -371,3 +416,23 @@ def test_api_declares_response_models_and_standard_errors(api, monkeypatch):
     response = api.get(f"{BASE}/snapshots")
     assert response.status_code == 503
     assert response.json()["error"] == "trade_calendar_unavailable"
+
+
+def test_vibe_review_rejects_non_loopback_without_making_a_request(api, monkeypatch):
+    monkeypatch.setenv("VIBE_REVIEW_ORIGIN", "http://example.com:5930")
+    assert api.get(f"{BASE}/daily-review/vibe/page").status_code == 422
+
+
+def test_vibe_review_forwards_only_fixed_local_paths(api, monkeypatch):
+    monkeypatch.setenv("VIBE_REVIEW_ORIGIN", "http://127.0.0.1:5930")
+    with patch("src.services.vibe_daily_review.requests.Session") as session:
+        client = session.return_value.__enter__.return_value
+        client.post.return_value.status_code = 200
+        client.post.return_value.json.return_value = {"context": {}, "blocks": []}
+        response = api.get(f"{BASE}/daily-review/vibe/page?refresh=true&live=false")
+        assert response.status_code == 200, response.text
+        client.post.assert_called_once_with(
+            "http://127.0.0.1:5930/api/page/review",
+            json={"refresh": True}, timeout=(3, 80), allow_redirects=False,
+        )
+        assert client.trust_env is False

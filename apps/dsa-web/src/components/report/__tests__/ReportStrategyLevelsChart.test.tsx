@@ -12,6 +12,8 @@ vi.mock('../../../api/stocks', () => ({
   },
 }));
 
+vi.mock('../../index-board/IndexChart', () => ({ default: () => null }));
+
 vi.mock('recharts', () => ({
   ResponsiveContainer: ({ children }: { children: React.ReactNode }) => <div data-testid="recharts-container">{children}</div>,
   ComposedChart: ({ children }: { children: React.ReactNode }) => <div data-testid="composed-chart">{children}</div>,
@@ -61,13 +63,13 @@ describe('ReportStrategy Levels Chart', () => {
     expect(mockGetStockHistory).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '价格点位图' }));
     await waitFor(() => expect(mockGetStockHistory).toHaveBeenCalledWith('TSLA', 60, 'daily'));
-    expect(await screen.findByTestId('composed-chart')).toBeInTheDocument();
+    expect(await screen.findByTestId('report-candlestick-chart')).toBeInTheDocument();
 
     const toggle = screen.getByRole('button', { name: '价格点位图' });
     fireEvent.click(toggle);
-    expect(screen.queryByTestId('composed-chart')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('report-candlestick-chart')).not.toBeInTheDocument();
     fireEvent.click(toggle);
-    expect(screen.getByTestId('composed-chart')).toBeInTheDocument();
+    expect(screen.getByTestId('report-candlestick-chart')).toBeInTheDocument();
     expect(mockGetStockHistory).toHaveBeenCalledTimes(1);
   });
 

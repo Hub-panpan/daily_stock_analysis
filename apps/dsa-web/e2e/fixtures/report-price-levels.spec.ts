@@ -7,8 +7,8 @@ test('saved report fetches price levels on demand and recovers from empty and fa
     current_price: 179,
   };
   const bars = Array.from({ length: 80 }, (_, i) => ({
-    date: new Date(Date.UTC(2026, 6, 6 + Math.floor(i / 5) * 7 + i % 5)).toISOString().slice(0, 10),
-    open: 99 + i, high: 101 + i, low: 98 + i, close: 100 + i,
+    date: new Date(Date.UTC(2026, 7, 3 + Math.floor(i / 5) * 7 + i % 5)).toISOString().slice(0, 10),
+    open: 99 + i, high: 101 + i, low: 98 + i, close: 100 + i, volume: (i % 13 + 8) * 100_000,
   }));
   let historyRequests = 0;
 
@@ -49,6 +49,7 @@ test('saved report fetches price levels on demand and recovers from empty and fa
     }
   });
 
+  await page.setViewportSize({ width: 1440, height: 1200 });
   await page.goto('/');
   const toggle = page.getByRole('button', { name: 'Levels Chart' });
   const card = page.locator('.terminal-card').filter({ has: toggle }).last();
@@ -56,7 +57,7 @@ test('saved report fetches price levels on demand and recovers from empty and fa
   expect(historyRequests).toBe(0);
   const request = page.waitForRequest('**/api/v1/stocks/EXAMPLE/history?*');
   await toggle.click();
-  expect(Object.fromEntries(new URL((await request).url()).searchParams)).toEqual({ period: 'daily', days: '60' });
+  expect(Object.fromEntries(new URL((await request).url()).searchParams)).toEqual({ period: 'daily', days: '60', as_of: '2026-11-20' });
 
   await expect(page.getByText('No daily K-line history available for price overlay.')).toBeVisible();
   const retry = page.getByRole('button', { name: 'Retry', exact: true });
@@ -67,10 +68,10 @@ test('saved report fetches price levels on demand and recovers from empty and fa
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expect(card.getByText('179.00', { exact: true })).toBeVisible();
   await expect(card.getByText('(60D)', { exact: false })).toBeVisible();
-  for (const label of ['MA5', 'MA20', 'Buy 145', '2nd 140', 'SL 130', 'TP 185']) {
+  for (const label of ['MA5', 'MA20', 'Ideal Buy:', 'Secondary Buy:', 'Stop Loss:', 'Target:']) {
     await expect(card.getByText(label, { exact: true })).toBeVisible();
   }
-  await expect(card.locator('path.recharts-line-curve')).toHaveCount(2);
+  await expect(card.getByTestId('report-candlestick-chart').locator('canvas').first()).toBeVisible();
   const screenshotPath = testInfo.outputPath('report-price-levels-expanded.png');
   await card.screenshot({ path: screenshotPath, animations: 'disabled' });
   await testInfo.attach('Expanded report price levels', { path: screenshotPath, contentType: 'image/png' });

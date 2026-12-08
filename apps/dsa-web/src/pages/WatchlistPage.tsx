@@ -1,8 +1,7 @@
 import { ChevronDown, ChevronLeft, ChevronRight, ListFilter } from 'lucide-react';
 import { Drawer } from '../components/common/Drawer';
 import { formatClosePrice } from '../utils/formatClosePrice';
-import { useEffect, useState } from 'react';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { normalizeStockCode } from '../utils/stockCode';
 import { useStockIndex } from '../hooks/useStockIndex';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -33,6 +32,12 @@ type Detail = Observation & {
   bars: IndexBar[]; indicators: SeriesIndicator[]; rules?: DiagnosisRule[];
   amount?: number | null; signals?: SignalHistory | null;
 };
+function readDiagnosis(code: string, period: Period, asOf: string, signal: AbortSignal) {
+  return api.get<Detail>(`/api/v1/stocks/diagnosis/${encodeURIComponent(code)}`, {
+    params: { period, as_of: asOf || undefined }, signal,
+  }).then(({ data }) => data);
+}
+
 const signalGroups: SignalGroup[] = ['S1', 'B1', 'B2', 'B3'];
 const endpoint = '/api/v1/stocks/watchlist/observations';
 const subIndicators: [SubIndicator, string][] = [
@@ -66,7 +71,8 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
     setMobileListOpen(false);
     setParams(asOf ? { code: value, as_of: asOf } : { code: value }, { replace: true });
   };
-  const [detail, setDetail] = useState<{ code: string; period: Period; asOf: string; data: Detail } | null>(null);
+  const [detail, setDetail] = useState<{ code: string; period: Period; asOf: string; revision: number; data: Detail | null } | null>(null);
+  const prefetched = useRef<{ code: string; controller: AbortController; request: Promise<Detail> } | null>(null);
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState('');
   const [sort, setSort] = useState('default');
@@ -88,6 +94,7 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [fullscreen, setFullscreen] = useState(false);
+  const [indicatorsOpen, setIndicatorsOpen] = useState(false);
   const [rightPanel, setRightPanel] = useState<'diagnosis' | 'observation'>('diagnosis');
 
   useEffect(() => {
@@ -95,18 +102,36 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
     api.get<Observation[]>(endpoint, { signal: controller.signal }).then(({ data }) => {
       if (controller.signal.aborted) return;
       setRows(data);
+      setGroup(current => current && data.some(row => row.group === current) ? current : '');
       setWatchlistCode(current => data.some(row => row.code === current) ? current : data[0]?.code ?? '');
       setSelected(current => current.filter(value => data.some(row => row.code === value)));
     }).catch(() => { if (!controller.signal.aborted) setMessage('读取自选失败，请刷新重试。'); });
     return () => controller.abort();
   }, [revision]);
 
+  useEffect(() => () => {
+    prefetched.current?.controller.abort();
+    prefetched.current = null;
+  }, [period, revision, asOf]);
+
   useEffect(() => {
-    const controller = new AbortController();
+    if (!code) return;
+    const preload = prefetched.current;
+    prefetched.current = null;
+    const reuse = preload?.code === code ? preload : null;
+    if (preload && !reuse) preload.controller.abort();
+    const controller = reuse?.controller ?? new AbortController();
     setDetail(null);
-    if (code) api.get<Detail>(`/api/v1/stocks/diagnosis/${encodeURIComponent(code)}`, { params: { period, as_of: asOf || undefined }, signal: controller.signal })
-      .then(({ data }) => { if (!controller.signal.aborted) setDetail({ code, period, asOf, data }); })
-      .catch(() => { if (!controller.signal.aborted) setMessage('读取观察详情失败。'); });
+    const load = () => readDiagnosis(code, period, asOf, controller.signal);
+    const request = reuse ? reuse.request.catch(error => {
+      if (controller.signal.aborted) throw error;
+      return load();
+    }) : load();
+    void request.then(data => {
+      if (!controller.signal.aborted) setDetail({ code, period, asOf, revision, data });
+    }).catch(() => {
+      if (!controller.signal.aborted) setDetail({ code, period, asOf, revision, data: null });
+    });
     return () => controller.abort();
   }, [code, period, revision, asOf]);
 
@@ -146,7 +171,27 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
   const visible = rows.filter(row => (!group || row.group === group) && `${row.code} ${nameOf(row.code)}`.toLowerCase().includes(query.toLowerCase()));
   if (sort !== 'default') visible.sort((a, b) => (b[sort as 'change' | 'performance'] ?? -Infinity) - (a[sort as 'change' | 'performance'] ?? -Infinity));
   const index = visible.findIndex(row => row.code === code);
-  const current = detail?.code === code && detail.period === period && detail.asOf === asOf ? detail.data : null;
+  const currentDetail = detail?.code === code && detail.period === period
+    && detail.asOf === asOf && detail.revision === revision ? detail : null;
+  const current = currentDetail?.data;
+  const detailError = currentDetail?.data === null ? '读取观察详情失败，请稍后重试。' : '';
+  const nextCode = index >= 0 ? visible[index + 1]?.code : undefined;
+  const chartReady = Boolean(current?.bars.length);
+  useEffect(() => {
+    if (!chartReady || !nextCode || busy) return;
+    const timer = window.setTimeout(() => {
+      if (prefetched.current?.code === nextCode) return;
+      prefetched.current?.controller.abort();
+      const controller = new AbortController();
+      const request = readDiagnosis(nextCode, period, asOf, controller.signal);
+      const preload = { code: nextCode, controller, request };
+      prefetched.current = preload;
+      void request.catch(() => {
+        if (prefetched.current === preload) prefetched.current = null;
+      });
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [chartReady, nextCode, period, asOf, revision, busy]);
   const signalHistory = period === 'daily' ? current?.signals : null;
   const amvBars = amv?.period === period && amv.bars.length ? amv.bars : null;
   const displayBars = useMemo(
@@ -216,19 +261,37 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
             <span className="block text-xs text-secondary-text">{row.group || '默认'} · {row.date ?? '暂无行情'}{row.stale ? ' · 待更新' : ''}</span>
             <span className="block text-xs tabular-nums">
               <span style={{ color: changeColor(row.change) }}>{pct(row.change)}</span>
-              <span className="text-secondary-text"> · 加入后 </span>
+              <span className="text-secondary-text"> · {row.days != null ? `加${row.days}天` : '加入后'} </span>
               <span style={{ color: changeColor(row.performance) }}>{pct(row.performance)}</span>
-              {row.days != null && <span className="text-secondary-text"> · {row.days} 天</span>}
             </span>
           </button>
         </li>)}</ul>
         {!visible.length && <p className="text-sm text-secondary-text">暂无匹配自选。</p>}
   </>;
 
-  return <main className="w-full space-y-3 px-2 py-3 pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-3">
-    <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
-      <div><h1 className="text-2xl font-semibold">自选观察池</h1><p className="mt-2 text-sm text-secondary-text">观察 {rows.length} 只 · 最新有效行情 {fresh.filter(row => row.change! > 0).length} 涨 / {fresh.filter(row => row.change! < 0).length} 跌 · 平均 {pct(fresh.length ? fresh.reduce((sum, row) => sum + row.change!, 0) / fresh.length : null)} · 提醒 {alertCount} 只</p></div>
-      <div className="flex items-center gap-2">
+  return <main className="w-full space-y-2 px-2 pt-1 pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-3">
+    <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-b border-border pb-2">
+      <h1 className="sr-only">自选观察池</h1>
+      <dl className="flex flex-wrap items-baseline gap-x-4 gap-y-1 px-1 text-xs tabular-nums text-secondary-text">
+        <div className="flex items-baseline gap-1.5 whitespace-nowrap">
+          <dt>观察</dt><dd><strong className="text-foreground">{rows.length}</strong> 只</dd>
+        </div>
+        <div className="flex items-baseline gap-1.5 whitespace-nowrap">
+          <dt>最新有效行情</dt>
+          <dd className="flex items-baseline gap-1.5 font-medium">
+            <span style={{ color: changeColor(1) }}>{fresh.filter(row => row.change! > 0).length} 涨</span>
+            <span style={{ color: changeColor(-1) }}>{fresh.filter(row => row.change! < 0).length} 跌</span>
+          </dd>
+        </div>
+        <div className="flex items-baseline gap-1.5 whitespace-nowrap">
+          <dt>平均</dt>
+          <dd className="font-semibold text-foreground">{pct(fresh.length ? fresh.reduce((sum, row) => sum + row.change!, 0) / fresh.length : null)}</dd>
+        </div>
+        <div className="flex items-baseline gap-1.5 whitespace-nowrap">
+          <dt>提醒</dt><dd><strong className="text-foreground">{alertCount}</strong> 只</dd>
+        </div>
+      </dl>
+      <div className="flex flex-wrap items-center gap-1.5">
       {asOf && <Link to="/screening" className="btn-secondary">返回战法选股</Link>}
       {code && <Link to="/" state={{ stockCode: code, stockName: nameOf(code) }} className="btn-secondary">分析当前股</Link>}
       <button className="btn-secondary" disabled={busy || !rows.length} onClick={() => void act(async () => {
@@ -265,7 +328,7 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
         {watchlistContent}
       </aside>
       <section className={`${fullscreen ? 'fixed inset-0 z-50 overflow-auto' : 'min-w-0'} rounded-xl border border-border bg-card`}>
-        <div className="flex flex-wrap items-center justify-between gap-2 px-3 pt-2 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border px-3 py-1 text-sm">
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 tabular-nums">
             <strong>{code ? nameOf(code) : '个股走势'}</strong>
             {code && <span className="text-xs text-secondary-text">{code}</span>}
@@ -289,12 +352,13 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
                 </button>
               )}
             </div>
+            <button type="button" className={indicatorButton(indicatorsOpen)} aria-expanded={indicatorsOpen}
+              aria-controls="watchlist-chart-indicators" onClick={() => setIndicatorsOpen(value => !value)}>指标</button>
             <button className={indicatorButton(fullscreen)} onClick={() => setFullscreen(value => !value)}>{fullscreen ? '退出全屏' : '全屏'}</button>
           </div>
         </div>
-        <details className="border-b border-border px-3 py-2 text-xs">
-          <summary className="w-fit cursor-pointer rounded-md border border-border px-2 py-1">指标</summary>
-          <div className="mt-2 grid gap-2">
+        <div id="watchlist-chart-indicators" hidden={!indicatorsOpen} className="border-b border-border px-3 py-2 text-xs">
+          <div className="grid gap-2">
             <div role="group" aria-label="主图指标" className="flex flex-wrap items-center gap-1">
               <span className="w-16 text-secondary-text">主图</span>
               <button aria-pressed={white} className={indicatorButton(white)} onClick={() => setWhite(value => !value)}>白线</button>
@@ -339,22 +403,27 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
               </select>}
             </div>
           </div>
-        </details>
+        </div>
         {pendingSignals.length > 0 && <p role="status" className="px-3 py-1 text-xs text-secondary-text">
           {pendingSignals.join('、')}的部分规则口径待核实，暂不绘制对应命中。
         </p>}
         {current?.bars.length ? <IndexChart bars={displayBars} ma={ma} subs={subcharts} unit="" indicators={current.indicators ?? emptyIndicators}
           trend={white ? (yellow ? true : 'white') : (yellow ? 'yellow' : false)} regimes={showRegimeBg && !!amvBars?.length} amvBars={showAmv && amvLineBars?.length ? amvLineBars : undefined} brickVersion={brickVersion} levels={current} showCrossovers={showCrossovers} signals={allChartSignals} initialWindowMonths={6} rightOffset={8} showExtrema={showExtrema} showGaps={showGaps} />
-          : <p className="p-8 text-center text-secondary-text">暂无本地 K 线，选择标的后更新行情。</p>}
+          : <p role={detailError ? 'alert' : 'status'} className="p-8 text-center text-secondary-text">
+            {!code ? '请先选择一个标的。' : detailError || (currentDetail ? '暂无本地 K 线，可更新行情后再查看。' : '正在读取本地 K 线…')}
+          </p>}
         <p className="px-3 py-2 text-xs text-secondary-text"><a href="https://www.tradingview.com/">TradingView Lightweight Charts™</a> · Copyright © 2025 TradingView, Inc.</p>
       </section>
       <aside className="min-w-0 overflow-hidden rounded-xl border border-border bg-card">
-        <div role="tablist" aria-label="个股侧栏" className="grid grid-cols-2 border-b border-border p-1">
-          <button role="tab" aria-selected={rightPanel === 'diagnosis'} className={`rounded-md px-3 py-2 text-sm ${rightPanel === 'diagnosis' ? 'bg-hover font-semibold text-foreground' : 'text-secondary-text'}`} onClick={() => setRightPanel('diagnosis')}>战法诊断</button>
-          <button role="tab" aria-selected={rightPanel === 'observation'} className={`rounded-md px-3 py-2 text-sm ${rightPanel === 'observation' ? 'bg-hover font-semibold text-foreground' : 'text-secondary-text'}`} onClick={() => setRightPanel('observation')}>止盈止损</button>
+        <div role="tablist" aria-label="个股侧栏" className="flex border-b border-border px-3">
+          {([['diagnosis', '战法诊断'], ['observation', '止盈止损']] as const).map(([id, label]) => (
+            <button key={id} type="button" role="tab" aria-selected={rightPanel === id}
+              className={`min-h-9 whitespace-nowrap border-b-2 px-2.5 text-xs transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan ${rightPanel === id ? 'border-cyan bg-hover font-semibold text-foreground' : 'border-transparent text-secondary-text'}`}
+              onClick={() => setRightPanel(id)}>{label}</button>
+          ))}
         </div>
         {rightPanel === 'diagnosis'
-          ? <StrategyPanel key={code} rules={current?.rules} date={current?.date} error={code ? message : '请先从自选池选择一只股票。'} embedded />
+          ? <StrategyPanel key={code} rules={current?.rules} date={current?.date} error={code ? detailError : '请先从自选池选择一只股票。'} embedded />
           : <div className="p-4"><h2 className="font-semibold">止盈止损与观察</h2>
         {current && <form key={`${code}-${revision}`} className="mt-3 space-y-3 text-sm" onSubmit={event => {
           event.preventDefault();

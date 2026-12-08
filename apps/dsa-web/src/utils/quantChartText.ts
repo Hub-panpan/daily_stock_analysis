@@ -13,6 +13,7 @@ export interface QuantChartText {
   bollLower: string;
   subPanelGroupLabel: string;
   subOff: string;
+  subAll: string;
   subRsi: string;
   subMacd: string;
   subKdj: string;
@@ -50,6 +51,7 @@ const QUANT_CHART_TEXT: Record<ReportLanguage, QuantChartText> = {
     bollLower: 'BOLL下轨',
     subPanelGroupLabel: '附图量化指标面板',
     subOff: '关闭',
+    subAll: '全部指标',
     subRsi: 'RSI(14)',
     subMacd: 'MACD',
     subKdj: 'KDJ',
@@ -85,6 +87,7 @@ const QUANT_CHART_TEXT: Record<ReportLanguage, QuantChartText> = {
     bollLower: 'BOLL Lower',
     subPanelGroupLabel: 'Quantitative sub-panel indicator',
     subOff: 'Off',
+    subAll: 'All indicators',
     subRsi: 'RSI(14)',
     subMacd: 'MACD',
     subKdj: 'KDJ',
@@ -120,6 +123,7 @@ const QUANT_CHART_TEXT: Record<ReportLanguage, QuantChartText> = {
     bollLower: 'BOLL 하단',
     subPanelGroupLabel: '정량 보조 지표 패널',
     subOff: '끄기',
+    subAll: '전체 지표',
     subRsi: 'RSI(14)',
     subMacd: 'MACD',
     subKdj: 'KDJ',

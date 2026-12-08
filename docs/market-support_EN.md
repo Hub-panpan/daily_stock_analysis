@@ -1,5 +1,9 @@
 # Market Support & Boundaries
 
+## US Stock Capital Flow
+
+US stock fundamentals currently lack capital-flow coverage. When capital flow is marked `not_supported`, the report's structured decision diagnostics record this limitation and the capital-flow guard leaves the buy recommendation and score intact. If a capital-flow request fails or returns missing data, the guard still downgrades buy recommendations that lack capital-flow confirmation.
+
 ## Japan / South Korea Stock Suffix-Only MVP (Issue #1718, Refs #1718)
 
 Manual entry of Japan and South Korea stock symbols using Yahoo Finance suffixes flows into single-stock analysis, history persistence, and baseline report rendering. Web autocomplete includes a curated seed index covering major JP/KR names so users can search by suffix code, localized name, or common aliases.
@@ -133,7 +137,7 @@ Portfolio accepts JP/KR accounts, trades, and position snapshots while flagging 
 - In Web Settings, `MARKET_REVIEW_REGION` is a free-text comma-separated field (allowing `cn,us,jp`, `cn,hk,us`, etc.); this only governs market reviews and does not change Market Light alert enums.
 - Existing `cn`, `hk`, `us` settings stay untouched (`both` now covers all six markets; set `cn,hk,us` for pre-JP/KR behavior or `cn,hk,us,jp,kr` for 5-market coverage).
 - Configuration persistence remains unchanged: updates use atomic upsert (`ConfigManager.apply_updates`), leaving unsubmitted `LITELLM_MODEL`, `LITELLM_FALLBACK_MODELS`, `AGENT_LITELLM_MODEL`, `VISION_MODEL`, `OPENAI_BASE_URL`, etc. intact with no cleanup or migration branches.
-- Compatibility verification references: LiteLLM OpenAI-compatible routing (<https://docs.litellm.ai/docs/providers/openai_compatible>), OpenAI Chat Completions API (<https://platform.openai.com/docs/api-reference/chat/create>), provider compatibility specs in `llm-providers.md`, dependency constraint `litellm>=1.80.10,!=1.82.7,!=1.82.8,<1.99.0` in `requirements.txt`, and tests `tests/test_system_config_service.py::SystemConfigServiceTestCase::test_update_market_review_region_does_not_trigger_runtime_model_cleanup` & `tests/test_config_env_compat.py::test_market_review_region_updates_do_not_change_llm_provider_model_contract`.
+- Compatibility verification references: provider compatibility specs in `llm-providers.md`, native HTTPX transport contract in `llm-native-transport.md`, and tests `tests/test_system_config_service.py::SystemConfigServiceTestCase::test_update_market_review_region_does_not_trigger_runtime_model_cleanup` & `tests/test_config_env_compat.py::test_market_review_region_updates_do_not_change_llm_provider_model_contract`.
 - Web UI evidence summary: targeting Market Light in Alerts exposes only CN/HK/US options, and `MARKET_REVIEW_REGION` in Settings renders a comma-separated text field, covered by `AlertRuleForm.test.tsx`, `SettingsField.test.tsx`, and `system_config_i18n.test.ts`.
 
 Rollback: Revert Portfolio `data_quality`/`limitations` and alert enum bounds, or revert the full `jp/kr` market support extension along with this document.

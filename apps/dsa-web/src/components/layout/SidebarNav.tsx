@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Activity, BarChart3, Bell, BriefcaseBusiness, Database, Gauge, Home, LogOut, MessageSquareQuote, PanelLeftClose, PanelLeftOpen, Search, Settings2 } from 'lucide-react';
+import { Activity, BarChart3, Bell, CalendarDays, ExternalLink, BriefcaseBusiness, Database, Gauge, Home, LogOut, MessageSquareQuote, PanelLeftClose, PanelLeftOpen, Search, Settings2 } from 'lucide-react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { useAgentChatStore } from '../../stores/agentChatStore';
@@ -25,6 +25,7 @@ type NavItem = {
   to: string;
   icon: React.ComponentType<{ className?: string }>;
   exact?: boolean;
+  external?: boolean;
   badge?: 'completion';
 };
 
@@ -40,6 +41,7 @@ const NAV_GROUPS: NavGroup[] = [
     labelKey: 'layout.navGroup.research',
     items: [
       { key: 'home', labelKey: 'layout.nav.home', to: '/', icon: Home, exact: true },
+      { key: 'daily-review', labelKey: 'layout.nav.dailyReview', to: '/daily-review', icon: CalendarDays },
       { key: 'watchlist', labelKey: 'layout.nav.watchlist', to: '/watchlist', icon: Activity },
       { key: 'indices', labelKey: 'layout.nav.indices', to: '/indices', icon: BarChart3 },
       { key: 'chat', labelKey: 'layout.nav.chat', to: '/chat', icon: MessageSquareQuote, badge: 'completion' },
@@ -62,6 +64,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { key: 'data', labelKey: 'layout.nav.dataCenter', to: '/data', icon: Database },
       { key: 'usage', labelKey: 'layout.nav.usage', to: '/usage', icon: Gauge },
+      { key: 'external-links', labelKey: 'layout.nav.externalLinks', to: 'https://www.jzzglod.site/etf-whale.html', icon: ExternalLink, external: true },
       { key: 'settings', labelKey: 'layout.nav.settings', to: '/settings', icon: Settings2 },
     ],
   },
@@ -151,9 +154,15 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onTog
             ) : groupIndex > 0 ? (
               <div className="my-1 border-t border-border/40" aria-hidden="true" />
             ) : null}
-            {group.items.map(({ key, labelKey, to, icon: Icon, exact, badge }) => {
+            {group.items.map(({ key, labelKey, to, icon: Icon, exact, badge, external }) => {
               const label = t(labelKey);
-              const link = (
+              const link = external ? (
+                <a key={key} href={to} target="_blank" rel="noopener noreferrer" onClick={onNavigate}
+                  aria-label={label} className={cn(itemInteractiveClass, 'shrink-0')}>
+                  <Icon className={itemIconClass} aria-hidden="true" />
+                  {!collapsed && <span className={itemLabelClass}>{label}</span>}
+                </a>
+              ) : (
                 <NavLink
                   key={key}
                   to={to}

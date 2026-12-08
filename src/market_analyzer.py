@@ -36,10 +36,11 @@ from src.llm.backend_registry import (
     resolve_generation_fallback_backend_id,
 )
 from src.llm.generation_backend import GenerationError, GenerationResult
-from src.schemas.market_light import MARKET_LIGHT_REGIONS, MarketLightSnapshot
+from src.schemas.market_light import MARKET_LIGHT_REGIONS, MarketLightQuoteCoverage, MarketLightSnapshot
 from src.services.run_diagnostics import record_llm_run, record_llm_run_started, record_provider_run
 from src.services.intelligence_service import IntelligenceService
 from data_provider.base import DataFetcherManager
+from data_provider.board_rankings import BOARD_MOVERS_SAMPLE_SOURCE
 from data_provider.us_index_mapping import get_us_index_yf_symbol
 
 logger = logging.getLogger(__name__)
@@ -224,6 +225,8 @@ class MarketOverview:
     top_concepts: List[Dict] = field(default_factory=list)    # 涨幅前5概念
     bottom_concepts: List[Dict] = field(default_factory=list) # 跌幅前5概念
     amv_context: Optional[Dict[str, Any]] = None
+
+    tencent_stats_coverage: tuple[int, int] | None = None
 
 
 @dataclass
@@ -793,6 +796,9 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
                 overview.limit_down_count = stats.get('limit_down_count', 0)
                 overview.total_amount = stats.get('total_amount', 0.0)
 
+                coverage = stats.get("coverage")
+                if coverage:
+                    overview.tencent_stats_coverage = (coverage["received"], coverage["expected"])
                 logger.info(
                     "[Market] %s action=get_market_stats status=success up=%s down=%s flat=%s "
                     "limit_up=%s limit_down=%s amount=%.0f(100M)",
@@ -818,8 +824,8 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
             top_sectors, bottom_sectors = self.data_manager.get_sector_rankings(5)
 
             if top_sectors or bottom_sectors:
-                overview.top_sectors = top_sectors
-                overview.bottom_sectors = bottom_sectors
+                overview.top_sectors = [row for row in top_sectors if row["change_pct"] > 0]
+                overview.bottom_sectors = [row for row in bottom_sectors if row["change_pct"] < 0]
 
                 logger.info(
                     "[Market] %s action=get_sector_rankings status=success top=%s bottom=%s",
@@ -838,7 +844,10 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
         try:
             logger.info("[Market] %s action=get_concept_rankings status=start", self._log_context())
 
-            top_concepts, bottom_concepts = self.data_manager.get_concept_rankings(5)
+            limit = 5
+            top_concepts, bottom_concepts = self.data_manager.get_concept_rankings(limit, specific_themes=True)
+            if not top_concepts and not bottom_concepts:
+                top_concepts, bottom_concepts = self.data_manager.get_board_movers_sample_rankings(limit)
 
             if top_concepts or bottom_concepts:
                 overview.top_concepts = top_concepts
@@ -1037,6 +1046,30 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
             )
             raise backend_error
 
+        transport_cfg_err = (
+            getattr(self.analyzer, "_transport_config_error", None)
+            if self.analyzer is not None
+            else None
+        )
+        if transport_cfg_err is not None and not self.analyzer.is_available():
+            provider, model = self._get_analyzer_generation_backend_identity()
+            err_code = getattr(transport_cfg_err, "error_code", None) or "native_config_error"
+            record_llm_run(
+                success=False,
+                provider=provider,
+                model=model,
+                call_type="market_review",
+                error_type="NativeConfigError",
+                error_message=f"{err_code}: {transport_cfg_err}",
+            )
+            logger.warning(
+                "[Market] %s action=generate_review status=fallback_template reason=%s detail=%s",
+                self._log_context(),
+                err_code,
+                transport_cfg_err,
+            )
+            return self._with_tw_index_coverage(self._generate_template_review(overview, news), overview)
+
         if not self.analyzer or not self.analyzer.is_available():
             logger.warning(
                 "[Market] %s action=generate_review status=fallback_template reason=no_analyzer",
@@ -1097,26 +1130,47 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
             )
             raise
 
-        failed_all_models = (
-            isinstance(generation_diagnostics, dict)
-            and generation_diagnostics.get("reason") == "all_models_failed"
+        diag_reason = (
+            generation_diagnostics.get("reason")
+            if isinstance(generation_diagnostics, dict)
+            else None
         )
+        failed_all_models = diag_reason == "all_models_failed"
+        is_native_config_err = diag_reason in {
+            "unsupported_provider_requires_gateway",
+            "vertex_auth_dependency_missing",
+            "missing_vertex_project",
+            "unsupported_vertex_model",
+            "unsupported_text_completions",
+            "conflicting_api_version",
+            "missing_api_base",
+            "invalid_deployment_param",
+        }
+        if review:
+            recorded_error_type = None
+            recorded_error_message: Any = None
+        elif is_native_config_err:
+            recorded_error_type = "NativeConfigError"
+            diag_msg = (
+                str(generation_diagnostics.get("message") or "").strip()
+                if isinstance(generation_diagnostics, dict)
+                else ""
+            )
+            recorded_error_message = f"{diag_reason}: {diag_msg}" if diag_msg else str(diag_reason)
+        elif failed_all_models:
+            recorded_error_type = "AllModelsFailed"
+            recorded_error_message = generation_diagnostics
+        else:
+            recorded_error_type = "EmptyResponse"
+            recorded_error_message = "empty market review response"
         record_llm_run(
             success=bool(review),
             provider=provider,
             model=model,
             call_type="market_review",
             duration_ms=int((time.perf_counter() - llm_started_at) * 1000),
-            error_type=None if review else ("AllModelsFailed" if failed_all_models else "EmptyResponse"),
-            error_message=(
-                None
-                if review
-                else (
-                    generation_diagnostics
-                    if failed_all_models
-                    else "empty market review response"
-                )
-            ),
+            error_type=recorded_error_type,
+            error_message=recorded_error_message,
         )
 
         if review:
@@ -1128,11 +1182,31 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
             # Inject structured data tables into LLM prose sections
             return self._with_tw_index_coverage(self._inject_data_into_review(review, overview, news), overview)
 
-        logger.warning(
-            "[Market] %s action=generate_review status=fallback_template reason=empty_llm_response",
-            self._log_context(),
-        )
+        if is_native_config_err:
+            logger.warning(
+                "[Market] %s action=generate_review status=fallback_template reason=%s detail=%s",
+                self._log_context(),
+                diag_reason,
+                generation_diagnostics.get("message") if isinstance(generation_diagnostics, dict) else "",
+            )
+        else:
+            logger.warning(
+                "[Market] %s action=generate_review status=fallback_template reason=empty_llm_response",
+                self._log_context(),
+            )
         return self._with_tw_index_coverage(self._generate_template_review(overview, news), overview)
+
+    def _tencent_stats_coverage_note(self, overview: MarketOverview, language: str) -> str:
+        coverage = overview.tencent_stats_coverage
+        if not coverage:
+            return ""
+        received, expected = coverage
+        count = f"{received:,}/{expected:,}"
+        return {
+            "zh": f"市场统计来自腾讯行情，覆盖本地沪深北股票名单中的 {count} 只；统计值仅反映已覆盖标的。",
+            "en": f"Tencent quotes covered {count} stocks on the local mainland roster. Market statistics reflect covered symbols only.",
+            "ko": f"텐센트 시세는 중국 본토 종목 명단 중 {count}개를 포함합니다. 시장 통계는 해당 종목만 반영합니다.",
+        }[language]
 
     def _tw_index_coverage_lines(self, overview: MarketOverview) -> List[str]:
         """Keep missing Taiwan index coverage explicit even when an LLM omits it."""
@@ -2004,6 +2078,8 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
             }
             reasons = self._build_market_light_reasons_zh(overview, score)
 
+        coverage = overview.tencent_stats_coverage
+        quote_coverage = MarketLightQuoteCoverage(received=coverage[0], expected=coverage[1]) if coverage else None
         snapshot = MarketLightSnapshot(
             region=self.region,
             trade_date=overview.date,
@@ -2015,8 +2091,9 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
             guidance=guidance_map[status],
             dimensions=scores["dimensions"],
             data_quality=str(scores["data_quality"]),
+            quote_coverage=quote_coverage,
         )
-        return snapshot.model_dump()
+        return snapshot.model_dump(exclude_none=True)
 
     def _build_market_light_reasons_zh(self, overview: MarketOverview, score: int) -> List[str]:
         participation = overview.up_count + overview.down_count
@@ -2100,6 +2177,7 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
             return ""
         lines = []
         language = self._get_review_language()
+        concepts = overview.top_concepts + overview.bottom_concepts
 
         def append_ranking(title: str, name_label: str, rows: List[Dict]) -> None:
             if not rows:
@@ -2116,16 +2194,26 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
                     f"| {rank} | {item.get('name', '-')} | {self._format_signed_pct(item.get('change_pct'))} |"
                 )
 
-        if language == "en":
+        if concepts and any(row.get("source") == BOARD_MOVERS_SAMPLE_SOURCE for row in concepts):
+            lines.append(
+                "Source: Eastmoney board-movers sample, ranked by price change."
+                if language == "en" else "口径：东方财富板块异动样本，按涨跌幅排序。"
+            )
+
+        if language == "en" and concepts:
+            append_ranking("#### Leading Themes", "Theme", overview.top_concepts)
+            append_ranking("#### Lagging Themes", "Theme", overview.bottom_concepts)
+        elif concepts:
+            append_ranking("#### 领涨题材 Top 5", "题材", overview.top_concepts)
+            append_ranking("#### 领跌题材 Top 5", "题材", overview.bottom_concepts)
+        elif language == "en":
+            lines.append("Theme rankings unavailable. Industry rankings are shown for reference.")
             append_ranking("#### Leading Industry Sectors", "Sector", overview.top_sectors)
             append_ranking("#### Lagging Industry Sectors", "Sector", overview.bottom_sectors)
-            append_ranking("#### Leading Concept Themes", "Concept", overview.top_concepts)
-            append_ranking("#### Lagging Concept Themes", "Concept", overview.bottom_concepts)
         else:
+            lines.append("暂无题材涨跌数据，以下为行业参考。")
             append_ranking("#### 行业板块领涨 Top 5", "行业板块", overview.top_sectors)
             append_ranking("#### 行业板块领跌 Top 5", "行业板块", overview.bottom_sectors)
-            append_ranking("#### 概念板块领涨 Top 5", "概念板块", overview.top_concepts)
-            append_ranking("#### 概念板块领跌 Top 5", "概念板块", overview.bottom_concepts)
         return "\n".join(lines)
 
     def _build_news_block(self, news: List) -> str:
@@ -2250,9 +2338,11 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
             "limit": {"score": limit_score, "available": limit_available},
         }
 
+        coverage = overview.tencent_stats_coverage
+        incomplete_coverage = coverage is not None and coverage[0] < coverage[1]
         if not index_available:
             data_quality = "unavailable"
-        elif all(dimension["available"] for dimension in dimensions.values()):
+        elif not incomplete_coverage and all(dimension["available"] for dimension in dimensions.values()):
             data_quality = "ok"
         else:
             data_quality = "partial"
@@ -2392,6 +2482,10 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
         bottom_sectors_text = self._format_ranking_summary(overview.bottom_sectors)
         top_concepts_text = self._format_ranking_summary(overview.top_concepts)
         bottom_concepts_text = self._format_ranking_summary(overview.bottom_concepts)
+        sampled_themes = any(
+            row.get("source") == BOARD_MOVERS_SAMPLE_SOURCE
+            for row in overview.top_concepts + overview.bottom_concepts
+        )
         
         # 新闻信息 - 支持 SearchResult 对象或字典
         news_text = ""
@@ -2411,6 +2505,7 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
         stats_block = ""
         sector_block = ""
         data_limits_block = ""
+        source_note = self._tencent_stats_coverage_note(overview, review_language)
         if review_language == "en":
             if self.profile.has_market_stats:
                 stats_block = f"""## Market Breadth
@@ -2420,10 +2515,13 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
 
             if self.profile.has_sector_rankings:
                 sector_block = f"""## Sector / Theme Performance
+Concept leading: {top_concepts_text if top_concepts_text else "N/A"}
+Concept lagging: {bottom_concepts_text if bottom_concepts_text else "N/A"}
 Industry leading: {top_sectors_text if top_sectors_text else "N/A"}
 Industry lagging: {bottom_sectors_text if bottom_sectors_text else "N/A"}
-Concept leading: {top_concepts_text if top_concepts_text else "N/A"}
-Concept lagging: {bottom_concepts_text if bottom_concepts_text else "N/A"}"""
+Focus on specific themes when available. Use broad industries as context."""
+                if sampled_themes:
+                    sector_block += "\nConcept rows are a board-movers sample, ranked by price change."
 
             data_limit_lines = self._tw_index_coverage_lines(overview)
             if not self.profile.has_market_stats:
@@ -2432,6 +2530,8 @@ Concept lagging: {bottom_concepts_text if bottom_concepts_text else "N/A"}"""
                 )
             if not self.profile.has_sector_rankings:
                 data_limit_lines.append("- Sector/theme ranking data is not available for this market.")
+            if source_note:
+                data_limit_lines.append(f"- {source_note}")
             if data_limit_lines:
                 data_limits_block = "## Data Limits\n" + "\n".join(data_limit_lines)
         else:
@@ -2443,16 +2543,21 @@ Concept lagging: {bottom_concepts_text if bottom_concepts_text else "N/A"}"""
 
             if self.profile.has_sector_rankings:
                 sector_block = f"""## 板块表现
+概念领涨: {top_concepts_text if top_concepts_text else "暂无数据"}
+概念领跌: {bottom_concepts_text if bottom_concepts_text else "暂无数据"}
 行业领涨: {top_sectors_text if top_sectors_text else "暂无数据"}
 行业领跌: {bottom_sectors_text if bottom_sectors_text else "暂无数据"}
-概念领涨: {top_concepts_text if top_concepts_text else "暂无数据"}
-概念领跌: {bottom_concepts_text if bottom_concepts_text else "暂无数据"}"""
+优先分析有行情支持的具体题材，宽泛行业仅作背景参考。"""
+                if sampled_themes:
+                    sector_block += "\n题材涨跌来自板块异动样本，按涨跌幅排序。"
 
             data_limit_lines = self._tw_index_coverage_lines(overview)
             if not self.profile.has_market_stats:
                 data_limit_lines.append("- 该市场暂无涨跌家数、涨跌停、成交额汇总、参与度或资金流信号。")
             if not self.profile.has_sector_rankings:
                 data_limit_lines.append("- 该市场暂无行业板块/概念题材涨跌榜。")
+            if source_note:
+                data_limit_lines.append(f"- {source_note}")
             if data_limit_lines:
                 data_limits_block = "## 数据边界\n" + "\n".join(data_limit_lines)
 
@@ -2655,12 +2760,7 @@ Output the report content directly, no extra commentary.
             marker = self._get_index_change_arrow(idx.change_pct)
             indices_text += f"- **{idx.name}**: {idx.current:.2f} ({marker} {idx.change_pct:+.2f}%)\n"
         
-        # 板块信息
-        separator = ", " if template_language == "en" else "、"
-        top_text = separator.join([s['name'] for s in overview.top_sectors[:3]])
-        bottom_text = separator.join([s['name'] for s in overview.bottom_sectors[:3]])
-        top_concept_text = separator.join([s['name'] for s in overview.top_concepts[:3]])
-        bottom_concept_text = separator.join([s['name'] for s in overview.bottom_concepts[:3]])
+        sector_block = self._build_sector_block(overview) if self.profile.has_sector_rankings else ""
 
         if template_language == "en":
             stats_section = ""
@@ -2672,13 +2772,10 @@ Output the report content directly, no extra commentary.
 {stats_block}
 """
             sector_section = ""
-            if self.profile.has_sector_rankings and (top_text or bottom_text or top_concept_text or bottom_concept_text):
+            if sector_block:
                 sector_section = f"""
 ### 4. Sector / Theme Highlights
-- **Industry Leaders**: {top_text or "N/A"}
-- **Industry Laggards**: {bottom_text or "N/A"}
-- **Concept Leaders**: {top_concept_text or "N/A"}
-- **Concept Laggards**: {bottom_concept_text or "N/A"}
+{sector_block}
 """
             market_names = {
                 "us": "US Market Recap",
@@ -2716,7 +2813,6 @@ Market conditions can change quickly. The data above is for reference only and d
             else ""
         )
         indices_block = self._build_indices_block(overview)
-        sector_block = self._build_sector_block(overview) if self.profile.has_sector_rankings else ""
         summary_focus = (
             "指数承接、成交额变化和板块持续性"
             if self.profile.has_market_stats and self.profile.has_sector_rankings
@@ -2816,6 +2912,11 @@ Market conditions can change quickly. The data above is for reference only and d
             else:
                 report = report.rstrip() + '\n\n' + evidence
         snapshot = self.build_market_light_snapshot(overview) if self._supports_market_light() else None
+        language = self._get_output_language()
+        source_note = self._tencent_stats_coverage_note(overview, language)
+        if source_note and source_note not in report:
+            heading = {"zh": "数据边界", "en": "Data Limits", "ko": "데이터 한계"}[language]
+            report = f"{report.rstrip()}\n\n### {heading}\n- {source_note}\n"
         structured_payload = self.build_market_review_payload(
             overview,
             news,

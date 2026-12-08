@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 import sqlite3
 import time
 from contextlib import closing
@@ -27,6 +28,9 @@ def claim_scheduled_analysis(config: Any, args: Any, scheduled_for: datetime) ->
     """
     portfolio = getattr(args, "portfolio", None)
     market_only = getattr(config, "schedule_analysis_scope", "full") == "market"
+    portfolio_query_id = None
+    if portfolio == "ibkr":
+        portfolio_query_id = (os.getenv("IBKR_FLEX_QUERY_ID") or "").strip() or None
     workload = {
         "stocks": [] if portfolio or market_only else sorted({
             str(code).strip().upper() for code in getattr(config, "stock_list", [])
@@ -47,6 +51,8 @@ def claim_scheduled_analysis(config: Any, args: Any, scheduled_for: datetime) ->
         workload["options"] = {
             key: bool(getattr(args, key, False)) for key in ("no_notify", "force_run")
         }
+    if portfolio_query_id is not None:
+        workload["portfolio_query_id"] = portfolio_query_id
     workload_key = hashlib.sha256(
         json.dumps(workload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()

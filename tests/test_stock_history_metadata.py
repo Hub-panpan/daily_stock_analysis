@@ -39,6 +39,25 @@ def _create_stocks_client() -> TestClient:
 
 
 class TestStockHistoryMetadata(unittest.TestCase):
+    def test_as_of_limits_history_to_requested_trading_bars(self) -> None:
+        dates = pd.bdate_range("2026-11-02", periods=20)
+        frame = pd.DataFrame({"date": dates, "close": 10.0})
+        manager = _StubFetcherManager(frame, "TestFetcher")
+        with patch.object(manager, "get_daily_data", return_value=(frame, "TestFetcher")) as fetch:
+            with patch("data_provider.base.DataFetcherManager", return_value=manager):
+                response = _create_stocks_client().get(
+                    "/api/v1/stocks/600519/history?days=5&as_of=2026-11-13"
+                )
+
+        self.assertEqual(response.status_code, 200)
+        fetch.assert_called_once_with(
+            "600519", days=5, start_date="2026-11-03", end_date="2026-11-13"
+        )
+        self.assertEqual(
+            [bar["date"] for bar in response.json()["data"]],
+            dates[5:10].strftime("%Y-%m-%d").tolist(),
+        )
+
     def test_efinance_close_only_sets_ohlc_synthesized_end_to_end(self) -> None:
         dates = pd.bdate_range("2026-10-01", periods=15).strftime("%Y-%m-%d").tolist()
         raw_df = pd.DataFrame(

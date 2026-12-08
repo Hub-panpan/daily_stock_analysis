@@ -2,9 +2,14 @@
 
 from datetime import date, timedelta
 import logging
+from math import isfinite
 from threading import Lock
+from typing import Literal
+
+import requests
 
 from fastapi import APIRouter, Depends, Query
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from api.deps import get_database_manager, get_db
@@ -19,9 +24,9 @@ from api.v1.schemas.market_sentiment import (
     MarketSentimentTrend,
 )
 from data_provider.market_sentiment import LimitPoolUnavailable
-from src.services import market_sentiment as sentiment
+from src.services import market_sentiment as sentiment, vibe_daily_review
 from src.services.task_queue import get_task_queue
-from src.storage import DatabaseManager
+from src.storage import DatabaseManager, StockDaily
 
 
 router = APIRouter(responses={401: {"model": ErrorResponse}, 422: {"model": ErrorResponse}})
@@ -97,6 +102,61 @@ def get_snapshot_task(task_id: str) -> dict:
         "result": task.result if task.status == TaskStatusEnum.COMPLETED else None,
         "error": task.error,
     }
+
+
+@router.get("/daily-review")
+def daily_review_data(session: Session = Depends(get_db)) -> dict:
+    """Return local A-share closing breadth and the latest saved sentiment."""
+    end = _check_end_date(None)
+    identity = StockDaily.canonical_id
+    equities = (
+        identity.like("sh6%") | identity.like("sz0%") | identity.like("sz30%")
+        | identity.like("bj%")
+    ) & (func.length(identity) == 8)
+    valid = equities & (StockDaily.close > 0)
+    day = session.scalar(select(func.max(StockDaily.date)).where(valid, StockDaily.date <= end))
+    records = {}
+    if day:
+        for key, change, amount in session.execute(
+            select(identity, StockDaily.pct_chg, StockDaily.amount)
+            .where(valid, StockDaily.date == day).order_by(StockDaily.id)
+        ):
+            records[key] = (change, amount)
+    changes = [change for change, _ in records.values() if change is not None and isfinite(change)]
+    amounts = [amount for _, amount in records.values() if amount is not None and isfinite(amount) and amount > 0]
+    saved = sentiment.list_snapshots(session, end, limit=1)
+    return {
+        "trade_date": day,
+        "completed_session": end,
+        "vibe_enabled": vibe_daily_review.is_configured(),
+        "breadth": {
+            "up": sum(v > 0 for v in changes),
+            "down": sum(v < 0 for v in changes),
+            "flat": sum(v == 0 for v in changes),
+            "count": len(changes),
+            "amount_count": len(amounts),
+            "turnover": sum(amounts) if amounts else None,
+            "distribution": [sum(v < -5 for v in changes), sum(-5 <= v < -2 for v in changes),
+                             sum(-2 <= v < 0 for v in changes), sum(v == 0 for v in changes),
+                             sum(0 < v <= 2 for v in changes), sum(2 < v <= 5 for v in changes),
+                             sum(v > 5 for v in changes)],
+        },
+        "sentiment": sentiment.snapshot_data(saved[0]) if saved else None,
+    }
+
+
+@router.get("/daily-review/vibe/{section}")
+def vibe_review(
+    section: Literal["page", "global", "tiers"], refresh: bool = False,
+    live: bool = True, trade_date: date | None = None,
+) -> dict:
+    try:
+        return vibe_daily_review.review_data(section, refresh=refresh, live=live, trade_date=trade_date)
+    except requests.RequestException as exc:
+        logger.warning("Vibe Research review data unavailable: %s", type(exc).__name__)
+        raise api_error(502, "vibe_review_unavailable", "Vibe Research data is temporarily unavailable") from exc
+    except ValueError as exc:
+        raise api_error(422, "vibe_review_configuration", str(exc)) from exc
 
 
 @router.get("/snapshots", response_model=MarketSentimentSnapshotList, responses={503: _CALENDAR_ERROR})

@@ -11,7 +11,8 @@
 
 import copy
 import logging
-from datetime import date
+from datetime import date as date_type
+
 from typing import Any, Mapping, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Depends, Body
@@ -100,7 +101,7 @@ def _history_share_image_payload(
                     board = IndexBoardService(db_manager).read(
                         "amv",
                         window="1y",
-                        as_of=date.fromisoformat(str(amv_context["as_of"])),
+                        as_of=date_type.fromisoformat(str(amv_context["as_of"])),
                     )
                     if board.get("coverage_end") == amv_context["as_of"]:
                         amv_context["change_pct"] = board.get("change_pct")

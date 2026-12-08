@@ -1,3 +1,6 @@
+import IndexChart from '../index-board/IndexChart';
+import type { ChartLevel, ChartOverlay, ChartSignal } from '../index-board/IndexChart';
+import type { SubIndicator } from '../../api/indexBoard';
 import React, { useId, useMemo, useState } from 'react';
 import {
   Area,
@@ -48,7 +51,7 @@ interface MergedReferenceLine {
 }
 
 type WindowLimit = 20 | 40 | 60 | 0;
-type SubPanelMode = 'none' | 'rsi' | 'macd' | 'kdj';
+type SubPanelMode = 'all' | 'none' | 'rsi' | 'macd' | 'kdj';
 
 function extractIsoDate(value?: string): string | null {
   if (!value) {
@@ -254,15 +257,19 @@ export const ReportPriceLevelsChart: React.FC<ReportPriceLevelsChartProps> = ({
   const [windowLimit, setWindowLimit] = useState<WindowLimit>(60);
   const [showMa60, setShowMa60] = useState<boolean>(false);
   const [showBoll, setShowBoll] = useState<boolean>(false);
-  const [subPanel, setSubPanel] = useState<SubPanelMode>('none');
+  const [subPanel, setSubPanel] = useState<SubPanelMode>('all');
 
   const text = getReportText(language).priceLevelsChart;
   const qText = getQuantChartText(language);
   const isUnadjusted = priceAdjustment === 'unadjusted';
 
+  const reportDay = useMemo(() => extractIsoDate(reportDate), [reportDate]);
   const allData = useMemo(
-    () => enrichBarsWithMovingAverages(bars, 0, { ohlcSynthesized: Boolean(ohlcSynthesized) }),
-    [bars, ohlcSynthesized],
+    () => enrichBarsWithMovingAverages(
+      historical && reportDay ? bars.filter(bar => bar.date.slice(0, 10) <= reportDay) : bars,
+      0, { ohlcSynthesized: Boolean(ohlcSynthesized) },
+    ),
+    [bars, ohlcSynthesized, historical, reportDay],
   );
   const data = useMemo(
     () => (windowLimit > 0 && allData.length > windowLimit ? allData.slice(-windowLimit) : allData),
@@ -417,7 +424,6 @@ export const ReportPriceLevelsChart: React.FC<ReportPriceLevelsChartProps> = ({
     return [lower, upper > lower ? upper : Number((lower + (maxVal < 1 ? 0.0004 : 0.02)).toFixed(decimals))];
   }, [data, idealBuy, secondaryBuy, stopLoss, takeProfit, showMa60, showBoll, isUnadjusted]);
 
-  const reportDay = useMemo(() => extractIsoDate(reportDate), [reportDate]);
   const { isHistoricalBeforeWindow, reportMarkerDate } = useMemo(() => {
     if (!reportDay || data.length === 0) {
       return { isHistoricalBeforeWindow: false, reportMarkerDate: null as string | null };
@@ -443,6 +449,42 @@ export const ReportPriceLevelsChart: React.FC<ReportPriceLevelsChartProps> = ({
     }
     return { isHistoricalBeforeWindow: false, reportMarkerDate: null };
   }, [data, reportDay]);
+
+  const reportClose = historical ? reportCurrentPrice ?? data.at(-1)?.close : data.at(-1)?.close;
+  const candleBars = useMemo(() => data.flatMap(item => item.open != null && item.hasValidRange
+    ? [{ date: item.date, open: item.open, high: item.high, low: item.low, close: item.close, volume: item.volume ?? null }]
+    : []), [data]);
+  const sharedChart = !isUnadjusted && !ohlcSynthesized && candleBars.length === data.length;
+  const sharedOptions = useMemo(() => {
+    const levels: ChartLevel[] = referenceLines.map(line => ({ price: line.y, title: line.label, color: line.stroke }));
+    if (!priceScaleMismatch && reportClose != null && Number.isFinite(reportClose) && reportClose > 0) {
+      const title = historical ? text.reportDateLine : text.latestClose;
+      const same = levels.find(line => Math.abs(line.price - reportClose) < 1e-6);
+      if (same) same.title = `${same.title} / ${title}`;
+      else levels.push({ price: reportClose, title, color: '#64748b' });
+    }
+    const overlay = (title: string, color: string, field: keyof PriceChartDatum): ChartOverlay => ({
+      title, color, points: data.map(item => ({ date: item.date, value: Number.isFinite(item[field]) ? Number(item[field]) : null })),
+    });
+    const overlays = [overlay('MA5', '#38bdf8', 'ma5'), overlay('MA20', '#c084fc', 'ma20')];
+    if (showMa60) overlays.push(overlay('MA60', '#f59e0b', 'ma60'));
+    if (showBoll) overlays.push(overlay('BOLL ↑', '#94a3b8', 'bollUpper'), overlay('BOLL ↓', '#94a3b8', 'bollLower'));
+    const minPrice = Math.min(...data.map(item => item.close), ...levels.map(level => level.price));
+    const pricePrecision = Math.min(10, Math.max(2, 2 - Math.floor(Math.log10(minPrice))));
+    return { levels, overlays, pricePrecision, locale: language === 'en' ? 'en-US' : language === 'ko' ? 'ko-KR' : 'zh-CN',
+      rsi: (subPanel === 'rsi' || subPanel === 'all') && data.some(item => item.rsi14 != null)
+        ? overlay('RSI(14)', '#a78bfa', 'rsi14') : undefined };
+  }, [data, referenceLines, priceScaleMismatch, reportClose, historical, text, showMa60, showBoll, language, subPanel]);
+  const sharedSubs = useMemo<SubIndicator[]>(() => {
+    const subs: SubIndicator[] = ['volume'];
+    if ((subPanel === 'macd' || subPanel === 'all') && data.some(item => item.macdDif != null)) subs.push('macd');
+    if ((subPanel === 'kdj' || subPanel === 'all') && data.some(item => item.kdjK != null)) subs.push('kdj');
+    return subs;
+  }, [data, subPanel]);
+  const markerDate = historical ? data.find(item => item.date === reportDay)?.date : reportMarkerDate;
+  const reportSignals = useMemo<ChartSignal[] | undefined>(() => markerDate && !priceScaleMismatch
+    ? [{ date: markerDate, label: text.reportDateLine, detail: text.reportDateLine, placement: 'above', color: '#64748b' }]
+    : undefined, [markerDate, priceScaleMismatch, text.reportDateLine]);
 
   if (failed || data.length === 0) {
     return (
@@ -519,7 +561,7 @@ export const ReportPriceLevelsChart: React.FC<ReportPriceLevelsChartProps> = ({
     typeof val === 'string' && val.length >= 10
       ? (spansMultipleYears ? val.slice(2, 10) : val.slice(5, 10))
       : String(val ?? '');
-  const subPanelMeta = subPanel === 'none'
+  const subPanelMeta = subPanel === 'none' || subPanel === 'all'
     ? null
     : subPanel === 'rsi'
       ? { hasData: data.some((d) => d.rsi14 != null), minBars: 15, label: qText.subRsi }
@@ -532,8 +574,8 @@ export const ReportPriceLevelsChart: React.FC<ReportPriceLevelsChartProps> = ({
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <div className="flex flex-wrap items-center gap-1.5 text-secondary-text">
           <span className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-background/50 px-2 py-0.5">
-            <span>{text.latestClose}:</span>
-            <strong className="font-mono text-foreground">{formatChartDisplayPrice(latest.close)}</strong>
+            <span>{historical ? text.reportDateClose : text.latestClose}:</span>
+            <strong className="font-mono text-foreground">{formatChartDisplayPrice(reportClose ?? latest.close)}</strong>
           </span>
           {idealBuy != null ? (
             <span className="inline-flex items-center gap-1 rounded-md border border-sky-500/25 bg-sky-500/10 px-2 py-0.5 text-sky-400">
@@ -616,6 +658,7 @@ export const ReportPriceLevelsChart: React.FC<ReportPriceLevelsChartProps> = ({
         <div role="group" aria-label={qText.subPanelGroupLabel} className="inline-flex items-center gap-1">
           {(
             [
+              ...(sharedChart ? [{ value: 'all' as const, label: qText.subAll }] : []),
               { value: 'none' as const, label: qText.subOff },
               { value: 'rsi' as const, label: qText.subRsi },
               { value: 'macd' as const, label: qText.subMacd },
@@ -722,6 +765,18 @@ export const ReportPriceLevelsChart: React.FC<ReportPriceLevelsChartProps> = ({
         </p>
       ) : null}
 
+      {sharedChart ? (
+        <div data-testid="report-candlestick-chart">
+          <IndexChart bars={candleBars} ma={false} subs={sharedSubs} unit="" indicators={[]}
+            trend={false} regimes={false} brickVersion="original" rightOffset={8}
+            signals={reportSignals} report={sharedOptions} />
+          {subPanelMeta && !subPanelMeta.hasData && (
+            <p role="status" data-testid={`quant-subpanel-${subPanel}`} className="mt-2 text-xs text-muted-text">
+              {qText.subPanelInsufficientData.replace('{indicator}', subPanelMeta.label).replace('{minBars}', String(subPanelMeta.minBars))}
+            </p>
+          )}
+        </div>
+      ) : (<>
       <div className="h-[232px] w-full">
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart
@@ -990,6 +1045,7 @@ export const ReportPriceLevelsChart: React.FC<ReportPriceLevelsChartProps> = ({
           )}
         </div>
       ) : null}
+      </>)}
     </div>
   );
 };

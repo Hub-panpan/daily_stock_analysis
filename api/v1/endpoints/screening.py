@@ -16,7 +16,7 @@ from src.config import Config
 from src.core.trading_calendar import get_effective_trading_date, is_market_open
 from src.services.rule_screening_service import RULE_NAMES, RuleScreeningService
 from src.services.screening.config import Config as ScreeningRuntimeConfig
-from src.services.screening.config import _resolve_fallback_snapshot_path
+from src.services.screening.config import _resolve_fallback_snapshot_path, resolve_screening_env
 from src.services.screening.filter import check_hard_filters, validate_check_snapshot
 from src.services.screening.strategy import load_all_strategies
 from src.services.screening_service import ScreeningService, _ensure_screening_enabled, _resolve_screening_data_dir
@@ -229,7 +229,9 @@ def start_rule_screen(request: RuleScreenRequest, db=Depends(get_database_manage
     task_id = uuid.uuid4().hex
 
     def run():
-        return RuleScreeningService(db, _resolve_fallback_snapshot_path(_resolve_screening_data_dir())).screen(
+        env = resolve_screening_env()
+        snapshot_path = _resolve_fallback_snapshot_path(env, _resolve_screening_data_dir(env))
+        return RuleScreeningService(db, snapshot_path).screen(
             request, watchlist, task_id,
             lambda percent, message: queue.update_task_progress(task_id, percent, message),
         )

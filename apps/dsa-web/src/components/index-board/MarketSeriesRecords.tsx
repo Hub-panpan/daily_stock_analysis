@@ -47,7 +47,9 @@ export default function MarketSeriesRecords({ period, revision, onImported, onFo
     } catch { setError('导入未完成。文件或数据库可能已变化，请重新检查文件预览；历史修订须确认后导入。'); }
     finally { setApplying(null); }
   }
-  const visible = signals.filter(signal => (!fromDate || signal.date >= fromDate) && (!toDate || signal.date <= toDate));
+  const matching = signals.filter(signal => (!fromDate || signal.date >= fromDate) && (!toDate || signal.date <= toDate));
+  const recentDates = new Set([...new Set(matching.map(signal => signal.date))].sort().reverse().slice(0, 10));
+  const visible = matching.filter(signal => recentDates.has(signal.date));
   return <section className="space-y-4 rounded-2xl border border-border bg-card p-4 sm:p-5">
     <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">数据更新与信号记录</h2><p className="mt-1 text-xs text-secondary-text">把人工导出的 dashboard JSON 放入导入目录，再检查文件。活跃市值不自动抓取外站。</p></div><button className="btn-secondary" disabled={busy || applying !== null} onClick={() => void scan()}>{busy ? '检查中…' : '检查导入文件'}</button></div>
     {message && <p role="status" className="text-sm text-success">{message}</p>}

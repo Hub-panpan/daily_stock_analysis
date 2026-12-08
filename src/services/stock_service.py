@@ -10,7 +10,7 @@
 """
 
 import logging
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Optional, Dict, Any, List
 
 from src.repositories.stock_repo import StockRepository
@@ -89,7 +89,8 @@ class StockService:
         self,
         stock_code: str,
         period: str = "daily",
-        days: int = 30
+        days: int = 30,
+        as_of: Optional[date] = None,
     ) -> Dict[str, Any]:
         """
         获取股票历史行情
@@ -117,7 +118,14 @@ class StockService:
             from data_provider.base import DataFetcherManager
             
             manager = DataFetcherManager()
-            df, source = manager.get_daily_data(stock_code, days=days)
+            date_range = {}
+            if as_of is not None:
+                # Include enough calendar days to cover the requested trading bars.
+                date_range = {
+                    "start_date": (as_of - timedelta(days=days * 2)).isoformat(),
+                    "end_date": as_of.isoformat(),
+                }
+            df, source = manager.get_daily_data(stock_code, days=days, **date_range)
             
             if df is None or df.empty:
                 logger.warning(f"Failed to get historical data for {stock_code}")
@@ -150,6 +158,9 @@ class StockService:
                 else:
                     date_str = str(date_val)
                 
+                if as_of is not None and date_str[:10] > as_of.isoformat():
+                    continue
+
                 data.append({
                     "date": date_str,
                     "open": 0.0 if ohlc_synthesized else float(row.get("open", 0)),
@@ -165,7 +176,7 @@ class StockService:
                 "stock_code": stock_code,
                 "stock_name": stock_name,
                 "period": period,
-                "data": data,
+                "data": data[-days:] if as_of is not None else data,
                 "price_adjustment": price_adjustment,
                 "ohlc_synthesized": ohlc_synthesized,
             }

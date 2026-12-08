@@ -52,6 +52,28 @@ describe('watchlist amv overlay', () => {
     vi.mocked(useStockIndex).mockReturnValue({ index: [] } as never);
   });
 
+  it('joins the in-flight prefetch when switching to the next stock', async () => {
+    const next = { ...observation, code: '600000', name: '浦发银行' };
+    let resolveNext!: (value: { data: typeof detail }) => void;
+    const nextResponse = new Promise<{ data: typeof detail }>(resolve => { resolveNext = resolve; });
+    vi.mocked(api.get).mockImplementation(async (url: string) => {
+      if (url.endsWith('/diagnosis/600000')) return nextResponse;
+      if (url.endsWith('/diagnosis/600519')) return { data: detail };
+      if (url.includes('/watchlist/observations')) return { data: [observation, next] };
+      throw new Error(`unexpected url: ${url}`);
+    });
+    const nextCalls = () => vi.mocked(api.get).mock.calls.filter(([url]) => url.endsWith('/diagnosis/600000'));
+
+    renderPage();
+    await screen.findByTestId('chart');
+    await waitFor(() => expect(nextCalls()).toHaveLength(1));
+    fireEvent.click(screen.getAllByRole('button', { name: '下一只' })[0]);
+    expect(screen.getByText('正在读取本地 K 线…')).toBeInTheDocument();
+    resolveNext({ data: { ...detail, ...next } });
+    await screen.findByTestId('chart');
+    expect(nextCalls()).toHaveLength(1);
+  });
+
   it('does not fetch amv until an overlay toggle is on and merges regime into bars', async () => {
     renderPage();
     await screen.findByTestId('chart');

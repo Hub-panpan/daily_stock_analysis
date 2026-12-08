@@ -82,16 +82,22 @@ export default function IndexBoardPage() {
     }
     return markers;
   }, [data, isAmv, showTurns]);
-  return <div className="w-full space-y-3 px-2 py-3">
-    <div className="flex flex-wrap items-end justify-between gap-4">
-      <div><h1 className="text-2xl font-semibold tracking-tight">指数看板</h1><p className="mt-1 text-sm text-secondary-text">指数走势与活跃市值，保存在本地的市场记忆。</p></div>
-      <div className="flex flex-wrap gap-1 rounded-xl border border-border p-1" role="group" aria-label="指数切换">
-        {indices.map(([id, name]) => <button key={id} className={`${button} ${key === id ? 'bg-hover font-semibold text-foreground' : 'text-secondary-text'}`} aria-pressed={key === id} onClick={() => { setKey(id); setFocusSignal(null); }}>{name}</button>)}
-      </div>
-    </div>
+  return <div className="w-full space-y-3 px-2 pb-3 pt-1">
+    <h1 className="sr-only">指数看板</h1>
     {error && <div role="alert" className="flex items-center justify-between rounded-xl border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{error}<button className={button} onClick={() => setRevision(v => v + 1)}>重试读取</button></div>}
     <section ref={chartPanel} className="overflow-hidden rounded-2xl border border-border bg-card text-foreground">
-      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border px-5 py-4">
+      <div className="flex overflow-x-auto border-b border-border px-1 sm:px-3" role="group" aria-label="指数切换">
+        {indices.map(([id, name]) => (
+          <button
+            key={id}
+            type="button"
+            className={`min-h-10 flex-1 shrink-0 whitespace-nowrap border-b-2 px-2 text-sm transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan sm:flex-none sm:px-4 ${key === id ? 'border-cyan bg-hover font-semibold text-foreground' : 'border-transparent text-secondary-text'}`}
+            aria-pressed={key === id}
+            onClick={() => { setKey(id); setFocusSignal(null); }}
+          >{name}</button>
+        ))}
+      </div>
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border px-3 py-2 sm:px-5">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <h2 className="text-sm text-secondary-text">{data?.name ?? indices.find(i => i[0] === key)?.[1]} <span className="ml-2 text-xs">{data?.code}</span></h2>
@@ -127,7 +133,7 @@ export default function IndexBoardPage() {
           </>}
         </div>
       </header>
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-1">
         <div className="flex gap-1" role="group" aria-label="K线周期">{([['daily', '日K'], ['weekly', '周K'], ['monthly', '月K']] as const).map(([id, name]) => <button className={`${button} ${period === id ? 'bg-hover font-medium' : 'text-secondary-text'}`} aria-pressed={period === id} key={id} onClick={() => setPeriod(id)}>{name}</button>)}</div>
         <div className="flex gap-1" role="group" aria-label="历史范围">{([['1y', '近1年'], ['5y', '近5年'], ['all', '全部']] as const).map(([id, name]) => <button className={`${button} ${window === id ? 'bg-hover font-medium' : 'text-secondary-text'}`} aria-pressed={window === id} key={id} onClick={() => setWindow(id)}>{name}</button>)}</div>
         <div className="flex flex-wrap items-center gap-1"><div className="flex gap-1" role="group" aria-label="均线指标">

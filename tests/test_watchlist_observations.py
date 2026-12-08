@@ -1,8 +1,9 @@
 """Observation settings and deduplicated close alerts over real SQLite storage."""
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from unittest.mock import patch
 
 import pandas as pd
+import pytest
 from sqlalchemy import select
 
 from src.services.watchlist_observation_service import WatchlistObservationService
@@ -51,3 +52,25 @@ def test_saved_group_names_are_included_without_frontend_index(tmp_path):
     assert all(row['group'] == '20261126保存' for row in rows)
     assert detail['name'] == '浙江鼎力'
     assert missing['name'] is None and missing['code'] == '999999'
+
+def test_join_performance_uses_local_join_close_for_existing_observation(tmp_path):
+    db = DatabaseManager(db_url=f"sqlite:///{tmp_path / 'baseline.db'}")
+    service = WatchlistObservationService(db)
+    code = "600715"
+    joined = date(2026, 10, 26)
+    latest = date(2026, 12, 2)
+    with patch("src.services.watchlist_observation_service.datetime") as clock:
+        clock.now.return_value = datetime(2026, 10, 26, 19)
+        service.assign_group_if_empty([code], "测试")
+    def save_bar(day, close, source):
+        frame = pd.DataFrame([{"date": day, "open": close, "high": close, "low": close, "close": close, "volume": 100}])
+        db.save_daily_data(frame, code, data_source=source)
+    save_bar(joined, 10., "test")
+    save_bar(latest, 11., "test")
+    with patch.object(service, "_target", return_value=latest):
+        row = service.list([code])[0]
+        assert row["reference_date"] == joined
+        assert row["performance"] == pytest.approx(10)
+        assert service.detail(code, "daily", joined - timedelta(days=1))["performance"] is None
+        save_bar(latest, 12., "other")
+        assert service.list([code])[0]["performance"] is None

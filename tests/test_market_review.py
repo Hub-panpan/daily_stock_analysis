@@ -10,9 +10,6 @@ import unittest
 from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from tests.litellm_stub import ensure_litellm_stub
-
-ensure_litellm_stub()
 
 def _build_optional_module_stubs() -> dict[str, ModuleType]:
     stubs: dict[str, ModuleType] = {}
@@ -642,10 +639,11 @@ class MarketReviewLocalizationTestCase(unittest.TestCase):
             wrapper_title="🎯 大盘复盘",
         )
 
-        self.assertIn("#### 领涨板块 Top 5", markdown)
-        self.assertIn("#### 领涨概念 Top 5", markdown)
+        self.assertNotIn("#### 领涨板块 Top 5", markdown)
+        self.assertIn("#### 领涨题材 Top 5", markdown)
+        self.assertIn("| 排名 | 题材 | 涨跌幅 |", markdown)
         self.assertIn("| 1 | 机器人概念 | +4.20% |", markdown)
-        self.assertIn("#### 领跌概念 Top 5", markdown)
+        self.assertIn("#### 领跌题材 Top 5", markdown)
         self.assertIn("| 1 | 转基因 | -2.05% |", markdown)
 
     def test_render_market_review_payload_markdown_keeps_injected_chinese_sector_block_once(self) -> None:

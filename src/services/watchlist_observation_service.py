@@ -22,16 +22,31 @@ class WatchlistObservationService:
     def identity(self, code):
         return self.db._derive_canonical_id(code) or code.upper()
 
-    def _bars(self, session, code, target, days=None):
-        query = select(StockDaily).where(
+    def _daily_query(self, code, target):
+        return select(StockDaily).where(
             or_(StockDaily.canonical_id == self.identity(code), StockDaily.code == code),
             StockDaily.date <= target,
         )
+    def _bars(self, session, code, target, days=None):
+        query = self._daily_query(code, target)
         if days is not None:
             query = query.where(StockDaily.date >= target - timedelta(days=days))
         rows = session.scalars(query.order_by(StockDaily.date, StockDaily.updated_at, StockDaily.id))
         unique = {row.date: row for row in rows}
         return [row for row in unique.values() if row.close and row.close > 0 and isfinite(row.close)]
+
+    def _join_reference(self, session, code, observation, target):
+        if not observation or not observation.added_at:
+            return None
+        joined = observation.added_at.date()
+        if joined > target:
+            return None
+        return session.scalar(
+            self._daily_query(code, joined)
+            .where(StockDaily.close > 0, StockDaily.close < float("inf"))
+            .order_by(StockDaily.date.desc(), StockDaily.updated_at.desc(), StockDaily.id.desc())
+            .limit(1)
+        )
 
     def _rules(self, session, code):
         return {json.loads(r.parameters)["level"]: r for r in session.scalars(
@@ -50,15 +65,26 @@ class WatchlistObservationService:
         prev = rows[-2] if len(rows) > 1 else None
         rules = {key: json.loads(rule.parameters) for key, rule in self._rules(session, code).items()}
         ref = obs.reference_price if obs else None
+        reference_date = obs.reference_date if obs else None
+        reference_source = obs.reference_source if obs else None
+        if last and ref is None:
+            baseline = self._join_reference(session, code, obs, target)
+            if baseline is not None:
+                ref, reference_date, reference_source = baseline.close, baseline.date, baseline.data_source
+        performance = None
+        if (obs and last and ref and reference_date and last.date >= reference_date
+                and reference_source and last.data_source == reference_source
+                and (not obs.added_at or obs.added_at.date() <= target)):
+            performance = (last.close / ref - 1) * 100
         return {
             "code": code, "name": get_index_stock_name(code), "group": obs.group_name if obs else "", "note": obs.note if obs else "",
-            "reference_price": ref, "reference_date": obs.reference_date if obs else None,
+            "reference_price": ref, "reference_date": reference_date,
             "days": (target - obs.added_at.date()).days + 1 if obs and obs.added_at else None,
             "date": last.date if last else None, "close": last.close if last else None,
             "stale": not last or last.date < target,
             "change": last.pct_chg if last and last.pct_chg is not None else (
                 (last.close / prev.close - 1) * 100 if prev and prev.data_source == last.data_source else None),
-            "performance": (last.close / ref - 1) * 100 if last and ref and last.data_source == obs.reference_source else None,
+            "performance": performance,
             "target": rules.get("target", {}).get("price"), "stop": rules.get("stop", {}).get("price"),
             "alerts": [key for key, params in rules.items() if params.get("active")],
         }
@@ -166,12 +192,13 @@ class WatchlistObservationService:
             rows = self._bars(session, code, target, 730)
             if not rows or rows[-1].date != target:
                 return
-            last = rows[-1]
             obs = session.get(WatchlistObservation, self.identity(code))
-            if obs and obs.added_at and obs.reference_price is None:
-                obs.reference_date = last.date
-                obs.reference_price = last.close
-                obs.reference_source = last.data_source
+            if obs and obs.reference_price is None:
+                baseline = self._join_reference(session, code, obs, target)
+                if baseline is not None:
+                    obs.reference_date = baseline.date
+                    obs.reference_price = baseline.close
+                    obs.reference_source = baseline.data_source
             for rule in self._rules(session, code).values():
                 params = json.loads(rule.parameters)
                 for row in rows:
