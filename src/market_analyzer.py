@@ -17,7 +17,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from inspect import getattr_static
-from typing import Optional, Dict, Any, List, Tuple
+from typing import Optional, Dict, Any, List, Tuple, Callable
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -46,6 +46,13 @@ from data_provider.us_index_mapping import get_us_index_yf_symbol
 logger = logging.getLogger(__name__)
 
 _LEGACY_ANALYZER_BACKEND_ID = "legacy_analyzer"
+
+_DATA_LIMITS_TITLES = {"zh": "数据边界", "en": "Data Limits", "ko": "데이터 한계"}
+_MARKET_STATS_UNAVAILABLE = {
+    "zh": "行情源未返回本次市场统计，涨跌家数、涨跌停家数和两市成交额暂无数据。",
+    "en": "Quote providers returned no market statistics. Advance/decline counts, limit-up/down counts, and aggregate turnover are unavailable.",
+    "ko": "시세 제공처에서 시장 통계를 받지 못했습니다. 상승·하락 종목 수, 상한가·하한가 종목 수 및 전체 거래대금은 확인할 수 없습니다.",
+}
 
 _ENGLISH_SECTION_PATTERNS = {
     "market_summary": r"###\s*(?:1\.\s*)?Market Summary",
@@ -225,6 +232,15 @@ class MarketOverview:
     top_concepts: List[Dict] = field(default_factory=list)    # 涨幅前5概念
     bottom_concepts: List[Dict] = field(default_factory=list) # 跌幅前5概念
     amv_context: Optional[Dict[str, Any]] = None
+    market_stats_received: bool = False
+
+    @property
+    def has_market_stats(self) -> bool:
+        """Distinguish a provider response from the overview's default zeros."""
+        return self.market_stats_received or any((
+            self.up_count, self.down_count, self.flat_count,
+            self.limit_up_count, self.limit_down_count, self.total_amount,
+        ))
 
     tencent_stats_coverage: tuple[int, int] | None = None
 
@@ -710,7 +726,50 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
             }
         return mapping[mood_key]
 
-    def get_market_overview(self) -> MarketOverview:
+    def _emit_progress(
+        self,
+        progress_callback: Optional[Callable[[int, str], None]],
+        progress: int,
+        message: str,
+    ) -> None:
+        """Emit stage progress fail-open so callback errors never break market review."""
+        if progress_callback is None:
+            return
+        try:
+            progress_callback(int(progress), str(message))
+        except Exception as exc:
+            logger.debug(
+                "[Market] %s action=progress_callback status=failed error=%s",
+                self._log_context(),
+                exc,
+            )
+
+    def _stage_progress_message(self, stage: str) -> str:
+        """Return a localized stage progress message matching the review language."""
+        if self._get_review_language() == "en":
+            messages = {
+                "indices": "Fetching major market indices...",
+                "market_stats": "Fetching market breadth and turnover stats...",
+                "sector_rankings": "Fetching sector and theme rankings...",
+                "news": "Searching market news and catalysts...",
+                "llm_generate": "Generating market review via LLM (waiting for model response)...",
+                "finalize": "Finalizing structured market review report...",
+            }
+        else:
+            messages = {
+                "indices": "正在获取主要指数行情...",
+                "market_stats": "正在获取市场涨跌与成交额统计...",
+                "sector_rankings": "正在获取行业板块与概念题材榜...",
+                "news": "正在检索市场资讯与热点新闻...",
+                "llm_generate": "正在调用大模型生成复盘报告（等待模型响应）...",
+                "finalize": "正在整理结构化复盘报告...",
+            }
+        return messages.get(stage, "")
+
+    def get_market_overview(
+        self,
+        progress_callback: Optional[Callable[[int, str], None]] = None,
+    ) -> MarketOverview:
         """
         获取市场概览数据
         
@@ -722,14 +781,17 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
         overview = MarketOverview(date=today)
         
         # 1. 获取主要指数行情（按 region 切换 A 股/美股）
+        self._emit_progress(progress_callback, 20, self._stage_progress_message("indices"))
         overview.indices = self._get_main_indices()
 
         # 2. 获取涨跌统计（A 股有，美股无等效数据）
         if self.profile.has_market_stats:
+            self._emit_progress(progress_callback, 30, self._stage_progress_message("market_stats"))
             self._get_market_statistics(overview)
 
         # 3. 获取板块涨跌榜（A 股有，美股暂无）
         if self.profile.has_sector_rankings:
+            self._emit_progress(progress_callback, 45, self._stage_progress_message("sector_rankings"))
             self._get_sector_rankings(overview)
             self._get_concept_rankings(overview)
         
@@ -795,6 +857,7 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
                 overview.limit_up_count = stats.get('limit_up_count', 0)
                 overview.limit_down_count = stats.get('limit_down_count', 0)
                 overview.total_amount = stats.get('total_amount', 0.0)
+                overview.market_stats_received = True
 
                 coverage = stats.get("coverage")
                 if coverage:
@@ -1017,7 +1080,12 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
         return news
 
     
-    def generate_market_review(self, overview: MarketOverview, news: List) -> str:
+    def generate_market_review(
+        self,
+        overview: MarketOverview,
+        news: List,
+        progress_callback: Optional[Callable[[int, str], None]] = None,
+    ) -> str:
         """
         使用大模型生成大盘复盘报告
         
@@ -1080,6 +1148,7 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
         # 构建 Prompt
         prompt = self._build_review_prompt(overview, news)
 
+        self._emit_progress(progress_callback, 70, self._stage_progress_message("llm_generate"))
         logger.info("[Market] %s action=generate_review status=start", self._log_context())
         # Use public analyzer APIs so diagnostics reflect the actual execution backend.
         llm_started_at = time.perf_counter()
@@ -1221,7 +1290,7 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
         lines = self._tw_index_coverage_lines(overview)
         if not lines:
             return report
-        title = {"zh": "数据边界", "en": "Data Limits", "ko": "데이터 한계"}[self._get_output_language()]
+        title = _DATA_LIMITS_TITLES[self._get_output_language()]
         return f"{report.rstrip()}\n\n### {title}\n" + "\n".join(lines) + "\n"
 
     def _get_analyzer_generation_backend_config_error(self) -> Optional[GenerationError]:
@@ -1977,7 +2046,7 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
 
     def _build_stats_block(self, overview: MarketOverview) -> str:
         """Build market statistics block."""
-        has_stats = overview.up_count or overview.down_count or overview.total_amount
+        has_stats = overview.has_market_stats
         has_market_signal = bool(self._supports_market_light() and (overview.indices or has_stats))
         if not has_stats and not has_market_signal:
             return ""
@@ -2384,7 +2453,7 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
         if review_language == "en":
             if self.profile.has_market_stats and self.profile.has_sector_rankings:
                 return """### 3. Fund Flows
-(Interpret what turnover, participation, and flow signals imply.)
+(Interpret only the provided turnover, participation, and flow signals.)
 
 ### 4. Sector Highlights
 (Distinguish industry-sector moves from concept/theme moves, then analyze drivers and persistence.)
@@ -2425,7 +2494,7 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
 （区分行业板块与概念题材，分析领涨/领跌背后的逻辑、持续性和是否形成主线）
 
 ### 四、资金与情绪
-（解读成交额、涨跌停结构、市场宽度和风险偏好）
+（仅解读已提供的成交额、涨跌停结构、市场宽度和风险偏好数据）
 
 ### 五、消息催化
 （结合近三日新闻，提炼真正影响明日交易的催化或扰动）
@@ -2461,7 +2530,27 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
         from src.services.market_series_context import format_amv_context
         evidence = format_amv_context(getattr(overview, 'amv_context', None), self._get_output_language())
         prompt = self._build_review_prompt_base(overview, news)
-        return prompt + ("\n\n" + evidence if evidence else "")
+        if not evidence:
+            return prompt
+        if self._get_output_language() in ('en', 'ko'):
+            guidance = (
+                "Use the website's sum of two daily AMV returns as the primary long timing check. "
+                "Retain the single-day long trigger and the priority of the single-day short trigger. "
+                "Distinguish today's trigger, the running regime, trend repair and the simulated MA10 position. "
+                "Confirm defensive or aggressive mode only with both independently sourced broad-index "
+                "white/yellow evidence and the AMV regime. Otherwise describe what remains unconfirmed. "
+                "Use the context as evidence for the recap. The report inserts it separately."
+            )
+        else:
+            guidance = (
+                "活跃市值复盘优先检查网站两日涨跌幅相加的转多信号，保留单日转多和单日转空优先级。"
+                "区分本日触发、网站持续区间、活跃市值双线修复和 MA10 模拟仓位。"
+                "知识库《2025年交易特训知识汇总》以独立的大盘低于黄线且活跃市值处于空头波段判断手紧，"
+                "以大盘高于白线且活跃市值处于多头波段判断手松。证据不齐时说明待核对条件。"
+                "知识库的单日 +4% 和 −2.3% 是波段阈值，两日相加达到 +4% 是本次采用的网站口径。"
+                "个股 B1、B2 由项目战法选股逐项验证。活跃市值证据段会由程序插入正文。"
+            )
+        return f"{prompt}\n\n{guidance}\n\n{evidence}"
 
     def _build_review_prompt_base(self, overview: MarketOverview, news: List) -> str:
         """构建复盘报告 Prompt"""
@@ -2501,13 +2590,13 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
             url_line = f"\n   URL: {url}" if url else ""
             news_text += f"{i}. {title}{meta}\n   {snippet or '-'}{url_line}\n"
         
-        # 按 region 组装市场概况与板块区块（美股/港股/日韩无涨跌家数、板块数据）
+        has_stats = self.profile.has_market_stats and overview.has_market_stats
         stats_block = ""
         sector_block = ""
         data_limits_block = ""
         source_note = self._tencent_stats_coverage_note(overview, review_language)
         if review_language == "en":
-            if self.profile.has_market_stats:
+            if has_stats:
                 stats_block = f"""## Market Breadth
 - Advancers: {overview.up_count} | Decliners: {overview.down_count} | Flat: {overview.flat_count}
 - Limit-up: {overview.limit_up_count} | Limit-down: {overview.limit_down_count}
@@ -2528,6 +2617,8 @@ Focus on specific themes when available. Use broad industries as context."""
                 data_limit_lines.append(
                     "- Market breadth, aggregate turnover, participation, and fund-flow signals are not available for this market."
                 )
+            elif not has_stats:
+                data_limit_lines.append(f"- {_MARKET_STATS_UNAVAILABLE['en']}")
             if not self.profile.has_sector_rankings:
                 data_limit_lines.append("- Sector/theme ranking data is not available for this market.")
             if source_note:
@@ -2535,7 +2626,7 @@ Focus on specific themes when available. Use broad industries as context."""
             if data_limit_lines:
                 data_limits_block = "## Data Limits\n" + "\n".join(data_limit_lines)
         else:
-            if self.profile.has_market_stats:
+            if has_stats:
                 stats_block = f"""## 市场概况
 - 上涨: {overview.up_count} 家 | 下跌: {overview.down_count} 家 | 平盘: {overview.flat_count} 家
 - 涨停: {overview.limit_up_count} 家 | 跌停: {overview.limit_down_count} 家
@@ -2554,6 +2645,8 @@ Focus on specific themes when available. Use broad industries as context."""
             data_limit_lines = self._tw_index_coverage_lines(overview)
             if not self.profile.has_market_stats:
                 data_limit_lines.append("- 该市场暂无涨跌家数、涨跌停、成交额汇总、参与度或资金流信号。")
+            elif not has_stats:
+                data_limit_lines.append(f"- {_MARKET_STATS_UNAVAILABLE['zh']}")
             if not self.profile.has_sector_rankings:
                 data_limit_lines.append("- 该市场暂无行业板块/概念题材涨跌榜。")
             if source_note:
@@ -2581,7 +2674,7 @@ Focus on specific themes when available. Use broad industries as context."""
             )
             market_summary_hint = (
                 "2-3 sentences summarizing overall market tone, index moves, and liquidity."
-                if self.profile.has_market_stats
+                if has_stats
                 else "2-3 sentences summarizing overall market tone, index moves, and available news context."
             )
         else:
@@ -2594,7 +2687,7 @@ Focus on specific themes when available. Use broad industries as context."""
             )
             market_summary_hint = (
                 "2-3句话概括指数、涨跌家数、成交额和情绪温度，明确“强势/偏暖/震荡/偏弱”判断"
-                if self.profile.has_market_stats
+                if has_stats
                 else "2-3句话概括指数表现、新闻线索和整体风险状态，不要补写未提供的市场宽度或资金流数据"
             )
 
@@ -2813,9 +2906,10 @@ Market conditions can change quickly. The data above is for reference only and d
             else ""
         )
         indices_block = self._build_indices_block(overview)
+        has_stats = self.profile.has_market_stats and overview.has_market_stats
         summary_focus = (
             "指数承接、成交额变化和板块持续性"
-            if self.profile.has_market_stats and self.profile.has_sector_rankings
+            if has_stats and self.profile.has_sector_rankings
             else "指数承接、消息催化和整体风险状态"
         )
         market_summary_block = (
@@ -2840,7 +2934,7 @@ Market conditions can change quickly. The data above is for reference only and d
 ### 四、资金与情绪
 - 结合成交额和涨跌家数看，当前更适合等待确认，避免仅凭单一热点追高。
 """
-            if self.profile.has_market_stats
+            if has_stats
             else ""
         )
         return f"""{self._get_review_title(overview.date)}
@@ -2867,12 +2961,18 @@ Market conditions can change quickly. The data above is for reference only and d
 *复盘时间: {datetime.now().strftime('%H:%M')}*
 """
     
-    def _run_daily_review_parts(self) -> MarketLightReviewResult:
+    def _run_daily_review_parts(
+        self,
+        progress_callback: Optional[Callable[[int, str], None]] = None,
+    ) -> MarketLightReviewResult:
         """Run market review once and keep report/snapshot on the same overview."""
         logger.info("========== Starting Market Review Analysis ==========")
 
         # 1. 获取市场概览
-        overview = self.get_market_overview()
+        if progress_callback is not None:
+            overview = self.get_market_overview(progress_callback=progress_callback)
+        else:
+            overview = self.get_market_overview()
         if self.region == 'cn':
             try:
                 from src.core.trading_calendar import get_effective_trading_date
@@ -2887,11 +2987,20 @@ Market conditions can change quickly. The data above is for reference only and d
                 logger.warning("Active-market-value context unavailable; continuing market review", exc_info=True)
 
         # 2. 搜索市场新闻
+        self._emit_progress(progress_callback, 58, self._stage_progress_message("news"))
         news = self.search_market_news()
         news = self._merge_persisted_market_intelligence(news)
 
         # 3. 生成复盘报告
-        report = self.generate_market_review(overview, news)
+        if progress_callback is not None:
+            report = self.generate_market_review(
+                overview,
+                news,
+                progress_callback=progress_callback,
+            )
+        else:
+            report = self.generate_market_review(overview, news)
+        self._emit_progress(progress_callback, 85, self._stage_progress_message("finalize"))
         # Issue #1584: 提取并剥离 LLM 结构化附录；失败时保持原报告不变（fail-open）。
         report, llm_structured = self._extract_structured_market_review_appendix(report)
         # OR-COR-6c30b83b：模型只返回有效附录时正文为空，外层编排（正文为空即不保存/
@@ -2911,6 +3020,12 @@ Market conditions can change quickly. The data above is for reference only and d
                 report = report[:heading.start()].rstrip() + '\n\n' + evidence + '\n\n' + report[heading.start():]
             else:
                 report = report.rstrip() + '\n\n' + evidence
+        if self.profile.has_market_stats and not overview.has_market_stats:
+            language = self._get_output_language()
+            note = _MARKET_STATS_UNAVAILABLE[language]
+            if note not in report:
+                title = _DATA_LIMITS_TITLES[language]
+                report = f"{report.rstrip()}\n\n### {title}\n- {note}\n"
         snapshot = self.build_market_light_snapshot(overview) if self._supports_market_light() else None
         language = self._get_output_language()
         source_note = self._tencent_stats_coverage_note(overview, language)
@@ -2981,17 +3096,27 @@ Market conditions can change quickly. The data above is for reference only and d
                 merged_search_index += 1
         return merged_news
 
-    def run_daily_review(self) -> str:
+    def run_daily_review(
+        self,
+        progress_callback: Optional[Callable[[int, str], None]] = None,
+    ) -> str:
         """
         执行每日大盘复盘流程
 
         Returns:
             复盘报告文本
         """
+        if progress_callback is not None:
+            return self.run_daily_review_with_snapshot(progress_callback=progress_callback).report
         return self.run_daily_review_with_snapshot().report
 
-    def run_daily_review_with_snapshot(self) -> MarketLightReviewResult:
+    def run_daily_review_with_snapshot(
+        self,
+        progress_callback: Optional[Callable[[int, str], None]] = None,
+    ) -> MarketLightReviewResult:
         """Run daily review and return the report plus its structured Market Light snapshot."""
+        if progress_callback is not None:
+            return self._run_daily_review_parts(progress_callback=progress_callback)
         return self._run_daily_review_parts()
 
 

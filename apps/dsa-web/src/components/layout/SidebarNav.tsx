@@ -41,7 +41,8 @@ const NAV_GROUPS: NavGroup[] = [
     labelKey: 'layout.navGroup.research',
     items: [
       { key: 'home', labelKey: 'layout.nav.home', to: '/', icon: Home, exact: true },
-      { key: 'daily-review', labelKey: 'layout.nav.dailyReview', to: '/daily-review', icon: CalendarDays },
+      { key: 'daily-review', labelKey: 'layout.nav.dailyReview', to: '/daily-review/local', icon: CalendarDays },
+      { key: 'vibe-research', labelKey: 'layout.nav.vibeResearch', to: '/daily-review', icon: BarChart3, exact: true },
       { key: 'watchlist', labelKey: 'layout.nav.watchlist', to: '/watchlist', icon: Activity },
       { key: 'indices', labelKey: 'layout.nav.indices', to: '/indices', icon: BarChart3 },
       { key: 'chat', labelKey: 'layout.nav.chat', to: '/chat', icon: MessageSquareQuote, badge: 'completion' },
@@ -64,6 +65,8 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { key: 'data', labelKey: 'layout.nav.dataCenter', to: '/data', icon: Database },
       { key: 'usage', labelKey: 'layout.nav.usage', to: '/usage', icon: Gauge },
+      { key: 'jzzglod', labelKey: 'layout.nav.jzzglod', to: '/jzzglod', icon: ExternalLink },
+      { key: 'etf-monitor', labelKey: 'layout.nav.etfMonitor', to: '/etf-monitor', icon: Activity },
       { key: 'external-links', labelKey: 'layout.nav.externalLinks', to: 'https://www.jzzglod.site/etf-whale.html', icon: ExternalLink, external: true },
       { key: 'settings', labelKey: 'layout.nav.settings', to: '/settings', icon: Settings2 },
     ],
@@ -78,7 +81,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onTog
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const isRail = variant === 'rail';
   const itemBaseClass = cn(
-    'group relative flex h-[var(--nav-item-height)] w-full items-center overflow-hidden rounded-2xl border border-transparent text-sm leading-none text-secondary-text transition-all',
+    'group relative flex h-[var(--nav-item-height)] w-full lg:h-[2.375rem] items-center overflow-hidden rounded-2xl border border-transparent text-sm leading-none text-secondary-text transition-all',
     collapsed
       ? 'justify-center px-0'
       : isRail
@@ -139,20 +142,20 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onTog
         )}
       </div>
 
-      <nav id={onToggleCollapsed ? 'desktop-sidebar-navigation' : undefined} className={cn('flex flex-col gap-1.5', isRail ? 'min-h-0 overflow-y-auto' : 'flex-1')} aria-label={t('layout.mainNav')}>
+      <nav id={onToggleCollapsed ? 'desktop-sidebar-navigation' : undefined} className={cn('flex flex-col gap-0.5 lg:gap-px', isRail ? 'min-h-0 overflow-y-auto' : 'flex-1')} aria-label={t('layout.mainNav')}>
         {NAV_GROUPS.map((group, groupIndex) => (
           <React.Fragment key={group.key}>
             {!collapsed && !isRail ? (
               <p
                 className={cn(
                   'select-none px-3 pb-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-text/75',
-                  groupIndex > 0 ? 'pt-2.5' : 'pt-0.5',
+                  groupIndex > 0 ? 'pt-1' : 'pt-0.5',
                 )}
               >
                 {t(group.labelKey)}
               </p>
             ) : groupIndex > 0 ? (
-              <div className="my-1 border-t border-border/40" aria-hidden="true" />
+              <div className="my-0.5 border-t border-border/40" aria-hidden="true" />
             ) : null}
             {group.items.map(({ key, labelKey, to, icon: Icon, exact, badge, external }) => {
               const label = t(labelKey);
@@ -205,7 +208,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onTog
 
       </nav>
 
-      <div className="mt-1.5 flex shrink-0 flex-col gap-1.5">
+      <div className="mt-1 flex shrink-0 flex-col gap-0.5">
         <ThemeToggle
           variant={isRail ? 'rail' : 'nav'}
           collapsed={collapsed}

@@ -13,6 +13,7 @@ interface ReviewData {
   trade_date: string | null;
   completed_session: string;
   vibe_enabled?: boolean;
+  vibe_page_url?: string | null;
   breadth: { up: number; down: number; flat: number; count: number; amount_count: number; turnover: number | null; distribution: number[] };
   sentiment: { trade_date: string; metrics: Record<string, unknown> } | null;
 }
@@ -21,7 +22,7 @@ const indexKeys: IndexKey[] = ['sh', 'sz', 'star50', 'growth'];
 const buckets = ['< −5%', '−5% ～ −2%', '−2% ～ 0', '0', '0 ～ 2%', '2% ～ 5%', '> 5%'];
 const sentimentKeys = ['limit_up_count', 'limit_down_count', 'broken_count', 'max_consecutive'];
 
-export default function DailyReviewPage() {
+export default function DailyReviewPage({ localOnly = false }: { localOnly?: boolean }) {
   const { language: uiLanguage } = useUiLanguage();
   const english = uiLanguage === 'en';
   const [revision, setRevision] = useState(0);
@@ -35,7 +36,7 @@ export default function DailyReviewPage() {
   const [report, setReport] = useState<TaskStatus>();
   const [error, setError] = useState('');
   const summaryBusy = summaryRevision !== revision;
-  const indicesBusy = indicesRevision !== revision;
+  const indicesBusy = localOnly && indicesRevision !== revision;
   const busy = summaryBusy || indicesBusy;
 
   useEffect(() => {
@@ -49,6 +50,8 @@ export default function DailyReviewPage() {
       .finally(() => {
         if (!request.signal.aborted) setSummaryRevision(revision);
       });
+
+    if (!localOnly) return () => request.abort();
 
     let failures = 0;
     void Promise.all(indexKeys.map(async key => {
@@ -68,7 +71,7 @@ export default function DailyReviewPage() {
       setIndicesRevision(revision);
     });
     return () => request.abort();
-  }, [revision]);
+  }, [localOnly, revision]);
 
   useEffect(() => {
     if (!taskId) return;
@@ -118,6 +121,28 @@ export default function DailyReviewPage() {
     }
   }
 
+  const vibePageUrl = ['127.0.0.1', 'localhost', '[::1]'].includes(window.location.hostname)
+    ? review?.vibe_page_url : null;
+
+  if (!localOnly && !vibePageUrl) {
+    return (
+      <div role="status" className="flex min-h-32 items-center justify-center text-sm text-secondary-text">
+        {summaryBusy
+          ? (english ? 'Loading Vibe Research…' : '正在加载 Vibe Research…')
+          : (english ? 'Vibe Research is unavailable.' : 'Vibe Research 暂时无法打开。')}
+      </div>
+    );
+  }
+
+  if (vibePageUrl && !localOnly) {
+    return (
+      <main className="flex h-[calc(100dvh-5rem)] min-h-0 w-full lg:h-[calc(100dvh-2rem)]">
+        <iframe src={vibePageUrl} title="Vibe Research Daily Review"
+          className="min-h-0 w-full flex-1 rounded-lg border border-subtle bg-surface" />
+      </main>
+    );
+  }
+
   const breadth = review?.breadth;
   const peak = Math.max(1, ...(breadth?.distribution ?? []));
   const number = (value: unknown) => typeof value === 'number' ? value.toLocaleString(english ? 'en-US' : 'zh-CN') : '—';
@@ -130,6 +155,9 @@ export default function DailyReviewPage() {
           <h1 className="text-2xl font-semibold tracking-tight">{english ? 'Daily review' : '每日复盘'}</h1>
           <p className="mt-1 text-xs text-secondary-text">{english ? 'A-share close' : 'A 股收盘'}{review ? ` · ${review.trade_date ?? review.completed_session}` : ''}</p>
         </div>
+        {vibePageUrl && localOnly && <Link to="/daily-review" className="text-sm text-primary hover:underline">
+          {english ? 'Vibe Research review' : '切换到 Vibe Research 原版'}
+        </Link>}
         <button type="button" disabled={busy} onClick={() => setRevision(value => value + 1)} className="inline-flex items-center gap-2 rounded-lg border border-subtle px-3 py-2 text-sm hover:bg-hover disabled:opacity-60">
           <RefreshCw className={`h-4 w-4 ${busy ? 'animate-spin' : ''}`} aria-hidden="true" />
           {busy ? (english ? 'Loading' : '加载中') : (english ? 'Refresh' : '刷新数据')}

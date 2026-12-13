@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronLeft, ChevronRight, ListFilter } from 'lucide-react';
+import { Bell, ChevronDown, ChevronLeft, ChevronRight, ListFilter } from 'lucide-react';
 import { Drawer } from '../components/common/Drawer';
 import { formatClosePrice } from '../utils/formatClosePrice';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -18,6 +18,7 @@ import { StockAutocomplete } from '../components/StockAutocomplete';
 
 type Observation = {
   code: string; name?: string | null; group: string; note: string;
+  added_date?: string | null;
   reference_price: number | null; reference_date: string | null;
   days: number | null; date: string | null; close: number | null;
   change: number | null; performance: number | null; stale: boolean;
@@ -223,7 +224,23 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
         placement: 'below' as const,
       }));
   }, [current, period]);
-  const allChartSignals = useMemo(() => [...chartSignals, ...currentRuleSignals], [chartSignals, currentRuleSignals]);
+  const allChartSignals = useMemo<ChartSignal[]>(() => {
+    const signals = [...chartSignals, ...currentRuleSignals];
+    const added = current?.added_date;
+    if (!added || !displayBars.length || added < displayBars[0].date) return signals;
+    const bar = displayBars.find(item => (item.period_end ?? item.date) >= added);
+    if (!bar) return signals;
+    const reference = current.reference_price;
+    signals.push({
+      date: bar.date,
+      label: '自',
+      detail: `${added} 加入自选${reference == null ? '' : ` · 参考价 ${formatClosePrice(reference)}`}`,
+      color: '#38bdf8',
+      shape: 'circle',
+      placement: 'below',
+    });
+    return signals;
+  }, [chartSignals, currentRuleSignals, current, displayBars]);
   const pendingSignals = signalHistory?.groups.filter(group => enabledSignals.includes(group.id))
     .flatMap(group => group.pending) ?? [];
   const latestBar = current?.bars.at(-1);
@@ -235,7 +252,17 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
 
   const summary = current ?? rows.find(row => row.code === code);
   const watchlistContent = <>
-        <h2 className="font-semibold">自选池 · {rows.length}</h2>
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+          <h2 className="whitespace-nowrap font-semibold">自选池 · {rows.length}</h2>
+          <div aria-label="最新有效行情" className="flex items-center gap-2 whitespace-nowrap text-xs tabular-nums">
+            <span className="font-medium text-price-up">{fresh.filter(row => row.change! > 0).length} 涨</span>
+            <span className="font-medium text-price-down">{fresh.filter(row => row.change! < 0).length} 跌</span>
+            <span className="text-secondary-text">均 <strong className="text-foreground">{pct(fresh.length ? fresh.reduce((sum, row) => sum + row.change!, 0) / fresh.length : null)}</strong></span>
+            <span title={`提醒 ${alertCount} 只`} className={`inline-flex items-center gap-0.5 ${alertCount ? 'text-danger' : 'text-muted-text'}`}>
+              <Bell size={12} aria-hidden="true" /><span className="sr-only">提醒 </span>{alertCount}
+            </span>
+          </div>
+        </div>
         <StockAutocomplete value={query} onChange={setQuery} disabled={busy} onSubmit={symbol => void act(async () => {
           await systemConfigApi.addToWatchlist(symbol);
           setQuery(''); setCode(symbol);
@@ -252,8 +279,17 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
           }}><option value="">全部分组</option>{groups.map(value => <option key={value}>{value}</option>)}</select>
           <select aria-label="排序" className="min-w-0 w-full rounded border border-border bg-card p-1" value={sort} onChange={e => setSort(e.target.value)}><option value="default">默认排序</option><option value="change">最新涨跌</option><option value="performance">加入后表现</option></select>
         </div>
-        <button className="btn-secondary" disabled={busy || !selected.length} onClick={() => void act(() => api.post(`${endpoint}/remove`, { codes: selected }), '已移出选中标的。')}>批量移出 {selected.length || ''}</button>
-        {firstSelected && <button type="button" className="ml-2 text-sm text-cyan underline" onClick={() => setCode(firstSelected)}>查看选中股</button>}
+        <div className="grid grid-cols-2 items-center gap-1.5">
+        <button className="btn-secondary min-w-0 whitespace-nowrap rounded-lg! px-1.5! py-1.5! text-xs" disabled={busy || !selected.length} onClick={() => void act(() => api.post(`${endpoint}/remove`, { codes: selected }), '已移出选中标的。')}>批量移出 {selected.length || ''}</button>
+      <button className="btn-secondary min-w-0 whitespace-nowrap rounded-lg! px-1.5! py-1.5! text-xs" disabled={busy || !rows.length} onClick={() => void act(async () => {
+        let failed = 0;
+        for (const row of rows) {
+          try { await refreshOne(row.code); } catch { failed++; }
+        }
+        if (failed) throw new Error('部分行情更新失败');
+      }, '行情已更新，触达提醒已检查。')}>{busy ? '处理中…' : '更新观察池'}</button>
+        </div>
+        {firstSelected && <button type="button" className="text-sm text-cyan underline" onClick={() => setCode(firstSelected)}>查看选中股</button>}
         <ul className="max-h-[calc(100dvh-20rem)] lg:max-h-[calc(100dvh-18rem)] space-y-1 overflow-auto">{visible.map(row => <li key={row.code} className={`flex items-start gap-2 rounded-lg border px-2 py-2 ${code === row.code ? 'border-cyan bg-hover' : 'border-transparent'}`}>
           <input type="checkbox" aria-label={`选中 ${row.code}`} className="mt-1" checked={selected.includes(row.code)} onChange={e => setSelected(e.target.checked ? [...selected, row.code] : selected.filter(value => value !== row.code))} />
           <button className="min-w-0 flex-1 text-left" disabled={busy} onClick={() => setCode(row.code)} aria-pressed={code === row.code}>
@@ -270,39 +306,8 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
   </>;
 
   return <main className="w-full space-y-2 px-2 pt-1 pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-3">
-    <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-b border-border pb-2">
-      <h1 className="sr-only">自选观察池</h1>
-      <dl className="flex flex-wrap items-baseline gap-x-4 gap-y-1 px-1 text-xs tabular-nums text-secondary-text">
-        <div className="flex items-baseline gap-1.5 whitespace-nowrap">
-          <dt>观察</dt><dd><strong className="text-foreground">{rows.length}</strong> 只</dd>
-        </div>
-        <div className="flex items-baseline gap-1.5 whitespace-nowrap">
-          <dt>最新有效行情</dt>
-          <dd className="flex items-baseline gap-1.5 font-medium">
-            <span style={{ color: changeColor(1) }}>{fresh.filter(row => row.change! > 0).length} 涨</span>
-            <span style={{ color: changeColor(-1) }}>{fresh.filter(row => row.change! < 0).length} 跌</span>
-          </dd>
-        </div>
-        <div className="flex items-baseline gap-1.5 whitespace-nowrap">
-          <dt>平均</dt>
-          <dd className="font-semibold text-foreground">{pct(fresh.length ? fresh.reduce((sum, row) => sum + row.change!, 0) / fresh.length : null)}</dd>
-        </div>
-        <div className="flex items-baseline gap-1.5 whitespace-nowrap">
-          <dt>提醒</dt><dd><strong className="text-foreground">{alertCount}</strong> 只</dd>
-        </div>
-      </dl>
-      <div className="flex flex-wrap items-center gap-1.5">
-      {asOf && <Link to="/screening" className="btn-secondary">返回战法选股</Link>}
-      {code && <Link to="/" state={{ stockCode: code, stockName: nameOf(code) }} className="btn-secondary">分析当前股</Link>}
-      <button className="btn-secondary" disabled={busy || !rows.length} onClick={() => void act(async () => {
-        let failed = 0;
-        for (const row of rows) {
-          try { await refreshOne(row.code); } catch { failed++; }
-        }
-        if (failed) throw new Error('部分行情更新失败');
-      }, '行情已更新，触达提醒已检查。')}>{busy ? '处理中…' : '更新观察池'}</button>
-      </div>
-    </header>
+    <h1 className="sr-only">自选观察池</h1>
+    {asOf && <Link to="/screening" className="btn-secondary">返回战法选股</Link>}
     {message && <p role="status" className="text-sm text-secondary-text">{message}</p>}
         {!fullscreen && <div className="sticky top-16 z-30 rounded-xl border border-border bg-card shadow-sm lg:hidden">
       <button type="button" aria-label="展开自选列表" aria-expanded={mobileListOpen}
@@ -323,7 +328,7 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
     <Drawer isOpen={mobileListOpen} onClose={() => setMobileListOpen(false)} title="选择自选证券" width="max-w-md" zIndex={80}>
       <div className="space-y-3">{watchlistContent}</div>
     </Drawer>
-    <div className="grid min-w-0 gap-2 xl:grid-cols-[232px_minmax(0,1fr)_minmax(300px,24%)]">
+    <div className="grid min-w-0 gap-2 xl:grid-cols-[232px_minmax(0,1fr)_minmax(280px,22%)]">
       <aside className="hidden min-w-0 space-y-3 rounded-xl border border-border bg-card p-3 lg:block">
         {watchlistContent}
       </aside>
@@ -407,8 +412,8 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
         {pendingSignals.length > 0 && <p role="status" className="px-3 py-1 text-xs text-secondary-text">
           {pendingSignals.join('、')}的部分规则口径待核实，暂不绘制对应命中。
         </p>}
-        {current?.bars.length ? <IndexChart bars={displayBars} ma={ma} subs={subcharts} unit="" indicators={current.indicators ?? emptyIndicators}
-          trend={white ? (yellow ? true : 'white') : (yellow ? 'yellow' : false)} regimes={showRegimeBg && !!amvBars?.length} amvBars={showAmv && amvLineBars?.length ? amvLineBars : undefined} brickVersion={brickVersion} levels={current} showCrossovers={showCrossovers} signals={allChartSignals} initialWindowMonths={6} rightOffset={8} showExtrema={showExtrema} showGaps={showGaps} />
+        {current?.bars.length ? <IndexChart fitDesktopViewport bars={displayBars} ma={ma} subs={subcharts} unit="" indicators={current.indicators ?? emptyIndicators}
+          trend={white ? (yellow ? true : 'white') : (yellow ? 'yellow' : false)} regimes={showRegimeBg && !!amvBars?.length} amvBars={showAmv && amvLineBars?.length ? amvLineBars : undefined} brickVersion={brickVersion} levels={current} showCrossovers={showCrossovers} signals={allChartSignals} initialWindowMonths={6} rightOffset={15} showExtrema={showExtrema} showGaps={showGaps} />
           : <p role={detailError ? 'alert' : 'status'} className="p-8 text-center text-secondary-text">
             {!code ? '请先选择一个标的。' : detailError || (currentDetail ? '暂无本地 K 线，可更新行情后再查看。' : '正在读取本地 K 线…')}
           </p>}

@@ -1273,6 +1273,10 @@ class ScreeningService:
             strategy,
             effective_weights=raw_data.get("effective_factor_weights"),
         )
+        strategy_analysis_skills = _strategy_analysis_skills(
+            raw_data.get("strategy") or strategy,
+            raw_data=raw_data,
+        )
         candidates = _normalize_candidates(
             raw_data,
             factor_weights=strategy_factor_weights,
@@ -1300,6 +1304,7 @@ class ScreeningService:
             "strategy": raw_data.get("strategy") or strategy,
             "strategy_version": raw_data.get("strategy_version") or "",
             "strategy_category": raw_data.get("strategy_category") or "",
+            "analysis_skills": strategy_analysis_skills,
             "effective_factor_weights": _valid_nonnegative_factor_weights(raw_data.get("effective_factor_weights")),
             "market": raw_data.get("market") or market,
             "snapshot_count": raw_data.get("snapshot_count"),
@@ -3895,7 +3900,13 @@ def _build_dsa_analysis_summary(
 
     coverage = fundamentals.get("coverage") if isinstance(fundamentals, dict) else {}
     if isinstance(coverage, dict) and coverage:
-        available_blocks = [key for key, value in coverage.items() if str(value).lower() in {"available", "partial"}]
+        from src.services.screening.dsa_provider import is_fundamental_block_covered
+
+        available_blocks = [
+            key
+            for key, value in coverage.items()
+            if is_fundamental_block_covered(fundamentals, str(key), value)
+        ]
         if available_blocks:
             parts.append(f"DSA基本面覆盖：{', '.join(available_blocks[:4])}")
 
@@ -4070,6 +4081,38 @@ def _strategy_factor_weights(
                 strategy.get("factor_weights") or strategy.get("factorWeights")
             )
     return {}
+
+
+def _strategy_analysis_skills(
+    strategy_name: str,
+    *,
+    raw_data: Optional[Dict[str, Any]] = None,
+) -> List[str]:
+    from src.services.screening.normalize import normalize_analysis_skills
+
+    if isinstance(raw_data, dict):
+        for key in ("analysis_skills", "analysisSkills"):
+            if key in raw_data and isinstance(raw_data.get(key), list):
+                return normalize_analysis_skills(raw_data.get(key))
+
+    strategies = _to_plain(load_screening_strategies())
+    if not isinstance(strategies, list):
+        return []
+    for strategy in strategies:
+        if not isinstance(strategy, dict):
+            continue
+        name = str(
+            strategy.get("id")
+            or strategy.get("strategy")
+            or strategy.get("strategy_id")
+            or strategy.get("name")
+            or ""
+        )
+        if name == strategy_name:
+            return normalize_analysis_skills(
+                strategy.get("analysis_skills") or strategy.get("analysisSkills")
+            )
+    return []
 
 
 def _valid_positive_factor_weights(value: Any) -> Dict[str, float]:

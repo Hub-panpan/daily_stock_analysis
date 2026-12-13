@@ -209,3 +209,42 @@ def test_b2_uses_local_first_version_thresholds():
     assert _b2_rule(bars, inputs, 5.31)["factors"][-1]["status"] == "failed"
     bars[-1]["volume"] = 10
     assert _b2_rule(bars, inputs, 5.31)["factors"][3]["status"] == "failed"
+
+
+def test_b3_reuses_real_b2_and_only_marks_the_first_valid_follow_through():
+    from src.services.market_series_indicators import calculate_indicators
+    from src.services.stock_diagnosis_service import evaluate_historical_rule
+
+    closes = [10 + i * .02 for i in range(120)] + [12.20, 11.90, 12.55]
+    bars = [
+        {
+            "date": (date(2025, 1, 1) + timedelta(days=i)).isoformat(),
+            "open": close - .15, "close": close, "high": close + .04, "low": close - .18,
+            "volume": 200 if i == len(closes) - 1 else 100,
+            "change_pct": (close / closes[i - 1] - 1) * 100 if i else None,
+        }
+        for i, close in enumerate(closes)
+    ]
+    assert evaluate_historical_rule("规则B2", bars, calculate_indicators(bars))["status"] == "matched"
+
+    first = {
+        "date": "2025-05-04", "open": 12.56, "close": 12.59, "high": 12.59,
+        "low": 12.50, "volume": 50, "change_pct": .32,
+    }
+
+    def screen(*following):
+        history = bars + list(following)
+        return evaluate_historical_rule("规则B3", history, calculate_indicators(history))
+
+    assert screen(first)["status"] == "matched"
+    second = {**first, "date": "2025-05-05", "open": 12.60, "close": 12.62, "high": 12.63}
+    duplicate = screen(first, second)
+    assert [f["name"] for f in duplicate["factors"] if f["status"] == "failed"] == ["同一 B2 首次接力"]
+
+    pause = {**first, "open": 12.57, "close": 12.54, "change_pct": -.08}
+    assert screen(pause, second)["status"] == "matched"
+    broken = screen({**first, "low": 12.45}, second)
+    assert broken["status"] == "unmatched"
+    assert broken["factors"][1]["status"] == "failed"
+    third = {**second, "date": "2025-05-06"}
+    assert screen(pause, second, third)["factors"][0]["status"] == "failed"

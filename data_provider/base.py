@@ -14,13 +14,14 @@
 3. 指数退避重试机制
 """
 
+import inspect
 import logging
 import random
 import time
 from threading import BoundedSemaphore, Event, RLock, Thread
 from abc import ABC, abstractmethod
 from contextvars import ContextVar, copy_context
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Callable, Optional, List, Tuple, Dict, Any
 
 import pandas as pd
@@ -1644,18 +1645,61 @@ class DataFetcherManager:
             # Best-effort cleanup during interpreter shutdown.
             pass
 
-    def _get_fundamental_cache_key(self, stock_code: str, budget_seconds: Optional[float] = None) -> str:
-        """生成基本面缓存 key（包含预算分桶以避免低预算结果污染高预算请求）。"""
+    @staticmethod
+    def _get_market_today(market: str) -> date:
+        """Return the current calendar date in the target market's local timezone."""
+        try:
+            from src.core.trading_calendar import get_market_now
+
+            return get_market_now(market).date()
+        except Exception:
+            if market == "cn":
+                return datetime.now(timezone(timedelta(hours=8))).date()
+            return datetime.now().date()
+
+    def _call_fundamental_bundle(
+        self,
+        stock_code: str,
+        *,
+        reference_date: date,
+    ) -> Any:
+        fn = self._fundamental_adapter.get_fundamental_bundle
+        try:
+            params = inspect.signature(fn).parameters
+            accepts_ref_date = "reference_date" in params or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+            )
+        except (TypeError, ValueError):
+            accepts_ref_date = False
+        if accepts_ref_date:
+            return fn(stock_code, reference_date=reference_date)
+        return fn(stock_code)
+
+    def _get_fundamental_cache_key(
+        self,
+        stock_code: str,
+        budget_seconds: Optional[float] = None,
+        *,
+        market_date: Optional[date] = None,
+    ) -> str:
+        """生成基本面缓存 key（包含市场日期与预算分桶，避免跨市场日倒计时陈旧与低预算污染高预算请求）。"""
         normalized_code = normalize_stock_code(stock_code)
+        if isinstance(market_date, datetime):
+            resolved_date = market_date.date()
+        elif isinstance(market_date, date):
+            resolved_date = market_date
+        else:
+            resolved_date = self._get_market_today(_market_tag(normalized_code))
+        date_token = resolved_date.isoformat()
         if budget_seconds is None:
-            return f"{normalized_code}|budget=default"
+            return f"{normalized_code}|date={date_token}|budget=default"
         try:
             budget = max(0.0, float(budget_seconds))
         except (TypeError, ValueError):
             budget = 0.0
         # 100ms bucket to balance cache reuse and scenario isolation.
         budget_bucket = int(round(budget * 10))
-        return f"{normalized_code}|budget={budget_bucket}"
+        return f"{normalized_code}|date={date_token}|budget={budget_bucket}"
 
     def _prune_fundamental_cache(self, ttl_seconds: int, max_entries: int) -> None:
         """Prune expired and overflow fundamental cache items."""
@@ -1994,6 +2038,7 @@ class DataFetcherManager:
         days: int = 30,
         *,
         analysis_target: Optional[AnalysisTarget] = None,
+        daily_validator: Optional[Callable[[pd.DataFrame], None]] = None,
     ) -> Tuple[pd.DataFrame, str]:
         """
         获取日线数据（自动切换数据源）
@@ -2010,6 +2055,8 @@ class DataFetcherManager:
             start_date: 开始日期
             end_date: 结束日期
             days: 获取天数
+            daily_validator: 可选校验回调。拿到非空结果后调用，抛异常视为该数据源
+                不适合本次消费者，继续尝试下一个源（不计入数据源健康度）。
             
         Returns:
             Tuple[DataFrame, str]: (数据, 成功的数据源名称)
@@ -2214,6 +2261,39 @@ class DataFetcherManager:
                 )
                 
                 if df is not None and not df.empty:
+                    if daily_validator is not None:
+                        try:
+                            daily_validator(df)
+                        except Exception as exc:
+                            # A consumer-specific rejection is not a provider
+                            # outage: the provider answered fine, this consumer
+                            # just cannot use the payload. Settle the run and the
+                            # source health as a success, otherwise a rejected
+                            # half-open probe stays half-open and later callers
+                            # skip a source that is actually serving data.
+                            _, error_reason = summarize_exception(exc)
+                            duration_ms = int((time.time() - attempt_start) * 1000)
+                            record_provider_run(
+                                data_type="daily_data",
+                                provider=fetcher.name,
+                                operation="get_daily_data",
+                                success=True,
+                                latency_ms=duration_ms,
+                                fallback_to=fallback_to,
+                                record_count=len(df),
+                            )
+                            self._record_daily_source_success(fetcher, market)
+                            logger.warning(
+                                f"[data source rejected {attempt}/{total_fetchers}] [{fetcher.name}] "
+                                f"{stock_code}: {error_reason}"
+                            )
+                            errors.append(f"[{fetcher.name}] (rejected) {error_reason}")
+                            if attempt < total_fetchers:
+                                next_fetcher = fetchers[attempt]
+                                logger.info(
+                                    f"[data source switch] {stock_code}: [{fetcher.name}] -> [{next_fetcher.name}]"
+                                )
+                            continue
                     duration_ms = int((time.time() - attempt_start) * 1000)
                     record_provider_run(
                         data_type="daily_data",
@@ -4215,7 +4295,10 @@ class DataFetcherManager:
 
         cache_ttl = int(config.fundamental_cache_ttl_seconds)
         cache_max_entries = max(0, int(getattr(config, "fundamental_cache_max_entries", 256)))
-        cache_key = self._get_fundamental_cache_key(stock_code, stage_timeout)
+        market_today = self._get_market_today(market)
+        cache_key = self._get_fundamental_cache_key(
+            stock_code, stage_timeout, market_date=market_today
+        )
         if cache_ttl > 0:
             self._prune_fundamental_cache(cache_ttl, cache_max_entries)
             with self._fundamental_cache_lock:
@@ -4578,7 +4661,10 @@ class DataFetcherManager:
 
         cache_ttl = int(config.fundamental_cache_ttl_seconds)
         cache_max_entries = max(0, int(getattr(config, "fundamental_cache_max_entries", 256)))
-        cache_key = self._get_fundamental_cache_key(stock_code, stage_timeout)
+        market_today = self._get_market_today(market)
+        cache_key = self._get_fundamental_cache_key(
+            stock_code, stage_timeout, market_date=market_today
+        )
         if cache_ttl > 0:
             self._prune_fundamental_cache(cache_ttl, cache_max_entries)
             with self._fundamental_cache_lock:
@@ -4655,7 +4741,7 @@ class DataFetcherManager:
         else:
             bundle_timeout = min(fetch_timeout, remaining_seconds)
             bundle_payload, bundle_err_msg, bundle_ms = self._run_with_retry(
-                lambda: self._fundamental_adapter.get_fundamental_bundle(stock_code),
+                lambda: self._call_fundamental_bundle(stock_code, reference_date=market_today),
                 bundle_timeout,
                 "fundamental_bundle",
                 quarantine_key=("akshare", "fundamental_bundle"),
@@ -4942,8 +5028,7 @@ class DataFetcherManager:
             "capital_flow",
             quarantine_key=("akshare", "capital_flow"),
         )
-        adapter_failed = not isinstance(payload, dict)
-        if adapter_failed:
+        if not isinstance(payload, dict):
             payload = {
                 "status": "failed",
                 "stock_flow": {},
@@ -4962,15 +5047,18 @@ class DataFetcherManager:
         if isinstance(stock_flow, dict):
             has_stock_flow = any(v is not None for v in stock_flow.values())
         has_sector_rankings = bool(sector_rankings.get("top")) or bool(sector_rankings.get("bottom"))
-        if adapter_failed and not has_stock_flow and not has_sector_rankings:
+        adapter_status = str(payload.get("status", "not_supported"))
+        merged_errors = list(payload.get("errors", []))
+        if err and err not in merged_errors:
+            merged_errors.append(err)
+        if adapter_status == "failed" and not has_stock_flow and not has_sector_rankings:
             # 主适配器失败且无补充数据源可用：保持原 failed 语义
             return self._build_fundamental_block(
                 "failed",
                 {},
                 [{"provider": "fundamental_pipeline", "result": "failed", "duration_ms": cost_ms}],
-                list(payload.get("errors", [])),
+                merged_errors,
             )
-        adapter_status = str(payload.get("status", "not_supported"))
         if has_stock_flow or has_sector_rankings:
             capital_flow_status = "ok"
         elif adapter_status == "not_supported":
@@ -4990,7 +5078,7 @@ class DataFetcherManager:
                 capital_flow_status,
                 cost_ms,
             ),
-            list(payload.get("errors", [])) + ([err] if err else []),
+            merged_errors,
         )
 
     def get_dragon_tiger_context(self, stock_code: str, budget_seconds: Optional[float] = None) -> Dict[str, Any]:

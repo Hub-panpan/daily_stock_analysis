@@ -1,7 +1,9 @@
 import { formatClosePrice } from '../utils/formatClosePrice';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../api';
+import { systemConfigApi } from '../api/systemConfig';
+import RuleCandidatePreview from '../components/screening/RuleCandidatePreview';
 import { ConfirmDialog } from '../components/common';
 import { useStockIndex } from '../hooks/useStockIndex';
 import { normalizeStockCode } from '../utils/stockCode';
@@ -34,10 +36,25 @@ const endpoint = '/api/v1/screening/rules';
 const sessionKey = 'dsa-rule-screening-task';
 const resultKey = 'dsa-rule-screening-result';
 const input = 'rounded-md border border-border bg-card px-2 py-1.5';
+const compactButton = 'rounded-md border border-border px-2 py-1 text-xs hover:bg-hover disabled:opacity-50';
+const priceChange = (value?: number | null) => value == null ? '—' : `${value > 0 ? '+' : ''}${value.toFixed(2)}%`;
+const priceColor = (value?: number | null) => value == null || value === 0
+  ? 'var(--text-secondary-text)' : value > 0 ? 'var(--home-price-up)' : 'var(--home-price-down)';
 const money = (value?: number | null) => value == null ? '—' : `${(value / 1e8).toFixed(2)} 亿`;
 const percent = (value?: number | null) => value == null ? '—' : `${value.toFixed(2)}%`;
 
 export default function RuleScreeningPage() {
+  const [candidateTools, setCandidateTools] = useState<'filter' | 'save'>();
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [coverageOpen, setCoverageOpen] = useState(false);
+  const listRef = useRef<HTMLUListElement>(null);
+  const savedListScroll = useRef({ list: 0, page: 0 });
+  const [editRun, setEditRun] = useState<string>();
+  const [selection, setSelection] = useState<{ run: string; code: string }>();
+  const [previewMobileRun, setPreviewMobileRun] = useState<string>();
+  const [watchlist, setWatchlist] = useState<string[]>([]);
+  const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState('');
   const [options, setOptions] = useState<Options>();
   const [date, setDate] = useState('');
   const [scope, setScope] = useState<Scope>('watchlist');
@@ -180,6 +197,9 @@ export default function RuleScreeningPage() {
       setScope(data.scope);
       setRules(data.rules);
       setMatch(data.match);
+      setHistoryOpen(false);
+      setPreviewMobileRun(undefined);
+      setCandidateTools(undefined);
       setError('');
     } catch {
       setError('未能打开本次历史记录。');
@@ -265,9 +285,80 @@ export default function RuleScreeningPage() {
     ? Math.min(maxSaveCount, Math.max(1, Math.trunc(Number(saveCount))))
     : defaultSaveCount;
 
+  const selectedIndex = Math.max(0, filtered.findIndex(row => selection?.run === result?.run_id && row.code === selection?.code));
+  const candidate = filtered[selectedIndex];
+  const mobilePreview = previewMobileRun === result?.run_id;
+  const candidateSaved = candidate && watchlist.some(code => normalizeStockCode(code) === normalizeStockCode(candidate.code));
+
+  useEffect(() => {
+    if (lastRun) void systemConfigApi.getWatchlist().then(setWatchlist).catch(() => {});
+  }, [lastRun, saveMessage]);
+
+  useLayoutEffect(() => {
+    if (mobilePreview || !listRef.current) return;
+    listRef.current.scrollTop = savedListScroll.current.list;
+  }, [mobilePreview]);
+
+  function selectCandidate(row: ResultRow, showPreview = false) {
+    if (!result) return;
+    setSelection({ run: result.run_id, code: row.code });
+    setAddError('');
+    if (showPreview && window.matchMedia?.('(width < 64rem)').matches) {
+      savedListScroll.current = { list: listRef.current?.scrollTop ?? 0, page: window.scrollY };
+      setPreviewMobileRun(result.run_id);
+      window.scrollTo(0, 0);
+    }
+  }
+
+  function returnToCandidates() {
+    setPreviewMobileRun(undefined);
+    window.requestAnimationFrame(() => window.scrollTo(0, savedListScroll.current.page));
+  }
+
+  async function addCandidate(code: string) {
+    setAdding(true);
+    setAddError('');
+    try {
+      setWatchlist(await systemConfigApi.addToWatchlist(code));
+    } catch {
+      setAddError('加入自选失败，请重试。');
+    } finally {
+      setAdding(false);
+    }
+  }
+
   const busy = submitting || Boolean(running);
+  const historyButton = <button type="button" className={compactButton} aria-expanded={historyOpen}
+    onClick={() => setHistoryOpen(value => !value)}>战法筛选历史</button>;
+  const historyPanel = historyOpen && <section aria-label="筛选历史记录" className="border-t border-border p-3">
+      {historyError && <p className="mt-2 text-danger">{historyError}</p>}
+      {!historyError && !history.length && <p className="mt-2 text-secondary-text">暂无记录。</p>}
+      {history.length > 0 && <div className="mt-2 flex flex-wrap items-center gap-3 border-b border-border pb-2">
+        <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-secondary-text">
+          <input type="checkbox" aria-label="全选历史"
+            checked={selectedRuns.length === history.length}
+            onChange={event => setSelectedRuns(event.target.checked ? history.map(row => row.run_id) : [])} />
+          全选
+        </label>
+        <button type="button" className="btn-secondary" disabled={!selectedRuns.length || deleting}
+          onClick={() => { setDeleteError(''); setDeleteConfirmOpen(true); }}>
+          {deleting ? '删除中…' : `删除选中（${selectedRuns.length}）`}
+        </button>
+        <span className="text-xs text-secondary-text">勾选后删除，不可恢复</span>
+      </div>}
+      {deleteError && <p role="alert" className="mt-2 text-danger">{deleteError}</p>}
+      <ul className="mt-2 space-y-1">{history.map(row => <li key={row.run_id} className="flex items-center gap-2">
+        <input type="checkbox" aria-label={`选择 ${row.created_at?.replace('T', ' ').slice(0, 16) ?? row.run_id}`}
+          checked={selectedRuns.includes(row.run_id)}
+          onChange={event => setSelectedRuns(items => event.target.checked ? [...items, row.run_id] : items.filter(item => item !== row.run_id))} />
+        <button className="text-cyan underline disabled:opacity-50" disabled={busy} onClick={() => void openHistory(row.run_id)}>
+          {row.created_at?.replace('T', ' ').slice(0, 16)} · 命中 {row.candidate_count} 只
+        </button>
+      </li>)}</ul>
+  </section>;
+
   return <main className="space-y-3 px-2 pb-6 text-sm">
-    <form onSubmit={submit} className="space-y-3 rounded-xl border border-border bg-card p-3">
+    {(!result || busy || editRun === result.run_id) && <form onSubmit={submit} className="space-y-3 rounded-xl border border-border bg-card p-3">
       <div className="flex flex-wrap items-end gap-3">
         <label className="grid gap-1">交易日
           <input type="date" className={input} required value={date} max={options?.latest_session}
@@ -295,70 +386,128 @@ export default function RuleScreeningPage() {
           {label}
         </label>)}
       </fieldset>
-    </form>
+    </form>}
     {busy && <p role="status" className="px-2 text-secondary-text">{task?.message || '正在提交或读取任务…'} {task?.progress ?? 0}%</p>}
     {error && <p role="alert" className="px-2 text-danger">{error}</p>}
-    {result && <section className="overflow-hidden rounded-xl border border-border bg-card">
-      <header className="space-y-1 border-b border-border p-3">
-        <h2 className="font-semibold">筛选结果 <span className="text-secondary-text">{result.as_of}</span></h2>
-        <p className="tabular-nums text-secondary-text">应评估 {result.total} · 已评估 {result.evaluated} · 缺当天行情 {result.no_quote} · 历史不足 {result.insufficient} · 失败 {result.failed} · 命中 {result.candidate_count}</p>
-        {result.saved === false && <p className="text-danger">本次历史记录写入失败。</p>}
-        {rows.length > 0 && <div className="flex flex-wrap items-end gap-2 pt-2">
-          <label className="grid gap-1">新建自选分组
-            <input className={`${input} w-60`} maxLength={50} value={groupName}
-              placeholder={`${rules.map(rule => options?.rules[rule] ?? rule).join('+')} · ${result.as_of}`.slice(0, 50)}
-              onChange={event => setGroupName(event.target.value)} />
-          </label>
-          <label className="grid gap-1">保存前 N 只
-            <input type="number" className={`${input} w-24`} min="1" max={maxSaveCount || 1}
-              disabled={!maxSaveCount} value={saveCount} placeholder={String(defaultSaveCount)}
-              onChange={event => setSaveCount(event.target.value)} />
-          </label>
-          <button type="button" className="btn-primary" disabled={savingGroup || !effectiveSaveCount || invalidRange || invalidTurnoverRange}
-            onClick={() => void saveToWatchlistGroup()}>{savingGroup ? '保存中…' : `保存 ${effectiveSaveCount} 只到自选池`}</button>
-          <span className="pb-2 text-xs text-secondary-text">已有非空分组的股票不会被移动</span>
-        </div>}
-        {saveMessage && <p role="status" className="text-secondary-text">{saveMessage}</p>}
+    {!result && <section className="rounded-xl border border-border bg-card">
+      <div className="p-2">{historyButton}</div>
+      {historyPanel}
+    </section>}
+    {result && <section className="rounded-xl border border-border bg-card">
+      <header className={`${mobilePreview && candidate ? 'hidden lg:flex' : 'flex'} flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-2 py-1.5`}>
+        <h2 className="font-semibold">筛选结果</h2>
+        <span className="text-secondary-text">{result.as_of} · {result.rules.map(rule => options?.rules[rule] ?? rule).join('、')}</span>
+        <strong className="text-cyan">命中 {result.candidate_count} 只</strong>
+        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          <button type="button" className={compactButton} aria-expanded={coverageOpen}
+            onClick={() => setCoverageOpen(value => !value)}>统计</button>
+          <button type="button" className={compactButton} aria-expanded={editRun === result.run_id}
+            onClick={() => setEditRun(value => value === result.run_id ? undefined : result.run_id)}>修改条件</button>
+          {historyButton}
+        </div>
+        {coverageOpen && <p className="w-full tabular-nums text-secondary-text">应评估 {result.total} · 已评估 {result.evaluated} · 缺当天行情 {result.no_quote} · 历史不足 {result.insufficient} · 失败 {result.failed}</p>}
+        {result.saved === false && <p className="w-full text-danger">本次历史记录写入失败。</p>}
       </header>
-      {rows.length > 0 && <div className="flex flex-wrap items-end gap-2 border-b border-border p-3">
-        <label className="grid gap-1">板块筛选
-          <select className={input} value={industries.includes(industry) ? industry : ''} disabled={!industries.length}
-            onChange={event => setIndustry(event.target.value)}>
-            <option value="">{industries.length ? '全部板块' : '板块暂无数据'}</option>
-            {industries.map(value => <option key={value}>{value}</option>)}
-          </select>
-        </label>
-        <label className="grid gap-1">最低总市值（亿）
-          <input type="number" min="0" step="any" className={`${input} w-28`} disabled={!hasCap} value={minCap}
-            onChange={event => setMinCap(event.target.value)} />
-        </label>
-        <label className="grid gap-1">最高总市值（亿）
-          <input type="number" min="0" step="any" className={`${input} w-28`} disabled={!hasCap} value={maxCap}
-            onChange={event => setMaxCap(event.target.value)} />
-        </label>
-        <label className="grid gap-1">最低换手率（%）
-          <input type="number" min="0" step="any" className={`${input} w-28`} disabled={!hasTurnover} value={minTurnover}
-            onChange={event => setMinTurnover(event.target.value)} />
-        </label>
-        <label className="grid gap-1">最高换手率（%）
-          <input type="number" min="0" step="any" className={`${input} w-28`} disabled={!hasTurnover} value={maxTurnover}
-            onChange={event => setMaxTurnover(event.target.value)} />
-        </label>
-        <label className="grid gap-1">排序指标
-          <select className={input} value={sort} onChange={event => setSort(event.target.value as SortKey | 'default')}>
-            <option value="default">默认顺序</option>
-            {Object.entries(sortOptions).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-          </select>
-        </label>
-        <button type="button" className="btn-secondary" disabled={sort === 'default'}
-          onClick={() => setAscending(value => !value)}>{ascending ? '升序' : '降序'}</button>
-        <span className="self-end py-2 text-secondary-text">显示 {filtered.length} / {rows.length} 只</span>
-        {!hasTurnover && <span className="self-end py-2 text-secondary-text">该交易日暂无可用换手率</span>}
-        {!hasCap && <span className="self-end py-2 text-secondary-text">该交易日暂无可用市值</span>}
+      {historyPanel}
+      {rows.length > 0 && <div className="grid min-w-0 gap-2 p-2 lg:grid-cols-[210px_minmax(0,1fr)]">
+        <aside aria-label="候选名单" className={`min-w-0 rounded-xl border border-border ${mobilePreview && candidate ? 'hidden lg:block' : ''}`}>
+          <div className="flex flex-wrap items-center justify-between gap-1 border-b border-border p-2">
+            <h3 className="text-xs font-semibold">候选 · {filtered.length}{hasFilters ? `/${rows.length}` : ''}</h3>
+            <button type="button" className={compactButton} aria-expanded={candidateTools === 'filter'}
+              onClick={() => setCandidateTools(value => value === 'filter' ? undefined : 'filter')}>{hasFilters ? '已过滤' : '过滤'}</button>
+            <button type="button" className={compactButton} aria-expanded={candidateTools === 'save'}
+              onClick={() => setCandidateTools(value => value === 'save' ? undefined : 'save')}>批量保存</button>
+          </div>
+          {candidateTools === 'filter' && (
+            <div className="grid grid-cols-2 items-end gap-2 border-b border-border p-2 text-xs">
+              <label className="col-span-2 grid gap-1">板块筛选
+                <select className={`${input} min-w-0`} value={industries.includes(industry) ? industry : ''} disabled={!industries.length}
+                  onChange={event => setIndustry(event.target.value)}>
+                  <option value="">{industries.length ? '全部板块' : '板块暂无数据'}</option>
+                  {industries.map(value => <option key={value}>{value}</option>)}
+                </select>
+              </label>
+              <label className="grid gap-1">最低总市值（亿）
+                <input type="number" min="0" step="any" className={`${input} min-w-0 w-full`} disabled={!hasCap} value={minCap}
+                  onChange={event => setMinCap(event.target.value)} />
+              </label>
+              <label className="grid gap-1">最高总市值（亿）
+                <input type="number" min="0" step="any" className={`${input} min-w-0 w-full`} disabled={!hasCap} value={maxCap}
+                  onChange={event => setMaxCap(event.target.value)} />
+              </label>
+              <label className="grid gap-1">最低换手率（%）
+                <input type="number" min="0" step="any" className={`${input} min-w-0 w-full`} disabled={!hasTurnover} value={minTurnover}
+                  onChange={event => setMinTurnover(event.target.value)} />
+              </label>
+              <label className="grid gap-1">最高换手率（%）
+                <input type="number" min="0" step="any" className={`${input} min-w-0 w-full`} disabled={!hasTurnover} value={maxTurnover}
+                  onChange={event => setMaxTurnover(event.target.value)} />
+              </label>
+              <label className="grid gap-1">排序指标
+                <select className={`${input} min-w-0`} value={sort} onChange={event => setSort(event.target.value as SortKey | 'default')}>
+                  <option value="default">默认顺序</option>
+                  {Object.entries(sortOptions).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                </select>
+              </label>
+              <button type="button" className={compactButton} disabled={sort === 'default'}
+                onClick={() => setAscending(value => !value)}>{ascending ? '升序' : '降序'}</button>
+              {!hasTurnover && <span className="col-span-2 text-secondary-text">该交易日暂无可用换手率</span>}
+              {!hasCap && <span className="col-span-2 text-secondary-text">该交易日暂无可用市值</span>}
+              {invalidRange && <p role="alert" className="col-span-2 text-danger">最低总市值不能高于最高总市值。</p>}
+              {invalidTurnoverRange && <p role="alert" className="col-span-2 text-danger">最低换手率不能高于最高换手率。</p>}
+            </div>
+          )}
+          {candidateTools === 'save' && (
+            <div className="grid gap-2 border-b border-border p-2">
+              <label className="grid gap-1">新建自选分组
+                <input className={`${input} min-w-0 w-full`} maxLength={50} value={groupName}
+                  placeholder={`${rules.map(rule => options?.rules[rule] ?? rule).join('+')} · ${result.as_of}`.slice(0, 50)}
+                  onChange={event => setGroupName(event.target.value)} />
+              </label>
+              <label className="grid gap-1">保存前 N 只
+                <input type="number" className={`${input} w-full`} min="1" max={maxSaveCount || 1}
+                  disabled={!maxSaveCount} value={saveCount} placeholder={String(defaultSaveCount)}
+                  onChange={event => setSaveCount(event.target.value)} />
+              </label>
+              <button type="button" className="btn-primary justify-center" disabled={savingGroup || !effectiveSaveCount || invalidRange || invalidTurnoverRange}
+                onClick={() => void saveToWatchlistGroup()}>{savingGroup ? '保存中…' : `保存 ${effectiveSaveCount} 只到自选池`}</button>
+              <span className="text-xs text-secondary-text">已有非空分组的股票不会被移动</span>
+            </div>
+          )}
+          {saveMessage && <p role="status" className="px-2 py-1 text-xs text-secondary-text">{saveMessage}</p>}
+          <ul ref={listRef} className="max-h-[70dvh] space-y-1 overflow-auto p-1">
+            {filtered.map(row => <li key={row.code}><button type="button" aria-pressed={candidate?.code === row.code}
+              onClick={() => selectCandidate(row, true)}
+              className={`w-full rounded-lg border px-2 py-2 text-left ${candidate?.code === row.code ? 'border-cyan bg-hover' : 'border-transparent hover:bg-hover'}`}>
+              <strong>{names.get(normalizeStockCode(row.code)) ?? row.code}</strong> <span className="text-xs text-secondary-text">{row.code}</span>
+              <div className="mt-1 flex items-start justify-between gap-1 text-xs">
+                <span className="text-secondary-text">{row.rules.map(rule => options?.rules[rule] ?? rule).join('、')}</span>
+                <span className="shrink-0 tabular-nums" style={{ color: priceColor(row.change) }}>{priceChange(row.change)}</span>
+              </div>
+            </button></li>)}
+          </ul>
+        </aside>
+        {candidate && <div className={`min-w-0 space-y-2 ${mobilePreview ? '' : 'hidden lg:block'}`}>
+          <div className="sticky top-16 z-20 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md bg-card py-1 lg:static">
+            <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto">
+              <strong>{names.get(normalizeStockCode(candidate.code)) ?? candidate.code}</strong>
+              <span className="text-secondary-text">{candidate.code}</span>
+              <span className="tabular-nums">{formatClosePrice(candidate.close)}</span>
+              <span className="tabular-nums" style={{ color: priceColor(candidate.change) }}>{priceChange(candidate.change)}</span>
+            </div>
+            <button type="button" className={`${compactButton} text-cyan lg:hidden`} onClick={returnToCandidates}>返回名单</button>
+            <button type="button" className={compactButton} disabled={selectedIndex === 0} onClick={() => selectCandidate(filtered[selectedIndex - 1])}>上一只</button>
+            <span className="tabular-nums text-secondary-text">{selectedIndex + 1} / {filtered.length}</span>
+            <button type="button" className={compactButton} disabled={selectedIndex === filtered.length - 1} onClick={() => selectCandidate(filtered[selectedIndex + 1])}>下一只</button>
+            <button type="button" className={`${compactButton} ml-auto text-cyan`} disabled={adding || candidateSaved}
+              onClick={() => void addCandidate(candidate.code)}>{candidateSaved ? '已在自选' : adding ? '加入中…' : '加入自选'}</button>
+          </div>
+          {addError && <p role="alert" className="text-danger">{addError}</p>}
+          <RuleCandidatePreview code={candidate.code} date={result.as_of} hits={candidate.rules.map(rule => options?.rules[rule] ?? rule)} />
+        </div>}
+        {!candidate && <p className="p-4 text-secondary-text">没有符合当前过滤条件的证券。</p>}
       </div>}
-      {invalidRange && <p role="alert" className="p-3 text-danger">最低总市值不能高于最高总市值。</p>}
-      {invalidTurnoverRange && <p role="alert" className="p-3 text-danger">最低换手率不能高于最高换手率。</p>}
-      {filtered.length ? <div className="overflow-x-auto">
+      {filtered.length ? <details className="border-t border-border"><summary className="cursor-pointer p-3">查看完整结果表</summary><div className="overflow-x-auto">
         <table className="w-full text-left">
           <thead className="text-secondary-text"><tr>
             {['股票', '行业', '概念板块', '收盘价', '涨跌幅', '成交额', '换手率', '总市值', '流通市值', '命中规则', '操作'].map(label => <th key={label} className="whitespace-nowrap px-3 py-2 font-medium">{label}</th>)}
@@ -378,35 +527,8 @@ export default function RuleScreeningPage() {
               to={`/diagnose?${new URLSearchParams({ code: row.code, as_of: result.as_of })}`}>去诊断</Link></td>
           </tr>)}</tbody>
         </table>
-      </div> : <p className="p-4 text-secondary-text">{rows.length ? '没有符合当前结果过滤条件的股票。' : '没有符合所选规则的股票。'}</p>}
+      </div></details> : rows.length === 0 && <p className="p-4 text-secondary-text">没有符合所选规则的证券。</p>}
     </section>}
-    <details className="rounded-xl border border-border bg-card p-3">
-      <summary className="cursor-pointer font-medium">战法筛选历史</summary>
-      {historyError && <p className="mt-2 text-danger">{historyError}</p>}
-      {!historyError && !history.length && <p className="mt-2 text-secondary-text">暂无记录。</p>}
-      {history.length > 0 && <div className="mt-2 flex flex-wrap items-center gap-3 border-b border-border pb-2">
-        <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-secondary-text">
-          <input type="checkbox" aria-label="全选历史"
-            checked={selectedRuns.length === history.length}
-            onChange={event => setSelectedRuns(event.target.checked ? history.map(row => row.run_id) : [])} />
-          全选
-        </label>
-        <button type="button" className="btn-secondary" disabled={!selectedRuns.length || deleting}
-          onClick={() => { setDeleteError(''); setDeleteConfirmOpen(true); }}>
-          {deleting ? '删除中…' : `删除选中（${selectedRuns.length}）`}
-        </button>
-        <span className="text-xs text-secondary-text">勾选后删除，不可恢复</span>
-      </div>}
-      {deleteError && <p role="alert" className="mt-2 text-danger">{deleteError}</p>}
-      <ul className="mt-2 space-y-1">{history.map(row => <li key={row.run_id} className="flex items-center gap-2">
-        <input type="checkbox" aria-label={`选择 ${row.created_at?.replace('T', ' ').slice(0, 16) ?? row.run_id}`}
-          checked={selectedRuns.includes(row.run_id)}
-          onChange={event => setSelectedRuns(items => event.target.checked ? [...items, row.run_id] : items.filter(item => item !== row.run_id))} />
-        <button className="text-cyan underline disabled:opacity-50" disabled={busy} onClick={() => void openHistory(row.run_id)}>
-          {row.created_at?.replace('T', ' ').slice(0, 16)} · 命中 {row.candidate_count} 只
-        </button>
-      </li>)}</ul>
-    </details>
     <ConfirmDialog
       isOpen={deleteConfirmOpen}
       title="删除筛选历史"

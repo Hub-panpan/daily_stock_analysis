@@ -27,6 +27,7 @@ RULE_NAMES = {
     "b1_loose": "规则B1宽松版",
     "b1_weekly": "周线B1",
     "b2": "规则B2",
+    "b3": "规则B3",
     "red_brick": "形态红砖",
     "single_needle": "单针",
 }

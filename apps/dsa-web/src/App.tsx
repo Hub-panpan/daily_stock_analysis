@@ -90,9 +90,23 @@ const AppContent: React.FC = () => {
   );
 };
 
+function EmbeddedSite({ url, title }: { url: string; title: string }) {
+  return (
+    <div className="flex h-[calc(100dvh-5rem)] min-h-0 w-full flex-col gap-2 lg:h-[calc(100dvh-2rem)]">
+      <a href={url} target="_blank" rel="noopener noreferrer" className="self-end text-sm text-primary hover:underline">
+        新标签页打开
+      </a>
+      <iframe src={url} title={title} className="min-h-0 w-full flex-1 rounded-lg border border-subtle" />
+    </div>
+  );
+}
+
 const routeChildren = [
   { path: '/', element: <HomePage /> },
+  { path: '/jzzglod', element: <EmbeddedSite url="https://www.jzzglod.site/" title="李大霄投资" /> },
+  { path: '/etf-monitor', element: <EmbeddedSite url="https://www.jzzglod.site/etf-whale.html" title="ETF监控" /> },
   { path: '/daily-review', element: <DailyReviewPage /> },
+  { path: '/daily-review/local', element: <DailyReviewPage localOnly /> },
   { path: '/watchlist', element: <WatchlistPage key="watchlist" /> },
   { path: '/diagnose', element: <WatchlistPage key="diagnosis" diagnosis /> },
   { path: '/indices', element: <IndexBoardPage /> },

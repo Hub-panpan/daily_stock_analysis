@@ -8,19 +8,47 @@ import { extremaOverlay, gapOverlay, priceGap } from './priceAnnotations';
 import { regimeBackground } from './RegimeBackground';
 import { movingAverage, macd, kdj } from './indicators';
 
-export type ChartSignal = { date: string; label: string; detail: string; color?: string; placement?: 'above' | 'below' };
+export type ChartSignal = { date: string; label: string; detail: string; color?: string; shape?: 'circle'; placement?: 'above' | 'below' };
 
 export type ChartLevel = { price: number; color: string; title: string };
 export type ChartOverlay = { title: string; color: string; points: readonly { date: string; value: number | null | undefined }[] };
 type ReportChartOptions = { levels: ChartLevel[]; overlays: ChartOverlay[]; rsi?: ChartOverlay; locale: string; pricePrecision: number };
-type Props = { report?: ReportChartOptions; changeLabel?: string; showExtrema?: boolean; showGaps?: boolean; signals?: readonly ChartSignal[]; initialWindowMonths?: number; rightOffset?: number; showCrossovers?: boolean; levels?: { target: number | null; stop: number | null }; bars: IndexBar[]; ma: boolean | readonly number[]; subs: SubIndicator[]; unit: string; indicators: SeriesIndicator[]; trend: boolean | 'white' | 'yellow'; regimes: boolean; brickVersion: 'original' | 'optimized'; focusSignal?: {date: string; label: string} | null; amvBars?: readonly IndexBar[] };
+type Props = { fitDesktopViewport?: boolean; report?: ReportChartOptions; changeLabel?: string; showExtrema?: boolean; showGaps?: boolean; signals?: readonly ChartSignal[]; initialWindowMonths?: number; rightOffset?: number; showCrossovers?: boolean; levels?: { target: number | null; stop: number | null }; bars: IndexBar[]; ma: boolean | readonly number[]; subs: SubIndicator[]; unit: string; indicators: SeriesIndicator[]; trend: boolean | 'white' | 'yellow'; regimes: boolean; brickVersion: 'original' | 'optimized'; focusSignal?: {date: string; label: string} | null; amvBars?: readonly IndexBar[] };
 const maStyles = [[5, '#d99b23'], [10, '#7c83f5'], [20, '#2b9ec4'], [60, '#cf6eaf']] as const;
 const up = '#ef4444'; const down = '#16a085';
-export default function IndexChart({ bars, ma, subs, unit, indicators, trend, regimes, brickVersion, focusSignal, levels, showCrossovers, initialWindowMonths, rightOffset = 5, signals, showExtrema, showGaps, changeLabel, amvBars, report }: Props) {
+export default function IndexChart({ bars, ma, subs, unit, indicators, trend, regimes, brickVersion, focusSignal, levels, showCrossovers, initialWindowMonths, rightOffset = 5, signals, showExtrema, showGaps, changeLabel, amvBars, report, fitDesktopViewport }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const { resolvedTheme } = useTheme();
   const [hover, setHover] = useState<IndexBar | null>(null);
   const selected = hover && bars.includes(hover) ? hover : (focusSignal ? bars.find(bar => bar.date === focusSignal.date) : null) ?? bars.at(-1);
+  useEffect(() => {
+    const chart = container.current;
+    const section = chart?.parentElement;
+    if (!fitDesktopViewport || !chart || !section) return;
+
+    const resizeToViewport = () => {
+      let footerHeight = 0;
+      for (let sibling = chart.nextElementSibling; sibling; sibling = sibling.nextElementSibling) {
+        footerHeight += sibling.getBoundingClientRect().height;
+      }
+      const available = Math.floor(window.innerHeight - chart.getBoundingClientRect().top - footerHeight - 12);
+      chart.style.setProperty('--viewport-chart-height', `${available}px`);
+    };
+    resizeToViewport();
+    window.addEventListener('resize', resizeToViewport);
+    document.addEventListener('fullscreenchange', resizeToViewport);
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(resizeToViewport);
+    for (const child of section.children) {
+      if (child !== chart) observer?.observe(child);
+    }
+    return () => {
+      window.removeEventListener('resize', resizeToViewport);
+      document.removeEventListener('fullscreenchange', resizeToViewport);
+      observer?.disconnect();
+      chart.style.removeProperty('--viewport-chart-height');
+    };
+  }, [fitDesktopViewport, subs.length]);
+
   useEffect(() => {
     if (!container.current || !bars.length) return;
     const dark = resolvedTheme === 'dark';
@@ -138,7 +166,7 @@ export default function IndexChart({ bars, ma, subs, unit, indicators, trend, re
       time: signal.date as Time,
       position: signal.placement === 'above' ? 'aboveBar' : 'belowBar',
       color: signal.color ?? (signal.placement === 'above' ? '#d97706' : '#2563eb'),
-      shape: signal.placement === 'above' ? 'arrowDown' : 'arrowUp',
+      shape: signal.shape ?? (signal.placement === 'above' ? 'arrowDown' : 'arrowUp'),
       text: signal.label,
     }));
     if (showCrossovers) {
@@ -216,6 +244,6 @@ export default function IndexChart({ bars, ma, subs, unit, indicators, trend, re
         )}
       </span>}
     </div>
-    <div ref={container} className={report ? "h-[min(75vh,680px)] min-h-[420px] w-full" : "h-[90vh] min-h-[720px] w-full"} data-testid="index-chart" />
+    <div ref={container} className={report ? "h-[min(75vh,680px)] min-h-[420px] w-full" : fitDesktopViewport ? "h-[90vh] min-h-[720px] w-full xl:h-[var(--viewport-chart-height,90vh)] xl:min-h-[480px]" : "h-[90vh] min-h-[720px] w-full"} data-testid="index-chart" />
   </>;
 }

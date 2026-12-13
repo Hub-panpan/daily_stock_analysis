@@ -129,6 +129,7 @@ def daily_review_data(session: Session = Depends(get_db)) -> dict:
         "trade_date": day,
         "completed_session": end,
         "vibe_enabled": vibe_daily_review.is_configured(),
+        "vibe_page_url": vibe_daily_review.local_page_url(),
         "breadth": {
             "up": sum(v > 0 for v in changes),
             "down": sum(v < 0 for v in changes),

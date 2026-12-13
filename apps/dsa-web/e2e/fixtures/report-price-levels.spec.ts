@@ -4,7 +4,7 @@ test('saved report fetches price levels on demand and recovers from empty and fa
   const report = {
     id: 1, stock_code: 'EXAMPLE', stock_name: 'Example', query_id: 'example',
     report_type: 'detailed', report_language: 'en', created_at: '2026-11-20T10:00:00Z',
-    current_price: 179,
+    current_price: 219,
   };
   const bars = Array.from({ length: 80 }, (_, i) => ({
     date: new Date(Date.UTC(2026, 7, 3 + Math.floor(i / 5) * 7 + i % 5)).toISOString().slice(0, 10),
@@ -57,7 +57,7 @@ test('saved report fetches price levels on demand and recovers from empty and fa
   expect(historyRequests).toBe(0);
   const request = page.waitForRequest('**/api/v1/stocks/EXAMPLE/history?*');
   await toggle.click();
-  expect(Object.fromEntries(new URL((await request).url()).searchParams)).toEqual({ period: 'daily', days: '60', as_of: '2026-11-20' });
+  expect(Object.fromEntries(new URL((await request).url()).searchParams)).toEqual({ period: 'daily', days: '180', as_of: '2026-11-20' });
 
   await expect(page.getByText('No daily K-line history available for price overlay.')).toBeVisible();
   const retry = page.getByRole('button', { name: 'Retry', exact: true });
@@ -66,7 +66,7 @@ test('saved report fetches price levels on demand and recovers from empty and fa
   await retry.click();
 
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  await expect(card.getByText('179.00', { exact: true })).toBeVisible();
+  await expect(card.getByText('219.00', { exact: true })).toBeVisible();
   await expect(card.getByText('(60D)', { exact: false })).toBeVisible();
   for (const label of ['MA5', 'MA20', 'Ideal Buy:', 'Secondary Buy:', 'Stop Loss:', 'Target:']) {
     await expect(card.getByText(label, { exact: true })).toBeVisible();

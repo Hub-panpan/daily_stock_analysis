@@ -13,7 +13,7 @@ def is_configured() -> bool:
     return bool(os.getenv("VIBE_REVIEW_ORIGIN", "").strip())
 
 
-def review_data(section: str, *, refresh: bool, live: bool, trade_date: date | None) -> dict:
+def _local_origin() -> str:
     origin = os.getenv("VIBE_REVIEW_ORIGIN", "").strip().rstrip("/")
     url = urlsplit(origin)
     if not origin:
@@ -22,6 +22,18 @@ def review_data(section: str, *, refresh: bool, live: bool, trade_date: date | N
             or url.username or url.password or url.path or url.query or url.fragment):
         raise ValueError("VIBE_REVIEW_ORIGIN must be an HTTP loopback origin")
 
+    return origin
+
+
+def local_page_url() -> str | None:
+    try:
+        return f"{_local_origin()}/daily-review"
+    except ValueError:
+        return None
+
+
+def review_data(section: str, *, refresh: bool, live: bool, trade_date: date | None) -> dict:
+    origin = _local_origin()
     with requests.Session() as client:
         # Keep loopback requests local and never follow an upstream redirect.
         client.trust_env = False

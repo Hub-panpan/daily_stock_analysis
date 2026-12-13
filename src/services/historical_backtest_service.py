@@ -18,7 +18,7 @@ from src.services.watchlist_observation_service import WatchlistObservationServi
 
 from src.storage import StockDaily
 
-PENDING_RULES = {"macd_bottom": "MACD底部共振", "violent_k": "底部暴力K", "b3": "B3", "tepu": "Tepu"}
+PENDING_RULES = {"macd_bottom": "MACD底部共振", "violent_k": "底部暴力K", "tepu": "Tepu"}
 LINES = {"white", "yellow", "ma10", "ma20", "ma60"}
 INDICATORS = {
     "close": "收盘价", "open": "开盘价", "white": "白线", "yellow": "黄线",

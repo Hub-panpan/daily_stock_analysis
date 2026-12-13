@@ -78,6 +78,7 @@ class WatchlistObservationService:
             performance = (last.close / ref - 1) * 100
         return {
             "code": code, "name": get_index_stock_name(code), "group": obs.group_name if obs else "", "note": obs.note if obs else "",
+            "added_date": obs.added_at.date() if obs and obs.added_at else None,
             "reference_price": ref, "reference_date": reference_date,
             "days": (target - obs.added_at.date()).days + 1 if obs and obs.added_at else None,
             "date": last.date if last else None, "close": last.close if last else None,

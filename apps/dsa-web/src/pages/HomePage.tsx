@@ -41,6 +41,7 @@ import type { SetupStatusResponse } from '../types/systemConfig';
 import { localizeSetupStatus } from '../utils/systemConfigI18n';
 import { getSampleAnalysisReport } from '../data/sampleReport';
 import { normalizeReportLanguage } from '../utils/reportLanguage';
+import { localizeMarketReviewStageMessage } from '../utils/marketReviewStageMessage';
 import type {
   AnalyzeAsyncResponse,
   HistoryItem,
@@ -261,6 +262,12 @@ const HomePage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { language: uiLanguage, t } = useUiLanguage();
+  const uiLanguageRef = useRef(uiLanguage);
+  const translateRef = useRef(t);
+  // Keep asynchronous market-review callbacks aligned with the latest render.
+  // Updating during render avoids a language-switch race before an effect runs.
+  uiLanguageRef.current = uiLanguage;
+  translateRef.current = t;
   const {
     index: stockIndexItems,
     fallback: isStockIndexFallback,
@@ -331,6 +338,10 @@ const HomePage: React.FC = () => {
   const [strategyInitialFocus, setStrategyInitialFocus] = useState<'selected' | 'first' | 'last' | null>(null);
   const duplicateBannerTimer = useRef<number | null>(null);
   const marketReviewPollTimer = useRef<number | null>(null);
+  const marketReviewPollSessionRef = useRef(0);
+  const marketReviewPollSeqRef = useRef(0);
+  const marketReviewAppliedSeqRef = useRef(0);
+  const marketReviewMaxProgressRef = useRef<number | null>(null);
   const historyLoadStartedRef = useRef(false);
   const stockBarLoadStartedRef = useRef(false);
   const lastHandledNavigationKeyRef = useRef<string | null>(null);
@@ -342,6 +353,8 @@ const HomePage: React.FC = () => {
   const strategyButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const stopMarketReviewPolling = useCallback(() => {
+    marketReviewPollSessionRef.current += 1;
+    marketReviewMaxProgressRef.current = null;
     if (marketReviewPollTimer.current !== null) {
       window.clearInterval(marketReviewPollTimer.current);
       marketReviewPollTimer.current = null;
@@ -1134,41 +1147,107 @@ const HomePage: React.FC = () => {
   const pollMarketReviewStatus = useCallback(
     async (taskId: string) => {
       stopMarketReviewPolling();
+      const pollSessionId = marketReviewPollSessionRef.current;
+      marketReviewPollSeqRef.current = 0;
+      marketReviewAppliedSeqRef.current = 0;
+      marketReviewMaxProgressRef.current = null;
 
       const maxAttempts = 120;
       const intervalMs = 2000;
       let attempts = 0;
+      let inFlightRequests = 0;
+      let attemptLimitReached = false;
+
+      const isActivePollSession = () => pollSessionId === marketReviewPollSessionRef.current;
 
       const poll = async (): Promise<boolean> => {
+        if (!isActivePollSession()) {
+          return false;
+        }
+
         if (attempts >= maxAttempts) {
+          attemptLimitReached = true;
+          if (inFlightRequests > 0) {
+            return true;
+          }
           stopMarketReviewPolling();
           setMarketReviewReport(null);
           setMarketReviewPayload(null);
           setMarketReviewNotice({
             variant: 'danger',
-            title: t('home.marketReviewTimeout'),
-            message: t('home.marketReviewTimeoutMessage'),
+            title: translateRef.current('home.marketReviewTimeout'),
+            message: translateRef.current('home.marketReviewTimeoutMessage'),
           });
           scrollMarketReviewFeedbackIntoView();
           return false;
         }
 
         attempts += 1;
-
+        inFlightRequests += 1;
+        const pollSeq = ++marketReviewPollSeqRef.current;
         try {
           const status = await analysisApi.getStatus(taskId);
+          inFlightRequests -= 1;
+          if (!isActivePollSession()) {
+            return false;
+          }
+          const translate = translateRef.current;
+
           if (status.status === 'pending' || status.status === 'processing') {
+            const responseProgress = typeof status.progress === 'number' && Number.isFinite(status.progress)
+              ? status.progress
+              : null;
+            const maxProgress = marketReviewMaxProgressRef.current;
+            if (
+              pollSeq < marketReviewAppliedSeqRef.current
+              || (responseProgress !== null && maxProgress !== null && responseProgress < maxProgress)
+            ) {
+              return true;
+            }
+
+            marketReviewAppliedSeqRef.current = pollSeq;
+            if (responseProgress !== null) {
+              marketReviewMaxProgressRef.current = maxProgress === null
+                ? responseProgress
+                : Math.max(maxProgress, responseProgress);
+            }
+
             setMarketReviewReport(null);
             setMarketReviewPayload(null);
-            const progress = typeof status.progress === 'number'
-              ? `${status.progress}%`
-              : t('home.progressActive');
+            const progress = responseProgress !== null
+              ? `${responseProgress}%`
+              : translate('home.progressActive');
+            const stageMessage = localizeMarketReviewStageMessage(
+              status.message,
+              uiLanguageRef.current,
+            );
+            let noticeMessage: string;
+            if (status.region && stageMessage) {
+              noticeMessage = translate('home.taskStatusWithRegionAndMessage', {
+                status: status.status,
+                progress,
+                message: stageMessage,
+                region: status.region,
+              });
+            } else if (status.region) {
+              noticeMessage = translate('home.taskStatusWithRegion', {
+                status: status.status,
+                progress,
+                region: status.region,
+              });
+            } else if (stageMessage) {
+              noticeMessage = translate('home.taskStatusWithMessage', {
+                status: status.status,
+                progress,
+                message: stageMessage,
+              });
+            } else {
+              noticeMessage = translate('home.taskStatus', { status: status.status, progress });
+            }
             setMarketReviewNotice({
               variant: 'warning',
-              title: t('home.marketReviewInProgress'),
-              message: status.region
-                ? t('home.taskStatusWithRegion', { status: status.status, progress, region: status.region })
-                : t('home.taskStatus', { status: status.status, progress }),
+              title: translate('home.marketReviewInProgress'),
+              message: noticeMessage,
             });
             return true;
           }
@@ -1182,8 +1261,8 @@ const HomePage: React.FC = () => {
             setMarketReviewPayload(status.marketReviewPayload ?? null);
             setMarketReviewNotice({
               variant: 'success',
-              title: t('home.marketReviewCompleted'),
-              message: marketReviewText ? t('home.marketReviewCompletedWithReport') : t('home.marketReviewCompletedWithoutReport'),
+              title: translate('home.marketReviewCompleted'),
+              message: marketReviewText ? translate('home.marketReviewCompletedWithReport') : translate('home.marketReviewCompletedWithoutReport'),
             });
             setMarketReviewError(null);
             await refreshMarketReviewHistory(true);
@@ -1201,7 +1280,7 @@ const HomePage: React.FC = () => {
                   status: 500,
                   data: {
                     error: 'market_review_failed',
-                    message: status.error || t('home.marketReviewFailed'),
+                    message: status.error || translate('home.marketReviewFailed'),
                   },
                 },
               }),
@@ -1216,14 +1295,18 @@ const HomePage: React.FC = () => {
           setMarketReviewPayload(null);
           setMarketReviewNotice({
             variant: 'danger',
-            title: t('home.marketReviewUnknownStatus'),
-            message: t('home.unknownTaskStatus', { status: status.status }),
+            title: translate('home.marketReviewUnknownStatus'),
+            message: translate('home.unknownTaskStatus', { status: status.status }),
           });
           scrollMarketReviewFeedbackIntoView();
           return false;
         } catch (err: unknown) {
+          inFlightRequests -= 1;
+          if (!isActivePollSession()) {
+            return false;
+          }
           const parsed = getParsedApiError(err);
-          if (attempts >= maxAttempts) {
+          if (attemptLimitReached && inFlightRequests === 0) {
             stopMarketReviewPolling();
             setMarketReviewReport(null);
             setMarketReviewPayload(null);
@@ -1234,42 +1317,47 @@ const HomePage: React.FC = () => {
           }
           return true;
         }
-
-        return true;
       };
 
       if (await poll()) {
+        if (!isActivePollSession()) {
+          return;
+        }
         marketReviewPollTimer.current = window.setInterval(() => {
+          if (!isActivePollSession()) {
+            return;
+          }
           void poll().then((shouldContinue) => {
-            if (!shouldContinue) {
+            if (!shouldContinue && isActivePollSession()) {
               stopMarketReviewPolling();
             }
           });
         }, intervalMs);
       }
     },
-    [refreshMarketReviewHistory, scrollMarketReviewFeedbackIntoView, stopMarketReviewPolling, t],
+    [refreshMarketReviewHistory, scrollMarketReviewFeedbackIntoView, stopMarketReviewPolling],
   );
 
   const handleTriggerMarketReview = useCallback(async () => {
     cancelPendingDeepLink();
     setSamplePreviewOpen(false);
     setIsSubmittingMarketReview(true);
-    setMarketReviewNotice(null);
     setMarketReviewError(null);
-    setMarketReviewReport(null);
-    setMarketReviewPayload(null);
     scrollMarketReviewFeedbackIntoView();
     try {
       const result = await analysisApi.triggerMarketReview({
         sendNotification: notify,
         regions: marketReviewRegionOverride,
       });
+      stopMarketReviewPolling();
+      setMarketReviewNotice(null);
+      setMarketReviewReport(null);
+      setMarketReviewPayload(null);
       setMarketReviewNotice({
         variant: 'success',
-        title: t('home.marketReviewSubmitted'),
-        message: t('home.marketReviewSubmittedWithRegion', {
-          message: result.message,
+        title: translateRef.current('home.marketReviewSubmitted'),
+        message: translateRef.current('home.marketReviewSubmittedWithRegion', {
+          message: localizeMarketReviewStageMessage(result.message, uiLanguageRef.current),
           region: result.region,
         }),
       });
@@ -1280,12 +1368,19 @@ const HomePage: React.FC = () => {
       }
     } catch (err: unknown) {
       setMarketReviewError(getParsedApiError(err));
-      setMarketReviewNotice(null);
       scrollMarketReviewFeedbackIntoView();
     } finally {
       setIsSubmittingMarketReview(false);
     }
-  }, [cancelPendingDeepLink, marketReviewRegionOverride, notify, pollMarketReviewStatus, scrollMarketReviewFeedbackIntoView, t]);
+  }, [
+    cancelPendingDeepLink,
+    marketReviewRegionOverride,
+    notify,
+    pollMarketReviewStatus,
+    scrollMarketReviewFeedbackIntoView,
+    stopMarketReviewPolling,
+    t,
+  ]);
 
   const todayDateKey = getTodayInShanghai();
   useEffect(() => {

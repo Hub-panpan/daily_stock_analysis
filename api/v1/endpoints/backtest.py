@@ -38,7 +38,7 @@ BacktestAnalysisPhaseQuery = Literal["premarket", "intraday", "postmarket", "unk
 
 class RuleBacktestRequest(BaseModel):
     code: str = Field(min_length=1, max_length=24)
-    rule: Literal["b1", "b1_loose", "b1_weekly", "b2", "red_brick", "single_needle"]
+    rule: Literal["b1", "b1_loose", "b1_weekly", "b2", "b3", "red_brick", "single_needle"]
     start: date
     end: date
     hold_days: int = Field(default=5, ge=1, le=60)

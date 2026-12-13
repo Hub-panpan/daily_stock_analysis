@@ -297,6 +297,65 @@ def _b2_rule(bars, inputs, change):
     ])
 
 
+def _b3_follow_through(bars, lines, anchor_index):
+    latest = bars[-1]
+    previous = bars[-2]
+    anchor = bars[anchor_index]
+    midpoint = (anchor["open"] + anchor["close"]) / 2
+    line = lines[-1] if lines else {}
+    return [
+        _factor("B2 后最低价守住实体中点", min(bar["low"] for bar in bars[anchor_index + 1:]), ">=", midpoint),
+        _factor("当日阳线", latest["close"], ">", latest["open"]),
+        _factor("收盘高于前一日", latest["close"], ">", previous["close"]),
+        _factor("收盘高于 B2 收盘", latest["close"], ">", anchor["close"]),
+        _factor("白线 > 黄线", line.get("white"), ">", line.get("yellow")),
+    ]
+
+
+def _b3_rule(bars, lines):
+    name = "规则B3"
+    anchor_factor = _factor("前 1–2 根日 K 内的阳线 B2", operator=">=", threshold=1)
+    uncertain = len(bars) < 3
+    for index in range(len(bars) - 2, max(-1, len(bars) - 4), -1):
+        bar = bars[index]
+        change = bar.get("change_pct")
+        if bar["close"] <= bar["open"] or (change is not None and change <= 4):
+            continue
+        history = bars[:index + 1]
+        indicators = lines[:index + 1]
+        b2 = _b2_rule(history, _b1_inputs(history, indicators), change)
+        if b2["status"] == "matched":
+            anchor_factor = {
+                **_factor(anchor_factor["name"], 1, ">=", 1),
+                "evidence": f'B2 {bar["date"]} · 收盘 {bar["close"]:.3f}',
+            }
+            factors = _b3_follow_through(bars, lines, index)
+            already_matched = index == len(bars) - 3 and all(
+                factor["status"] == "passed"
+                for factor in _b3_follow_through(bars[:-1], lines[:-1], index)
+            )
+            first = _factor("同一 B2 首次接力", int(not already_matched), ">=", 1)
+            b1_dates = []
+            for end in range(max(1, index - 2), index + 1):
+                earlier = bars[:end]
+                b1 = _b1(_b1_inputs(earlier, lines[:end]), _b1_volume_factor(earlier), "规则B1", 13)
+                if b1["status"] == "matched":
+                    b1_dates.append(earlier[-1]["date"])
+            reference = {
+                **_factor("B2 前 3 根日 K 的标准 B1（参考）", disabled=True),
+                "evidence": " / ".join(b1_dates) or "未检出标准 B1",
+            }
+            signal = {
+                **_factor("B3 候选日与最低价（参考）", disabled=True),
+                "evidence": f'{bars[-1]["date"]} · 最低 {bars[-1]["low"]:.3f}',
+            }
+            return _rule(name, [anchor_factor, *factors, first, reference, signal])
+        uncertain |= b2["status"] == "insufficient"
+    if not uncertain:
+        anchor_factor = _factor(anchor_factor["name"], 0, ">=", 1)
+    return _rule(name, [anchor_factor])
+
+
 def _daily_signal_rules(bars, lines, change):
     inputs = _b1_inputs(bars, lines)
     volume_factor = _b1_volume_factor(bars)
@@ -304,7 +363,7 @@ def _daily_signal_rules(bars, lines, change):
         "规则B1": _b1(inputs, volume_factor, "规则B1", 13),
         "规则B1宽松版": _b1(inputs, volume_factor, "规则B1宽松版", 20),
         "规则B2": _b2_rule(bars, inputs, change),
-        "规则B3": _rule("规则B3", [_unknown("策略条件", "原站当前未展示逐项规则")]),
+        "规则B3": _b3_rule(bars, lines),
     }
 
 
@@ -395,6 +454,8 @@ def _weekly_b1(weekly, lines):
 
 def evaluate_historical_rule(name, bars, lines, *, j_threshold=None, volume_ratio=None, touch_lines=()):
     """Evaluate one rule on history truncated at its signal close."""
+    if name == "规则B3":
+        return _b3_rule(bars, lines)
     change = bars[-1].get("change_pct")
     if name == "形态红砖":
         return _red_brick_rule(bars, lines, change)
