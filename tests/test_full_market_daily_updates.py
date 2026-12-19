@@ -32,6 +32,9 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(daily, 'infer_market_phase', lambda market, **kw: daily.MarketPhase.POSTMARKET)
     monkeypatch.setattr(daily, '_wait_for_request_slot', lambda _: None)
     monkeypatch.setattr(daily.time, 'sleep', lambda _: None)
+    monkeypatch.setattr(daily.requests, "get", Mock(side_effect=daily.requests.ConnectionError()))
+    for name in ("_SinaDaily", "EfinanceFetcher", "BaostockFetcher", "TencentFetcher", "YfinanceFetcher"):
+        monkeypatch.setattr(daily, name, Mock(side_effect=RuntimeError("offline")))
     yield db, config
     DatabaseManager.reset_instance()
 
@@ -138,3 +141,151 @@ def test_watchlist_uses_real_manager_fallback_and_saves_source(env, monkeypatch)
     with db.get_session() as session:
         row = session.scalar(select(StockDaily).where(StockDaily.code == '513130'))
         assert row.data_source == 'TencentFetcher'
+
+
+def test_quality_repairs_only_missing_sessions(env, monkeypatch):
+    db, _ = env
+    gap = TODAY - timedelta(days=1)
+    db.save_daily_data(bars(TODAY - timedelta(days=2), TODAY), "159915")
+    report = daily.daily_quality(db)
+    assert report["totals"]["etf"] == 1
+    assert report["issues"][0]["missing"] == [gap]
+    frame = bars(TODAY - timedelta(days=2), gap, TODAY)
+    frame.loc[2, "close"] = 12
+    fetch = Mock(return_value=(None, frame, "fixture", None))
+    monkeypatch.setattr(daily, "_fetch_symbol", fetch)
+    assert daily.repair_daily_gaps("159915", db)["inserted"] == 1
+    assert daily.repair_daily_gaps("159915", db)["inserted"] == 0
+    fetch.assert_called_once()
+    db.save_daily_data(frame, "159915", insert_only=True)
+    with db.get_session() as session:
+        assert session.scalar(select(StockDaily.close).where(StockDaily.date == TODAY)) == 11
+
+
+def test_bulk_rejects_inconsistent_yahoo_and_preserves_history(env, monkeypatch):
+    db, _ = env
+    previous = TODAY - timedelta(days=1)
+    db.save_daily_data(bars(previous), "003816")
+    bad = bars(TODAY)
+    bad.loc[0, "open"] = 100.
+    good = bars(previous, TODAY)
+    good.loc[0, "open"] = 11.
+    yahoo = SimpleNamespace(name="Yahoo", get_daily_data=Mock(return_value=bad))
+    tencent = SimpleNamespace(name="Tencent", get_daily_data=Mock(return_value=good))
+    monkeypatch.setattr(daily, "YfinanceFetcher", lambda: yahoo)
+    monkeypatch.setattr(daily, "TencentFetcher", lambda: tencent)
+    item = daily.DailyUpdateItem("sz003816", "003816", previous, TODAY)
+    result = daily.refresh_full_market_daily(db, target=TODAY, _items=[item])
+    assert result["inserted"] == 1
+    yahoo.get_daily_data.assert_not_called()
+    with db.get_session() as session:
+        rows = session.scalars(select(StockDaily).order_by(StockDaily.date)).all()
+        assert rows[0].open == 10
+        assert rows[1].data_source == "Tencent"
+        assert rows[1].open == 10
+
+
+def test_quality_groups_exchange_aliases(env):
+    db, _ = env
+    db.save_daily_data(bars(TODAY - timedelta(days=1)), "003816")
+    db.save_daily_data(bars(TODAY), "003816.SZ")
+    report = daily.daily_quality(db)
+    assert report["totals"]["stock"] == 1
+    assert report["issues"] == []
+
+
+def test_automatic_quality_repairs_internal_gap_and_invalid_open(env, monkeypatch):
+    db, _ = env
+    first = TODAY - timedelta(days=2)
+    middle = TODAY - timedelta(days=1)
+    raw = bars(first, TODAY)
+    raw.loc[1, 'open'] = 15
+    db.save_daily_data(raw, '530000', data_source='Yahoo')
+    provider = SimpleNamespace(name='TencentFetcher', get_daily_data=Mock(return_value=bars(first, middle, TODAY)))
+    monkeypatch.setattr(daily, 'TencentFetcher', lambda: provider)
+    result = daily.ensure_full_market_daily_current(db, target=TODAY)
+    assert result['quality'] == dict(inserted=1, corrected=1, pending=0, missing=0, invalid=0, etfs=1)
+    from src.services.index_board_updates import _format_full_market_daily_message
+    assert '补齐 1 条，修复 1 条' in _format_full_market_daily_message(result)
+    assert daily.ensure_full_market_daily_current(db, target=TODAY)['status'] == 'current'
+    provider.get_daily_data.assert_called_once()
+
+
+def test_automatic_quality_leaves_conflicting_prices_pending(env, monkeypatch):
+    db, _ = env
+    raw = bars(TODAY)
+    raw.loc[0, 'high'] = 8
+    db.save_daily_data(raw, '000009')
+    conflict = bars(TODAY)
+    conflict.loc[0, 'close'] = 10
+    monkeypatch.setattr(daily, 'TencentFetcher', lambda: SimpleNamespace(
+        name='TencentFetcher', get_daily_data=Mock(return_value=conflict)))
+    result = daily.ensure_full_market_daily_current(db, target=TODAY)
+    assert result['quality']['invalid'] == 1
+    assert daily.ensure_full_market_daily_current(db, target=TODAY)['status'] == 'retry_later'
+
+
+def test_etf_without_snapshot_or_watchlist_is_refreshed(env, monkeypatch):
+    db, _ = env
+    db.save_daily_data(bars(TODAY - timedelta(days=1)), '551000')
+    provider = SimpleNamespace(name='Yahoo', get_daily_data=Mock(return_value=bars(TODAY - timedelta(days=1), TODAY)))
+    monkeypatch.setattr(daily, 'YfinanceFetcher', lambda: provider)
+    result = daily.ensure_full_market_daily_current(db, target=TODAY)
+    assert result['updated'] == 1
+    assert provider.get_daily_data.call_args.args[0] == '551000.SS'
+
+
+def test_bulk_blocks_adjustment_mismatch(env, monkeypatch):
+    db, _ = env
+    previous = TODAY - timedelta(days=1)
+    db.save_daily_data(bars(previous), '530880')
+    changed = bars(previous, TODAY)
+    changed.loc[0, 'close'] = 10
+    provider = SimpleNamespace(name='Yahoo', get_daily_data=Mock(return_value=changed))
+    monkeypatch.setattr(daily, 'YfinanceFetcher', lambda: provider)
+    result = daily.ensure_full_market_daily_current(db, target=TODAY)
+    assert result['failures'] == {'adjustment_mismatch': 1}
+    assert result['quality']['missing'] == 1
+
+
+def test_batch_sina_close_and_stale_fallback(env, monkeypatch):
+    db, _ = env
+    previous = TODAY - timedelta(days=1)
+    items = []
+    payload = ""
+    for symbol, day, stamp, prev in [
+        ("sz159915", TODAY, "15:00:00", 11), ("sh600001", previous, "15:01:00", 11),
+        ("sz000001", TODAY, "14:59:59", 11), ("sh510300", TODAY, "15:30:00", 12),
+    ]:
+        db.save_daily_data(bars(previous), symbol[2:])
+        items.append(daily.DailyUpdateItem(symbol, symbol[2:], previous, TODAY))
+        fields = ["name", "10", str(prev), "12", "13", "9", "0", "0", "200", "2300"]
+        payload += f'var hq_str_{symbol}="' + ",".join(fields + ["0"] * 20 + [str(day), stamp]) + '";'
+    get = Mock(return_value=Mock(content=payload.encode()))
+    monkeypatch.setattr(daily.requests, "get", get)
+    provider = SimpleNamespace(name="SinaDaily", get_daily_data=Mock(return_value=bars(previous, TODAY)))
+    monkeypatch.setattr(daily, "_SinaDaily", lambda: provider)
+    result = daily.refresh_full_market_daily(db, target=TODAY, _items=items)
+    assert result["inserted"] == 4 and provider.get_daily_data.call_count == 3
+    get.assert_called_once()
+    with db.get_session() as session:
+        row = session.scalar(select(StockDaily).where(StockDaily.data_source == "SinaClose"))
+        assert (row.code, row.close, row.ma5, row.volume_ratio) == ("159915", 12, 11.5, 2)
+
+
+def test_provider_order_and_repeated_shenzhen_open(env, monkeypatch):
+    previous = TODAY - timedelta(days=1)
+    calls = []
+
+    def factory(name):
+        def fetch(*args, **kwargs):
+            calls.append(name)
+            return bars(previous, TODAY) if name == "YfinanceFetcher" else None
+        return lambda: SimpleNamespace(name=name, get_daily_data=fetch)
+
+    order = ["_SinaDaily", "EfinanceFetcher", "BaostockFetcher", "TencentFetcher", "YfinanceFetcher"]
+    for name in order:
+        monkeypatch.setattr(daily, name, factory(name))
+    item = daily.DailyUpdateItem("sz000001", "000001.SZ", previous, TODAY)
+    assert daily._fetch_symbol(item, interval=.2)[3] == "unconfirmed_yahoo_open"
+    assert calls == order

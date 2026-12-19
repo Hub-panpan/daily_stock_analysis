@@ -377,8 +377,14 @@ def _build_stock_elements(s: Any, ui: Dict[str, str], *, show_stock_heading: boo
 def _build_market_review_elements(mv: Any, ui: Dict[str, str]) -> List[Dict[str, Any]]:
     elems: List[Dict[str, Any]] = []
 
-    breadth = list(getattr(mv, "breadth", ()) or ())
-    if breadth:
+    overview = getattr(mv, "overview_rows", ())
+    groups = (("市场概况" if overview else "", overview or getattr(mv, "breadth", ())),
+              (getattr(mv, "amv_heading", ""), getattr(mv, "amv_rows", ())))
+    for heading, breadth in groups:
+        if not breadth:
+            continue
+        if heading:
+            elems.append({"tag": "markdown", "content": f"**{_esc_md(heading)}**"})
         for i in range(0, len(breadth), 2):
             pair = breadth[i:i + 2]
             b_cells: List[Tuple[str, str]] = []
@@ -392,6 +398,9 @@ def _build_market_review_elements(mv: Any, ui: Dict[str, str]) -> List[Dict[str,
                 )
                 b_cells.append((f"<font color='grey'>{_esc_md(m.label)}</font>\n{val_s}", "grey"))
             elems.append(_column_set_row(b_cells))
+
+    if getattr(mv, "timing", ""):
+        elems.append({"tag": "markdown", "content": mv.timing})
 
     indices = list(getattr(mv, "indices", ()) or ())
     if indices:

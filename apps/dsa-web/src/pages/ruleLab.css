@@ -1,0 +1,60 @@
+.rule-lab {
+  container-type:inline-size;
+  --lab-blue: hsl(var(--primary));
+  --lab-line: color-mix(in srgb,currentColor 12%, transparent);
+  --lab-tint: color-mix(in srgb,var(--lab-blue) 10%, transparent);
+  font-size: 12px;
+  line-height: 1.55;
+  accent-color: var(--lab-blue);
+}
+
+.lab-top,.lab-row,.lab-dates,.lab-source,.lab-scopes {display:flex;align-items:center;gap:7px}
+.lab-top,.lab-row {flex-wrap:wrap;padding:5px 0}
+.lab-top {border-bottom:1px solid var(--lab-line);padding-bottom:10px;margin-bottom:12px}
+.rule-lab :is(input:not([type=checkbox],[type=radio]),select,button,.lab-top a) {
+  min-width:0;max-width:100%;padding:3px 7px;min-height:28px;border-radius:6px;font-size:12px;line-height:1.4;
+}
+.rule-lab :is(input[type=number],select) {border:1px solid var(--lab-line);background:var(--bg-card);border-radius:10px}
+.rule-lab input[type=number]{width:78px}
+.rule-lab :disabled {opacity:.54}
+.rule-lab button:hover:not(:disabled){background-color:var(--lab-tint)}
+.lab-top .btn-primary,.lab-scopes button[aria-pressed=true],.lab-top .btn-primary:hover:not(:disabled),.lab-scopes button[aria-pressed=true]:hover:not(:disabled) {background:var(--action-blue);color:white;font-weight:600;border:none;padding-inline:11px}
+.lab-top button[aria-pressed=true],.lab-source button[aria-pressed=true]{border:1px solid var(--lab-blue);color:var(--lab-blue);background:var(--lab-tint)}
+.lab-grid {display:grid;grid-template-columns:28.5fr 33fr 38.5fr;align-items:start}
+.lab-grid>* {min-width:0;padding:0 10px}
+.lab-grid>*+* {border-left:1px solid var(--lab-line)}
+.lab-grid>:first-child {padding-left:0}
+.lab-grid>:last-child {padding-right:0}
+.lab-grid h2 {font-size:14px;font-weight:650;background:color-mix(in srgb,currentColor 5%, transparent);padding:5px 7px;margin-bottom:5px}
+.lab-scopes {gap:0;background:color-mix(in srgb,currentColor 6%, transparent);border-radius:5px}
+.lab-scopes button,.lab-source button {flex:1;white-space:nowrap;padding-inline:1px!important;font-weight:600}
+.lab-scopes button:nth-child(3){flex:1.35}
+.lab-source,.lab-dates {margin:6px 0}
+.lab-dates input {flex:1;width:0;padding-inline:4px!important}
+.lab-rules {display:grid;grid-template-columns:1fr 1fr;gap:2px 6px;margin:2px 0 8px}
+.lab-rules label {display:flex;gap:5px;align-items:center;font-weight:600;border:1px solid transparent;border-radius:5px;padding:5px;cursor:pointer}
+.lab-rules label:has(:checked),.lab-rules label:hover {background:var(--lab-tint);border-color:color-mix(in srgb,var(--lab-blue) 35%, transparent)}
+.lab-grid input[type=checkbox],.lab-grid input[type=radio] {appearance:none;vertical-align:middle;border:1px solid var(--lab-line);background:var(--bg-card);width:16px;height:16px;flex:none;border-radius:100%;cursor:pointer}
+.lab-grid input:checked {background:var(--action-blue);border-color:transparent}
+.lab-grid input:checked::after {content:'';display:block;margin:2px 5px;width:5px;height:9px;border:solid white;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+.lab-sales fieldset {min-width:0;border:0;border-top:1px solid var(--lab-line);border-radius:0;padding:5px 0;margin:0}
+.lab-sales fieldset:first-child {border:0;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.lab-sales fieldset:first-child>button {font-size:11px;color:var(--lab-blue);border:none}
+.lab-sales fieldset>* {margin:0}
+.lab-sales legend {float:left;width:100%;padding:5px 0;font-weight:600}
+.lab-sales fieldset>div {clear:both;gap:6px;margin-bottom:3px}
+.lab-sales fieldset:last-of-type>button {width:100%;color:var(--lab-blue);border:1px dashed var(--lab-blue);margin:4px 0}
+.lab-sales fieldset:last-of-type>div:has(select) {border-left:2px solid var(--lab-blue);padding:5px 7px}
+.lab-sales .lab-row {padding:2px 0}
+.lab-grid summary {cursor:pointer;font-weight:500}
+@container(max-width:945px) {
+ .lab-grid {grid-template-columns:1fr 1fr;row-gap:14px}
+ .lab-grid>:last-child {grid-column:1/-1;border:0;padding:0}
+}
+@container(max-width:590px) {
+ .lab-grid {grid-template-columns:1fr}
+ .lab-grid>* {padding:0;border:0}
+ .lab-top h1 {width:100%}
+ .lab-top {gap:4px}
+ .lab-top button {padding-inline:5px!important}
+}

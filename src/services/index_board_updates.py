@@ -17,6 +17,13 @@ def _format_full_market_daily_message(result):
     elapsed = float(result.get("elapsed_seconds") or 0)
     minutes, seconds = divmod(int(round(elapsed)), 60)
     duration = f"{minutes} 分 {seconds} 秒" if minutes else f"{seconds} 秒"
+    quality = result.get("quality")
+    details = []
+    if quality:
+        details = [
+            f"- 近五日复查：ETF {quality['etfs']} 只，补齐 {quality['inserted']} 条，修复 {quality['corrected']} 条",
+            f"- 待核实：{quality['pending']} 只（缺日线 {quality['missing']} 条，量价异常 {quality['invalid']} 条）",
+        ]
     return "\n".join([
         "# 📊 全市场日线更新完成",
         "",
@@ -25,6 +32,7 @@ def _format_full_market_daily_message(result):
         f"- 更新成功：{int(result.get('updated') or 0)} 只",
         f"- 写入记录：{int(result.get('inserted') or 0)} 条",
         f"- 更新失败：{int(result.get('failed') or 0)} 只",
+        *details,
         f"- 耗时：{duration}",
     ])
 
@@ -132,6 +140,12 @@ class IndexBoardUpdateWorker:
             _notify_full_market_daily_completion(
                 outcomes['full_market_daily'], config=config,
             )
+            try:
+                from src.services.etf_board import auto_update
+                if outcomes["full_market_daily"].get("status") in {"current", "completed"}:
+                    auto_update()
+            except Exception:
+                logger.warning("ETF snapshots unavailable", exc_info=True)
         return outcomes
 
     def start(self):

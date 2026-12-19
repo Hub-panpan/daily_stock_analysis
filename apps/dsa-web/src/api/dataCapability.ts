@@ -56,7 +56,22 @@ function mapPriority(raw: Record<string, unknown>): DataPriorityView {
   };
 }
 
+export type DailyQuality = {
+  start: string;
+  end: string;
+  totals: { stock: number; etf: number };
+  issues: { code: string; kind: 'stock' | 'etf'; latest: string; missing: string[]; invalid: string[] }[];
+};
+
 export const dataCapabilityApi = {
+  async dailyQuality() {
+    return (await apiClient.get<DailyQuality>('/api/v1/data/daily-quality')).data;
+  },
+  async repairDaily(code: string) {
+    return (await apiClient.post<{ inserted: number; source: string | null; error?: string }>(
+      '/api/v1/data/daily-quality/' + code + '/repair',
+    )).data;
+  },
   async getOverview(): Promise<DataCapabilityOverview> {
     const response = await apiClient.get<RawOverview>('/api/v1/data/overview');
     return {

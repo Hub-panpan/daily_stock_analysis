@@ -48,7 +48,7 @@ const compactNumber = new Intl.NumberFormat('zh-CN', { notation: 'compact', maxi
 const maOptions = [10, 20, 60];
 const emptyIndicators: SeriesIndicator[] = [];
 const indicatorButton = (active: boolean) =>
-  `rounded-md border px-2 py-1 text-xs ${active ? 'border-border bg-hover text-foreground' : 'border-transparent text-secondary-text hover:bg-hover'}`;
+  `rounded-md border px-2 py-1 text-xs ${active ? 'selection-control' : 'border-transparent text-secondary-text hover:bg-hover'}`;
 const pct = (value: number | null | undefined) => value == null ? '—' : `${value > 0 ? '+' : ''}${value.toFixed(2)}%`;
 const changeColor = (value: number | null | undefined) => value == null || value === 0
   ? 'var(--text-secondary-text)'
@@ -290,7 +290,7 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
       }, '行情已更新，触达提醒已检查。')}>{busy ? '处理中…' : '更新观察池'}</button>
         </div>
         {firstSelected && <button type="button" className="text-sm text-cyan underline" onClick={() => setCode(firstSelected)}>查看选中股</button>}
-        <ul className="max-h-[calc(100dvh-20rem)] lg:max-h-[calc(100dvh-18rem)] space-y-1 overflow-auto">{visible.map(row => <li key={row.code} className={`flex items-start gap-2 rounded-lg border px-2 py-2 ${code === row.code ? 'border-cyan bg-hover' : 'border-transparent'}`}>
+        <ul className="max-h-[calc(100dvh-20rem)] lg:max-h-[calc(100dvh-18rem)] space-y-1 overflow-auto">{visible.map(row => <li key={row.code} className={`flex items-start gap-2 rounded-md border px-2 py-1.5 ${code === row.code ? 'selection-surface' : 'border-transparent'}`}>
           <input type="checkbox" aria-label={`选中 ${row.code}`} className="mt-1" checked={selected.includes(row.code)} onChange={e => setSelected(e.target.checked ? [...selected, row.code] : selected.filter(value => value !== row.code))} />
           <button className="min-w-0 flex-1 text-left" disabled={busy} onClick={() => setCode(row.code)} aria-pressed={code === row.code}>
             <span className="font-semibold">{nameOf(row.code)}</span> <span className="text-xs">{row.code}</span> {row.alerts.length > 0 && <span className="text-xs text-danger">触达</span>}
@@ -352,7 +352,7 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
             <div role="group" aria-label="K 线周期" className="inline-flex items-center gap-0.5 rounded-md border border-border p-0.5">
               {([['daily', '日K'], ['weekly', '周K'], ['monthly', '月K']] as const).map(([value, label]) =>
                 <button key={value} type="button" aria-pressed={period === value} onClick={() => setPeriod(value)}
-                  className={`whitespace-nowrap rounded px-2 py-1 focus-visible:outline focus-visible:outline-cyan ${period === value ? 'bg-hover font-semibold text-foreground' : 'text-secondary-text hover:bg-hover'}`}>
+                  className={`whitespace-nowrap rounded px-2 py-1 focus-visible:outline focus-visible:outline-cyan ${period === value ? 'selection-control font-semibold' : 'text-secondary-text hover:bg-hover'}`}>
                   {label}
                 </button>
               )}
@@ -423,7 +423,7 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
         <div role="tablist" aria-label="个股侧栏" className="flex border-b border-border px-3">
           {([['diagnosis', '战法诊断'], ['observation', '止盈止损']] as const).map(([id, label]) => (
             <button key={id} type="button" role="tab" aria-selected={rightPanel === id}
-              className={`min-h-9 whitespace-nowrap border-b-2 px-2.5 text-xs transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan ${rightPanel === id ? 'border-cyan bg-hover font-semibold text-foreground' : 'border-transparent text-secondary-text'}`}
+              className={`min-h-9 whitespace-nowrap border-b-2 px-2.5 text-xs transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan ${rightPanel === id ? 'selection-control font-semibold' : 'border-transparent text-secondary-text'}`}
               onClick={() => setRightPanel(id)}>{label}</button>
           ))}
         </div>

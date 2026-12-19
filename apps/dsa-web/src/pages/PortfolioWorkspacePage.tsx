@@ -24,10 +24,10 @@ export default function PortfolioWorkspacePage() {
   }, [hash, review]);
 
   return <>
-    <nav aria-label="持仓模式" className="flex gap-2 px-2 py-3">
+    {!review && <nav aria-label="持仓模式" className="flex gap-2 px-2 py-3">
       <Link to="/portfolio" aria-current={review ? undefined : 'page'} className={`rounded-md border px-3 py-1.5 text-sm ${review ? 'border-border' : 'border-cyan bg-hover font-semibold'}`}>持仓总览</Link>
       <Link to="/portfolio?mode=review" aria-current={review ? 'page' : undefined} className={`rounded-md border px-3 py-1.5 text-sm ${review ? 'border-cyan bg-hover font-semibold' : 'border-border'}`}>交易复盘</Link>
-    </nav>
+    </nav>}
     <Suspense fallback={<p className="px-3 text-sm">加载持仓数据…</p>}>{review ? <TradeReview /> : <Overview />}</Suspense>
   </>;
 }

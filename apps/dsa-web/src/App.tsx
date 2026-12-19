@@ -20,6 +20,7 @@ import './App.css';
 
 const DailyReviewPage = lazy(() => import("./pages/DailyReviewPage"));
 const WatchlistPage = lazy(() => import("./pages/WatchlistPage"));
+const EtfBoardPage = lazy(() => import('./pages/EtfBoardPage'));
 const IndexBoardPage = lazy(() => import('./pages/IndexBoardPage'));
 const HomePage = lazy(() => import('./pages/HomePage'));
 const BacktestPage = lazy(() => import('./pages/BacktestWorkspacePage'));
@@ -109,6 +110,7 @@ const routeChildren = [
   { path: '/daily-review/local', element: <DailyReviewPage localOnly /> },
   { path: '/watchlist', element: <WatchlistPage key="watchlist" /> },
   { path: '/diagnose', element: <WatchlistPage key="diagnosis" diagnosis /> },
+  { path: '/etf', element: <EtfBoardPage /> },
   { path: '/indices', element: <IndexBoardPage /> },
   { path: '/chat', element: <ChatPage /> },
   { path: '/portfolio', element: <PortfolioPage /> },

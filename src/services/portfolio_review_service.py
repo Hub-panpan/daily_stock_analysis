@@ -2,8 +2,10 @@
 import json
 from collections import defaultdict
 
-from sqlalchemy import select
 from datetime import timedelta
+
+from dateutil.relativedelta import relativedelta
+from sqlalchemy import select
 
 from src.core.trading_calendar import get_market_now
 from src.repositories.portfolio_repo import PortfolioRepository
@@ -39,6 +41,10 @@ class PortfolioReviewService:
                     for lot in position:
                         lot["remaining_quantity"] *= row.split_ratio
                         lot["unit_cost"] /= row.split_ratio
+                    active[key]["cost_history"][day] = (
+                        sum(lot["remaining_quantity"] * lot["unit_cost"] for lot in position)
+                        / sum(lot["remaining_quantity"] for lot in position)
+                    )
                 elif row.action_type == "cash_dividend":
                     active[key]["dividends"] += sum(lot["remaining_quantity"] for lot in position) * row.cash_dividend_per_share
                 continue
@@ -52,7 +58,7 @@ class PortfolioReviewService:
                         "_anchor": row.created_at.isoformat() if row.created_at else day.isoformat(),
                         "code": symbol, "currency": row.currency, "opened": day, "closed": None,
                         "buy_amount": 0.0, "sell_amount": 0.0, "realized": 0.0,
-                        "dividends": 0.0, "fees": 0.0, "trades": [],
+                        "dividends": 0.0, "fees": 0.0, "trades": [], "cost_history": {},
                     }
                     cycles.append(active[key])
                 cycle = active[key]
@@ -74,6 +80,7 @@ class PortfolioReviewService:
             })
             cycle["quantity"] = sum(lot["remaining_quantity"] for lot in position)
             cycle["cost"] = sum(lot["remaining_quantity"] * lot["unit_cost"] for lot in position)
+            cycle["cost_history"][day] = cycle["cost"] / cycle["quantity"] if cycle["quantity"] else None
         for key, cycle in active.items():
             cycle["quantity"] = sum(lot["remaining_quantity"] for lot in lots[key])
             cycle["cost"] = sum(lot["remaining_quantity"] * lot["unit_cost"] for lot in lots[key])
@@ -88,7 +95,7 @@ class PortfolioReviewService:
         cycles = [cycle for account in accounts if account_id in (None, account.id)
                   for cycle in self._cycles(account)]
         cycles.sort(key=lambda cycle: (cycle["opened"], cycle["id"]), reverse=True)
-        return [{key: value for key, value in row.items() if key not in {"trades", "_anchor"}} for row in cycles]
+        return [{key: value for key, value in row.items() if key not in {"trades", "_anchor", "cost_history"}} for row in cycles]
 
     def _find(self, review_id):
         from src.storage import PortfolioTrade
@@ -104,10 +111,14 @@ class PortfolioReviewService:
                         return cycle
         raise LookupError("交易轮次不存在或已因流水修正而改变")
 
-    def detail(self, review_id, period):
+    def detail(self, review_id, period, *, signals=False):
         cycle = self._find(review_id)
-        quote = self.observations.detail(cycle["code"], period,
-                                         as_of=cycle["closed"] + timedelta(days=14) if cycle["closed"] else None)
+        until = cycle["closed"] + timedelta(days=14) if cycle["closed"] else None
+        quote = self.observations.detail(cycle["code"], period, as_of=until, include_amount=True)
+        markers = []
+        if signals:
+            diagnosis = StockDiagnosisService(self.observations).detail(cycle["code"], "daily", until)
+            markers = diagnosis["signals"]["markers"]
         with self.db.get_session() as session:
             annotation = session.get(PortfolioTradeReview, review_id)
             review = json.loads(annotation.payload) if annotation is not None else {}
@@ -117,14 +128,24 @@ class PortfolioReviewService:
         cycle.pop("_anchor")
         last = quote["close"] if (not cycle["closed"] and quote["date"]
                                   and quote["date"] >= cycle["last_event"]) else None
+        chart_start = (cycle["opened"] - relativedelta(months=6)).isoformat()
         chart = [(bar, point) for bar, point in zip(quote["bars"], quote["indicators"])
-                 if (bar.get("period_end") or bar["date"]) >= (cycle["opened"] - timedelta(days=30)).isoformat()]
+                 if (bar.get("period_end") or bar["date"]) >= chart_start]
+        events = iter(sorted(cycle.pop("cost_history").items()))
+        event = next(events, None)
+        cost = None
+        for bar, _ in chart:
+            end = bar.get("period_end") or bar["date"]
+            while event and event[0].isoformat() <= end:
+                cost = event[1]
+                event = next(events, None)
+            bar["unit_cost"] = cost
         entry = StockDiagnosisService(self.observations).detail(
             cycle["code"], "daily", cycle["opened"], include_signals=False,
         )
         entry_matches = [rule["name"] for rule in entry["rules"] if rule["status"] == "matched"] \
             if entry["date"] == cycle["opened"] else []
-        return {**cycle, "period": period, "review": review, "entry_matches": entry_matches, "last_price": last, "quote_date": quote["date"],
+        return {**cycle, "markers": markers, "period": period, "review": review, "entry_matches": entry_matches, "last_price": last, "quote_date": quote["date"],
                 "unrealized": last * cycle["quantity"] - cycle["cost"] if last is not None else None,
                 "bars": [bar for bar, _ in chart], "indicators": [point for _, point in chart]}
 

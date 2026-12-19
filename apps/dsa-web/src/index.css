@@ -29,7 +29,10 @@
   --card-foreground: 228 35% 12%;
   --popover: 0 0% 100%;
   --popover-foreground: 228 35% 12%;
-  --primary: 193 100% 43%;
+  --action-blue: #2563eb;
+  --action-hover: #1d4ed8;
+  --primary: 221 83% 46%;
+  --signal-cyan: 193 100% 43%;
   --primary-foreground: 216 33% 97%;
   --secondary: 214 32% 91%;
   --secondary-foreground: 228 35% 16%;
@@ -41,7 +44,7 @@
   --destructive-foreground: 210 33% 98%;
   --border: 217 28% 84%;
   --input: 217 28% 84%;
-  --ring: 193 100% 43%;
+  --ring: var(--primary);
   --radius: 1rem;
   --elevated: 0 0% 100%;
   --hover: 214 29% 90%;
@@ -61,7 +64,7 @@
   --color-danger-alert-border: 349 82% 56%;
   --color-danger-alert-bg: 349 82% 56%;
   /* Tailwind-compatible accent colors (Light theme) */
-  --color-cyan-400: 188 78% 41%;
+  --color-cyan-400: var(--primary);
   --color-emerald-400: 152 69% 40%;
   --color-red-400: 0 90% 55%;
   --color-amber-400: 37 92% 50%;
@@ -71,7 +74,7 @@
   --danger: var(--color-danger);
 
   /* Sentiment indicator colors (Fear & Greed Index) - Adjustable via CSS */
-  --sentiment-greed: var(--color-cyan);
+  --sentiment-greed: hsl(var(--signal-cyan));
   --sentiment-neutral: var(--color-purple);
   --sentiment-fear: var(--color-danger);
 
@@ -133,7 +136,7 @@
   --nav-brand-shadow: hsl(var(--primary) / 0.2);
 
   /* Shell Sidebar Custom */
-  --shell-sidebar-border: hsl(193 100% 43% / 0.35);
+  --shell-sidebar-border: hsl(var(--border));
 
   /* Home page related (using HSL format) */
   --home-loading-ring-track: hsl(var(--primary) / 0.2);
@@ -158,29 +161,29 @@
   --home-price-up: hsl(0 88% 62%);
   --home-price-down: hsl(149 100% 42%);
   --home-strategy-buy: hsl(149 100% 42%);
-  --home-strategy-secondary: hsl(var(--primary));
+  --home-strategy-secondary: hsl(var(--signal-cyan));
   --home-strategy-stop: hsl(346 100% 63%);
   --home-strategy-take: hsl(38 100% 52%);
   --home-panel-border: hsl(218 24% 82% / 0.92);
-  --home-panel-border-hover: hsl(193 100% 43% / 0.2);
-  --home-panel-border-selected: hsl(193 100% 43% / 0.34);
-  --home-panel-gradient-start: hsl(193 100% 43% / 0.1);
+  --home-panel-border-hover: hsl(var(--primary) / 0.2);
+  --home-panel-border-selected: hsl(var(--primary) / 0.34);
+  --home-panel-gradient-start: hsl(var(--primary) / 0.1);
   --home-panel-gradient-mid: hsl(247 84% 66% / 0.08);
   --home-panel-gradient-end: hsl(218 22% 78% / 0.08);
   --home-panel-selected-shadow:
-    0 0 0 1px hsl(193 100% 43% / 0.08),
+    0 0 0 1px hsl(var(--primary) / 0.08),
     0 10px 24px hsl(220 24% 36% / 0.1);
   --home-panel-subtle-bg: hsl(214 32% 98% / 0.98);
   --home-panel-subtle-bg-hover: hsl(214 36% 96% / 0.99);
   --home-history-item-bg: hsl(0 0% 100% / 0.82);
   --home-history-item-hover-bg: hsl(214 34% 96% / 0.99);
   --home-history-item-selected-bg:
-    linear-gradient(180deg, hsl(193 100% 43% / 0.08), hsl(214 42% 96% / 0.98));
+    linear-gradient(180deg, hsl(var(--primary) / 0.08), hsl(214 42% 96% / 0.98));
   --home-divider-border: hsl(218 24% 84% / 0.9);
   --home-surface-button-bg: hsl(214 36% 97% / 0.98);
   --home-surface-button-bg-hover: hsl(214 40% 95% / 0.99);
   --home-surface-button-border: hsl(218 24% 84% / 0.94);
-  --home-surface-button-border-hover: hsl(193 100% 43% / 0.22);
+  --home-surface-button-border-hover: hsl(var(--primary) / 0.22);
   --home-state-icon-muted: hsl(var(--muted-text) / 0.85);
   --home-prose-border: hsl(var(--foreground) / 0.1);
   --home-prose-border-strong: hsl(var(--foreground) / 0.16);
@@ -188,16 +191,16 @@
   --home-prose-blockquote-bg: hsl(247 84% 66% / 0.08);
   --home-panel-shadow: 0 14px 32px hsl(220 22% 34% / 0.08), 0 4px 10px hsl(220 18% 28% / 0.04);
   --home-panel-shadow-hover: 0 18px 40px hsl(220 24% 32% / 0.12), 0 6px 16px hsl(220 20% 28% / 0.06);
-  --home-hero-border: hsl(193 100% 43% / 0.32);
-  --home-hero-gradient-start: hsl(193 100% 43% / 0.24);
+  --home-hero-border: hsl(var(--primary) / 0.32);
+  --home-hero-gradient-start: hsl(var(--primary) / 0.24);
   --home-hero-gradient-mid: hsl(247 84% 66% / 0.14);
   --home-hero-gradient-end: hsl(218 22% 82% / 0.14);
   --home-hero-shadow: 0 18px 44px hsl(220 24% 34% / 0.12), 0 8px 18px hsl(220 20% 30% / 0.06);
   --home-rail-border: hsl(218 24% 82% / 0.9);
   --home-rail-bg: linear-gradient(180deg, hsl(0 0% 100% / 0.98), hsl(214 36% 97% / 0.98));
   --home-rail-shadow: 0 14px 30px hsl(220 22% 34% / 0.09), 0 4px 10px hsl(220 18% 28% / 0.05);
-  --home-history-glow: hsl(193 100% 43% / 0.14);
-  --autocomplete-hover-bg: #04d1f6;
+  --home-history-glow: hsl(var(--primary) / 0.14);
+  --autocomplete-hover-bg: var(--action-blue);
 
   /* Shadows (using HSL format) */
   --shadow-soft-card: 0 12px 24px hsl(220 20% 34% / 0.09), 0 3px 8px hsl(220 16% 28% / 0.05);
@@ -213,18 +216,17 @@
   --settings-border-soft: hsl(218 22% 84% / 0.94);
   --settings-border-strong: hsl(218 18% 68% / 0.98);
   --settings-border-overlay: hsl(218 22% 72% / 0.92);
-  --settings-accent-shadow: hsl(190 100% 50% / 0.08);
-  --settings-primary-border: hsl(190 100% 50% / 0.26);
-  --settings-primary-gradient:
-    linear-gradient(135deg, hsl(190 100% 50% / 0.96), hsl(191 100% 40% / 0.96));
-  --settings-primary-text: hsl(205 71% 6%);
-  --settings-primary-shadow: hsl(190 100% 50% / 0.2);
-  --settings-primary-shadow-hover: hsl(190 100% 50% / 0.22);
+  --settings-accent-shadow: hsl(var(--primary) / 0.08);
+  --settings-primary-border: hsl(var(--primary) / 0.26);
+  --settings-primary-gradient: linear-gradient(110deg, var(--action-blue), var(--action-hover));
+  --settings-primary-text: white;
+  --settings-primary-shadow: hsl(var(--primary) / 0.2);
+  --settings-primary-shadow-hover: hsl(var(--primary) / 0.22);
   --settings-secondary-border: hsl(218 22% 74% / 0.96);
   --settings-secondary-bg: hsl(214 36% 95% / 0.98);
-  --settings-secondary-border-hover: hsl(190 100% 50% / 0.38);
-  --settings-secondary-bg-hover: hsl(190 100% 50% / 0.12);
-  --settings-glow-hover: hsl(190 100% 50% / 0.38);
+  --settings-secondary-border-hover: hsl(var(--primary) / 0.38);
+  --settings-secondary-bg-hover: hsl(var(--primary) / 0.12);
+  --settings-glow-hover: hsl(var(--primary) / 0.38);
   --settings-skeleton-strong: hsl(218 20% 84% / 0.92);
   --settings-skeleton-soft: hsl(218 22% 92% / 0.96);
   --input-surface-bg: var(--bg-card);
@@ -233,8 +235,7 @@
   --input-surface-border-focus: hsl(var(--primary) / 0.38);
   --input-surface-focus-ring: 0 0 0 4px hsl(var(--primary) / 0.15);
   --settings-input-rest-border: hsl(218 22% 82% / 0.72);
-  --gradient-primary:
-    linear-gradient(135deg, hsl(var(--primary)), hsl(var(--primary) / 0.74));
+  --gradient-primary: linear-gradient(110deg, var(--action-blue), var(--action-hover));
 
   /* Chat UI Tokens (Light) */
   --chat-avatar-user-bg: hsl(var(--primary) / 0.5 );
@@ -279,10 +280,10 @@
   --login-accent-glow: hsl(var(--primary) / 0.18);
   --login-brand-start: hsl(222 36% 16%);
   --login-brand-end: hsl(205 88% 48%);
-  --login-brand-button-start: hsl(194 78% 56%);
-  --login-brand-button-end: hsl(213 88% 56%);
-  --login-brand-button-start-hover: hsl(194 82% 52%);
-  --login-brand-button-end-hover: hsl(213 90% 52%);
+  --login-brand-button-start: var(--action-blue);
+  --login-brand-button-end: var(--action-blue);
+  --login-brand-button-start-hover: var(--action-hover);
+  --login-brand-button-end-hover: var(--action-hover);
   --login-button-text: hsl(210 40% 98%);
   --login-label-text: hsl(223 36% 14%);
   --login-hint-text: hsl(220 14% 34% / 0.9);
@@ -302,13 +303,14 @@
 }
 
 .dark {
-  --background: 228 35% 7%;
+  --background: 220 33% 7%;
   --foreground: 210 33% 98%;
-  --card: 230 24% 10%;
+  --card: 220 27% 11%;
   --card-foreground: 210 33% 98%;
-  --popover: 230 24% 10%;
+  --popover: 220 27% 12%;
   --popover-foreground: 210 33% 98%;
-  --primary: 190 100% 50%;
+  --primary: 213 97% 70%;
+  --signal-cyan: 190 100% 50%;
   --primary-foreground: 228 35% 8%;
   --secondary: 231 19% 15%;
   --secondary-foreground: 210 33% 94%;
@@ -318,13 +320,13 @@
   --accent-foreground: 210 33% 98%;
   --destructive: 349 100% 63%;
   --destructive-foreground: 210 33% 98%;
-  --border: 226 19% 20%;
-  --input: 226 19% 20%;
-  --ring: 190 100% 50%;
-  --elevated: 230 22% 12%;
-  --hover: 231 20% 16%;
-  --secondary-text: 228 16% 72%;
-  --muted-text: 228 10% 48%;
+  --border: 218 23% 22%;
+  --input: 218 23% 25%;
+  --ring: var(--primary);
+  --elevated: 220 26% 14%;
+  --hover: 218 29% 17%;
+  --secondary-text: 216 21% 74%;
+  --muted-text: 215 18% 63%;
 
   --color-cyan: hsl(var(--primary));
   --color-cyan-dim: hsl(var(--primary) / 0.8);
@@ -338,9 +340,9 @@
   --color-danger-alert-text: 349 100% 75%; /* Bright/light pink for dark mode */
   --color-danger-alert-border: 349 100% 63%;
   --color-danger-alert-bg: 349 100% 63%;
-  --autocomplete-hover-bg: #2dcae6;
+  --autocomplete-hover-bg: var(--action-blue);
   /* Tailwind-compatible accent colors (Dark theme) */
-  --color-cyan-400: 188 78% 41%;
+  --color-cyan-400: var(--primary);
   --color-emerald-400: 152 69% 40%;
   --color-red-400: 0 90% 55%;
   --color-amber-400: 37 92% 50%;
@@ -350,7 +352,7 @@
   --danger: var(--color-danger);
 
   /* Sentiment indicator colors (Dark theme) - Adjustable via CSS */
-  --sentiment-greed: var(--color-cyan);
+  --sentiment-greed: hsl(var(--signal-cyan));
   --sentiment-neutral: var(--color-purple);
   --sentiment-fear: var(--color-danger);
 
@@ -397,8 +399,8 @@
   --text-muted-text: hsl(var(--muted-text));
 
   /* Navigation related (Dark theme) */
-  --nav-active-bg: hsl(var(--primary) / 0.11);
-  --nav-active-border: hsl(var(--primary) / 0.3);
+  --nav-active-bg: rgb(37 99 235 / 22%);
+  --nav-active-border: rgb(59 130 246 / 38%);
   --nav-active-shadow: hsl(var(--primary) / 0.05);
   --nav-hover-bg: hsl(var(--primary) / 0.06);
   --nav-icon-active: hsl(var(--primary));
@@ -433,14 +435,14 @@
   --home-price-up: hsl(0 88% 64%);
   --home-price-down: hsl(149 100% 44%);
   --home-strategy-buy: hsl(149 100% 44%);
-  --home-strategy-secondary: hsl(var(--primary));
+  --home-strategy-secondary: hsl(var(--signal-cyan));
   --home-strategy-stop: hsl(346 100% 66%);
   --home-strategy-take: hsl(38 100% 58%);
   --home-panel-border: hsl(var(--foreground) / 0.1);
   --home-panel-border-hover: hsl(var(--primary) / 0.34);
   --home-panel-border-selected: hsl(var(--primary) / 0.46);
-  --home-panel-gradient-start: hsl(var(--primary) / 0.3);
-  --home-panel-gradient-mid: hsl(247 84% 72% / 0.24);
+  --home-panel-gradient-start: hsl(var(--primary) / 0.12);
+  --home-panel-gradient-mid: hsl(var(--primary) / 0.04);
   --home-panel-gradient-end: hsl(var(--foreground) / 0.08);
   --home-panel-selected-shadow:
     0 0 0 1px hsl(var(--primary) / 0.14),
@@ -476,18 +478,17 @@
   --settings-border-soft: hsl(0 0% 100% / 0.08);
   --settings-border-strong: hsl(0 0% 100% / 0.2);
   --settings-border-overlay: hsl(0 0% 100% / 0.45);
-  --settings-accent-shadow: hsl(190 100% 50% / 0.1);
-  --settings-primary-border: hsl(190 100% 50% / 0.26);
-  --settings-primary-gradient:
-    linear-gradient(135deg, hsl(190 100% 50% / 0.96), hsl(191 100% 40% / 0.96));
-  --settings-primary-text: hsl(205 71% 6%);
-  --settings-primary-shadow: hsl(190 100% 50% / 0.2);
-  --settings-primary-shadow-hover: hsl(190 100% 50% / 0.22);
+  --settings-accent-shadow: hsl(var(--primary) / 0.1);
+  --settings-primary-border: hsl(var(--primary) / 0.26);
+  --settings-primary-gradient: linear-gradient(110deg, var(--action-blue), var(--action-hover));
+  --settings-primary-text: white;
+  --settings-primary-shadow: hsl(var(--primary) / 0.2);
+  --settings-primary-shadow-hover: hsl(var(--primary) / 0.22);
   --settings-secondary-border: hsl(0 0% 100% / 0.08);
   --settings-secondary-bg: hsl(0 0% 100% / 0.03);
-  --settings-secondary-border-hover: hsl(190 100% 50% / 0.3);
-  --settings-secondary-bg-hover: hsl(190 100% 50% / 0.06);
-  --settings-glow-hover: hsl(190 100% 50% / 0.38);
+  --settings-secondary-border-hover: hsl(var(--primary) / 0.3);
+  --settings-secondary-bg-hover: hsl(var(--primary) / 0.06);
+  --settings-glow-hover: hsl(var(--primary) / 0.38);
   --settings-skeleton-strong: hsl(0 0% 100% / 0.1);
   --settings-skeleton-soft: hsl(0 0% 100% / 0.06);
   --input-surface-bg: var(--bg-card);
@@ -496,8 +497,7 @@
   --input-surface-border-focus: hsl(var(--primary) / 0.45);
   --input-surface-focus-ring: 0 0 0 4px hsl(var(--primary) / 0.18);
   --settings-input-rest-border: hsl(var(--border) / 0.58);
-  --gradient-primary:
-    linear-gradient(135deg, rgba(0, 212, 255, 0.96), rgba(0, 168, 204, 0.96));
+  --gradient-primary: linear-gradient(110deg, var(--action-blue), var(--action-hover));
 
   /* Chat UI Tokens (Dark) */
   --chat-avatar-user-bg: hsl(var(--primary) / 0.8);
@@ -542,10 +542,10 @@
   --login-accent-glow: hsl(var(--primary) / 0.2);
   --login-brand-start: hsl(var(--primary));
   --login-brand-end: hsl(214 100% 62%);
-  --login-brand-button-start: hsl(194 96% 45%);
-  --login-brand-button-end: hsl(214 100% 56%);
-  --login-brand-button-start-hover: hsl(194 96% 50%);
-  --login-brand-button-end-hover: hsl(214 100% 62%);
+  --login-brand-button-start: var(--action-blue);
+  --login-brand-button-end: var(--action-blue);
+  --login-brand-button-start-hover: var(--action-hover);
+  --login-brand-button-end-hover: var(--action-hover);
   --login-button-text: hsl(210 33% 98%);
   --login-label-text: hsl(0 0% 100%);
   --login-hint-text: hsl(215 20% 65%);
@@ -787,9 +787,9 @@
 }
 
 .badge-cyan {
-  background: rgba(0, 212, 255, 0.15);
+  background: rgba(37, 99, 235, 0.15);
   color: var(--color-cyan);
-  border: 1px solid rgba(0, 212, 255, 0.3);
+  border: 1px solid rgba(37, 99, 235, 0.3);
 }
 
 .badge-purple {
@@ -1724,7 +1724,7 @@ textarea {
 
 .home-rail-card {
   --terminal-card-border: var(--home-rail-border);
-  --terminal-card-gradient-start: hsl(193 100% 43% / 0.08);
+  --terminal-card-gradient-start: hsl(var(--primary) / 0.08);
   --terminal-card-gradient-mid: hsl(247 84% 66% / 0.12);
   --terminal-card-gradient-end: hsl(218 22% 80% / 0.08);
   --terminal-card-shadow: var(--home-rail-shadow);
@@ -1762,7 +1762,7 @@ textarea {
 }
 
 .home-strategy-card {
-  --home-strategy-tone: hsl(var(--primary));
+  --home-strategy-tone: hsl(var(--signal-cyan));
   background: linear-gradient(180deg, hsl(0 0% 100% / 0.94), hsl(214 36% 97% / 0.98));
 }
 
@@ -1989,8 +1989,8 @@ textarea {
   justify-content: center;
   cursor: pointer;
   gap: 0.5rem;
-  border-radius: 0.9rem;
-  padding: 0.7rem 1.1rem;
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.9rem;
   font-weight: 600;
   transition:
     transform 0.2s ease,
@@ -2001,20 +2001,13 @@ textarea {
 }
 
 .btn-primary {
-  border: 1px solid rgba(0, 212, 255, 0.26);
-  background: linear-gradient(
-    135deg,
-    rgba(0, 212, 255, 0.96),
-    rgba(0, 168, 204, 0.96)
-  );
-  color: #041118;
-  box-shadow: 0 12px 28px rgba(0, 212, 255, 0.2);
+  background: var(--action-blue);
+  border: 1px solid transparent;
+  color: white;
 }
 
-.btn-primary:hover {
-  transform: translateY(-1px);
-  filter: brightness(1.04);
-  box-shadow: 0 18px 34px rgba(0, 212, 255, 0.22);
+.btn-primary:hover:not(:disabled) {
+  background: var(--action-hover);
 }
 
 .btn-secondary {
@@ -2060,7 +2053,7 @@ textarea {
 :root:not(.dark) .portfolio-page .btn-primary:hover:not(:disabled) {
   box-shadow:
     inset 0 1px 0 hsl(0 0% 100% / 0.18),
-    0 18px 34px rgba(0, 212, 255, 0.22);
+    0 18px 34px rgba(37, 99, 235, 0.22);
 }
 
 .bg-hover {
@@ -2069,6 +2062,7 @@ textarea {
 
 .bg-primary-gradient {
   background: var(--gradient-primary);
+  color: white;
 }
 
 .text-secondary {
@@ -2151,11 +2145,11 @@ textarea {
   border-color: var(--settings-primary-border);
   background: var(--settings-primary-gradient);
   color: var(--settings-primary-text);
-  box-shadow: 0 12px 28px var(--settings-primary-shadow);
+  box-shadow: 0 2px 5px var(--settings-primary-shadow);
 }
 
 .settings-button-primary:hover {
-  box-shadow: 0 18px 34px var(--settings-primary-shadow-hover);
+  box-shadow: 0 3px 8px var(--settings-primary-shadow-hover);
 }
 
 .settings-button-secondary {
@@ -2938,4 +2932,26 @@ textarea {
 .num {
   font-variant-numeric: tabular-nums slashed-zero;
   font-feature-settings: "tnum" 1, "zero" 1;
+}
+
+@layer base {
+  input, select, textarea {
+    accent-color: var(--action-blue);
+  }
+  :where(button, a, input, select, textarea, summary):focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+  table { font-variant-numeric: tabular-nums; }
+}
+
+/* Selection remains distinct from neutral hover and market direction. */
+.selection-surface {
+  background-color: var(--nav-active-bg);
+  border-color: var(--nav-active-border);
+}
+.selection-control {
+  background-color: var(--nav-active-bg);
+  border-color: hsl(var(--primary));
+  color: hsl(var(--primary));
 }

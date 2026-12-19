@@ -1,6 +1,8 @@
+import { CashLedgerDetails } from './CashLedgerDetails';
+import './portfolio-entry.css';
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Layers3, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, ShieldCheck } from 'lucide-react';
 import { Pie, PieChart, ResponsiveContainer, Tooltip, Legend, Cell } from 'recharts';
 import { decisionSignalsApi } from '../api/decisionSignals';
 import { portfolioApi } from '../api/portfolio';
@@ -37,7 +39,6 @@ import type {
 import type {
   PortfolioAccountItem,
   PortfolioCashDirection,
-  PortfolioCashLedgerListItem,
   PortfolioCorporateActionListItem,
   PortfolioCorporateActionType,
   PortfolioCostMethod,
@@ -73,7 +74,7 @@ function getPnlToneClass(value: number | null | undefined): string {
 }
 
 type AccountOption = 'all' | number;
-type EventType = 'trade' | 'cash' | 'corporate';
+type EventType = 'trade' | 'corporate';
 
 type FlatPosition = PortfolioPositionItem & {
   accountId: number;
@@ -135,12 +136,8 @@ const PORTFOLIO_FILE_PICKER_CLASS =
   'input-surface input-focus-glow flex h-11 w-full cursor-pointer items-center justify-center rounded-xl border bg-transparent px-4 text-sm transition-all focus:outline-none disabled:cursor-not-allowed disabled:opacity-60';
 const PORTFOLIO_RISK_DASHBOARD_TEXT = {
   zh: {
-    title: '风险与暴露看板',
+    title: '持仓风险看板',
     riskFlags: '风险旗标',
-    marketExposure: '市场暴露',
-    currencyExposure: '币种暴露',
-    noExposure: '暂无暴露数据',
-    exposureUnavailable: '暴露不可用',
     concentration: '个股集中',
     sector: '行业集中',
     drawdown: '回撤',
@@ -162,12 +159,8 @@ const PORTFOLIO_RISK_DASHBOARD_TEXT = {
     snapshotUnavailableDescription: '无法确认持仓数量或估值，请刷新重试。',
   },
   en: {
-    title: 'Risk and exposure dashboard',
+    title: 'Portfolio risk dashboard',
     riskFlags: 'Risk flags',
-    marketExposure: 'Market exposure',
-    currencyExposure: 'Currency exposure',
-    noExposure: 'No exposure data',
-    exposureUnavailable: 'Exposure unavailable',
     concentration: 'Position concentration',
     sector: 'Sector concentration',
     drawdown: 'Drawdown',
@@ -209,14 +202,6 @@ type PortfolioRiskAvailability = {
   decisionSignalRisk: boolean;
 };
 
-type PortfolioExposureRow = {
-  key: string;
-  label: string;
-  value: number;
-  weightPct: number;
-  count: number;
-};
-
 function getSignalTime(item: DecisionSignalItem): number {
   return parseDecisionSignalDate(item.createdAt)?.getTime()
     ?? parseDecisionSignalDate(item.updatedAt)?.getTime()
@@ -230,10 +215,6 @@ function isNewerSignal(left: DecisionSignalItem | undefined, right: DecisionSign
 
 function formatPortfolioLimitation(limitation: string, language: PortfolioPageLanguage): string {
   return PORTFOLIO_LIMITATION_LABELS[limitation]?.[language] ?? limitation;
-}
-
-function sumPositionMarketValue(positions: PortfolioPositionItem[]): number {
-  return positions.reduce((sum, position) => sum + Number(position.marketValueBase || 0), 0);
 }
 
 function hasRiskBlockField(value: unknown, field: string): value is Record<string, unknown> {
@@ -383,78 +364,6 @@ function getPortfolioRiskAvailability(
   };
 }
 
-function buildExposureRows(
-  snapshot: PortfolioSnapshotResponse | null,
-  groupBy: 'market' | 'currency',
-): PortfolioExposureRow[] {
-  if (!snapshot) return [];
-  if (!hasFreshFxEvidence(snapshot)) return [];
-  if (!hasCompletePositionPriceCoverage(snapshot)) return [];
-  const accounts = snapshot.accounts || [];
-  const totalMarketValue = Number(snapshot.totalMarketValue || 0);
-  if (!Number.isFinite(totalMarketValue) || totalMarketValue <= 0) return [];
-  const snapshotCurrency = String(snapshot.currency || 'CNY').toUpperCase();
-  const rawPortfolioValue = accounts.reduce(
-    (sum, account) => sum + sumPositionMarketValue(account.positions || []),
-    0,
-  );
-  const valuationCurrencies = new Set<string>();
-  for (const account of accounts) {
-    for (const position of account.positions || []) {
-      const rawValue = position.marketValueBase;
-      if (typeof rawValue !== 'number' || !Number.isFinite(rawValue) || rawValue < 0) return [];
-      if (rawValue === 0) continue;
-      const valuationCurrency = String(position.valuationCurrency || account.baseCurrency || snapshotCurrency).toUpperCase();
-      valuationCurrencies.add(valuationCurrency);
-    }
-  }
-  const mixedValuationCurrencies = valuationCurrencies.size > 1;
-  const [valuationCurrency = snapshotCurrency] = Array.from(valuationCurrencies);
-  const scale = valuationCurrency === snapshotCurrency
-    ? 1
-    : rawPortfolioValue > 0
-      ? totalMarketValue / rawPortfolioValue
-      : 0;
-  if (!Number.isFinite(scale)) return [];
-
-  const groups = new Map<string, { value: number; count: number }>();
-  for (const account of accounts) {
-    let accountScale = scale;
-    if (mixedValuationCurrencies) {
-      const baseCurrency = String(account.baseCurrency).toUpperCase();
-      const rawValue = sumPositionMarketValue(account.positions || []);
-      if (rawValue === 0 && account.positions.length === 0) continue;
-      if (account.positions.some((position) => (
-        String(position.valuationCurrency || baseCurrency).toUpperCase() !== baseCurrency
-      ))) return [];
-      const convertedValue = baseCurrency === snapshotCurrency
-        ? rawValue
-        : account.totalMarketValueAggregate;
-      if (typeof convertedValue !== 'number' || !Number.isFinite(convertedValue)
-        || convertedValue < 0) return [];
-      if (rawValue === 0 && convertedValue !== 0) return [];
-      accountScale = rawValue > 0 ? convertedValue / rawValue : 0;
-    }
-    for (const position of account.positions || []) {
-      const key = String(groupBy === 'market' ? position.market : position.currency || position.valuationCurrency || 'unknown').toUpperCase();
-      const current = groups.get(key) ?? { value: 0, count: 0 };
-      current.value += Number(position.marketValueBase || 0) * accountScale;
-      current.count += 1;
-      groups.set(key, current);
-    }
-  }
-  return Array.from(groups.entries())
-    .map(([key, item]) => ({
-      key,
-      label: key,
-      value: item.value,
-      weightPct: totalMarketValue > 0 ? (item.value / totalMarketValue) * 100 : 0,
-      count: item.count,
-    }))
-    .filter((item) => item.value > 0)
-    .sort((a, b) => b.value - a.value);
-}
-
 function buildPortfolioRiskFlags(
   risk: PortfolioRiskResponse | null,
   positions: FlatPosition[],
@@ -551,44 +460,6 @@ const PortfolioRiskFlagCard: React.FC<{
   </div>
 );
 
-const PortfolioExposureList: React.FC<{
-  title: string;
-  rows: PortfolioExposureRow[];
-  currency: string;
-  emptyLabel: string;
-  positionLabel: string;
-}> = ({ title, rows, currency, emptyLabel, positionLabel }) => (
-  <div className="rounded-xl border border-border/70 bg-surface/45 p-3">
-    <h3 className="text-sm font-semibold text-foreground">{title}</h3>
-    {rows.length === 0 ? (
-      <div className="mt-3 rounded-lg border border-dashed border-border px-3 py-6 text-center text-xs text-secondary">
-        {emptyLabel}
-      </div>
-    ) : (
-      <div className="mt-3 space-y-3">
-        {rows.map((row) => (
-          <div key={row.key}>
-            <div className="flex items-center justify-between gap-3 text-xs">
-              <span className="font-mono font-semibold text-foreground">{row.label}</span>
-              <span className="text-secondary">{formatPct(row.weightPct)}</span>
-            </div>
-            <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-border/60">
-              <div
-                className="h-full rounded-full bg-cyan"
-                style={{ width: `${Math.min(100, Math.max(0, row.weightPct))}%` }}
-              />
-            </div>
-            <div className="mt-1 flex justify-between gap-2 text-[11px] text-muted-text">
-              <span>{formatMoney(row.value, currency)}</span>
-              <span>{positionLabel} {row.count}</span>
-            </div>
-          </div>
-        ))}
-      </div>
-    )}
-  </div>
-);
-
 const DECISION_SIGNAL_MARKETS = new Set<DecisionSignalMarket>(['cn', 'hk', 'us', 'jp', 'kr', 'tw', 'au']);
 type PortfolioAccountMarket = 'cn' | 'hk' | 'us' | 'jp' | 'kr' | 'tw' | 'au';
 
@@ -649,6 +520,28 @@ async function loadPortfolioSignalLookup(lookup: PortfolioSignalLookup): Promise
   }
 }
 
+const newTradeRow = (id: number) => ({
+    id,
+    symbol: '',
+    tradeDate: getTodayIso(),
+    side: 'buy' as PortfolioSide,
+    quantity: '',
+    price: '',
+    fee: '',
+    tax: '',
+    tradeUid: '',
+    note: '',
+  });
+
+const newCashRow = (id: number) => ({
+    id,
+    eventDate: getTodayIso(),
+    direction: 'in' as PortfolioCashDirection,
+    amount: '',
+    currency: '',
+    note: '',
+  });
+
 const PortfolioPage: React.FC = () => {
   const { language, t } = useUiLanguage();
   const text = PORTFOLIO_TEXT[language];
@@ -703,14 +596,13 @@ const PortfolioPage: React.FC = () => {
   const [eventDateTo, setEventDateTo] = useState('');
   const [eventSymbol, setEventSymbol] = useState('');
   const [eventSide, setEventSide] = useState<'' | PortfolioSide>('');
-  const [eventDirection, setEventDirection] = useState<'' | PortfolioCashDirection>('');
+  const [cashRevision, refreshCash] = useState(0);
   const [eventActionType, setEventActionType] = useState<'' | PortfolioCorporateActionType>('');
   const [eventPage, setEventPage] = useState(1);
   const [eventTotal, setEventTotal] = useState(0);
   const [eventLoading, setEventLoading] = useState(false);
   const [eventsError, setEventsError] = useState<ParsedApiError | null>(null);
   const [tradeEvents, setTradeEvents] = useState<PortfolioTradeListItem[]>([]);
-  const [cashEvents, setCashEvents] = useState<PortfolioCashLedgerListItem[]>([]);
   const [corporateEvents, setCorporateEvents] = useState<PortfolioCorporateActionListItem[]>([]);
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
@@ -720,24 +612,9 @@ const PortfolioPage: React.FC = () => {
   const [cashSubmittingAccounts, setCashSubmittingAccounts] = useState<Record<number, boolean>>({});
   const [corpSubmittingAccounts, setCorpSubmittingAccounts] = useState<Record<number, boolean>>({});
 
-  const [tradeForm, setTradeForm] = useState({
-    symbol: '',
-    tradeDate: getTodayIso(),
-    side: 'buy' as PortfolioSide,
-    quantity: '',
-    price: '',
-    fee: '',
-    tax: '',
-    tradeUid: '',
-    note: '',
-  });
-  const [cashForm, setCashForm] = useState({
-    eventDate: getTodayIso(),
-    direction: 'in' as PortfolioCashDirection,
-    amount: '',
-    currency: '',
-    note: '',
-  });
+  const nextRow = useRef(1);
+  const [tradeRows, setTradeRows] = useState<ReturnType<typeof newTradeRow>[]>([]);
+  const [cashRows, setCashRows] = useState<ReturnType<typeof newCashRow>[]>([]);
   const [corpForm, setCorpForm] = useState({
     symbol: '',
     effectiveDate: getTodayIso(),
@@ -749,11 +626,13 @@ const PortfolioPage: React.FC = () => {
 
   const queryAccountId = selectedAccount === 'all' ? undefined : selectedAccount;
   const snapshotScopeKey = `${queryAccountId ?? 'all'}:${costMethod}`;
-  const eventsScopeKey = `${queryAccountId ?? 'all'}:${eventType}:${eventDateFrom}:${eventDateTo}:${eventSymbol}:${eventSide}:${eventDirection}:${eventActionType}`;
+  const eventsScopeKey = `${queryAccountId ?? 'all'}:${eventType}:${eventDateFrom}:${eventDateTo}:${eventSymbol}:${eventSide}:${eventActionType}`;
   const eventsPageScopeKey = `${eventsScopeKey}:page:${eventPage}`;
   const refreshViewKey = `${selectedAccount === 'all' ? 'all' : `account:${selectedAccount}`}:cost:${costMethod}`;
   const refreshContextRef = useRef<FxRefreshContext>({ viewKey: refreshViewKey, requestId: 0 });
   const mountedRef = useRef(true);
+  const [accountsReady, setAccountsReady] = useState(false);
+  const accountViewInitialized = useRef(false);
   const accountsRequestRef = useRef(0);
   const accountsCommittedSeqRef = useRef(0);
   const brokersRequestRef = useRef(0);
@@ -775,8 +654,6 @@ const PortfolioPage: React.FC = () => {
   const tradeSubmitInFlightRef = useRef<Set<number>>(new Set());
   const cashSubmitInFlightRef = useRef<Set<number>>(new Set());
   const corpSubmitInFlightRef = useRef<Set<number>>(new Set());
-  const tradeFormRevisionRef = useRef(0);
-  const cashFormRevisionRef = useRef(0);
   const corpFormRevisionRef = useRef(0);
   const csvParseInFlightRef = useRef(false);
   const csvCommitInFlightRef = useRef<Set<number>>(new Set());
@@ -801,9 +678,7 @@ const PortfolioPage: React.FC = () => {
   const totalEventPages = Math.max(1, Math.ceil(eventTotal / DEFAULT_PAGE_SIZE));
   const currentEventCount = eventType === 'trade'
     ? tradeEvents.length
-    : eventType === 'cash'
-      ? cashEvents.length
-      : corporateEvents.length;
+    : corporateEvents.length;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -838,16 +713,6 @@ const PortfolioPage: React.FC = () => {
     });
   }, []);
 
-  const updateTradeForm = useCallback((updater: (prev: typeof tradeForm) => typeof tradeForm) => {
-    tradeFormRevisionRef.current += 1;
-    setTradeForm(updater);
-  }, []);
-
-  const updateCashForm = useCallback((updater: (prev: typeof cashForm) => typeof cashForm) => {
-    cashFormRevisionRef.current += 1;
-    setCashForm(updater);
-  }, []);
-
   const updateCorpForm = useCallback((updater: (prev: typeof corpForm) => typeof corpForm) => {
     corpFormRevisionRef.current += 1;
     setCorpForm(updater);
@@ -869,9 +734,13 @@ const PortfolioPage: React.FC = () => {
       if (!mountedRef.current || requestId < accountsCommittedSeqRef.current) return;
       accountsCommittedSeqRef.current = requestId;
       const items = response.accounts || [];
+      const initialView = !accountViewInitialized.current;
+      accountViewInitialized.current = true;
       setAccounts(items);
+      setAccountsReady(true);
       setSelectedAccount((prev) => {
         if (items.length === 0) return 'all';
+        if (initialView && items.length === 1) return items[0].id;
         if (prev !== 'all' && !items.some((item) => item.id === prev)) return items[0].id;
         return prev;
       });
@@ -885,6 +754,7 @@ const PortfolioPage: React.FC = () => {
         return;
       }
       accountsCommittedSeqRef.current = requestId;
+      setAccountsReady(true);
       setError(getParsedApiError(err));
     }
   }, []);
@@ -1008,20 +878,6 @@ const PortfolioPage: React.FC = () => {
         setEventsError(null);
         setTradeEvents(response.items || []);
         setEventTotal(response.total || 0);
-      } else if (eventType === 'cash') {
-        const response = await portfolioApi.listCashLedger({
-          accountId: queryAccountId,
-          dateFrom: eventDateFrom || undefined,
-          dateTo: eventDateTo || undefined,
-          direction: eventDirection || undefined,
-          page,
-          pageSize: DEFAULT_PAGE_SIZE,
-        });
-        if (!canCommitEvents()) return;
-        eventsCommittedSeqRef.current = requestId;
-        setEventsError(null);
-        setCashEvents(response.items || []);
-        setEventTotal(response.total || 0);
       } else {
         const response = await portfolioApi.listCorporateActions({
           accountId: queryAccountId,
@@ -1042,7 +898,6 @@ const PortfolioPage: React.FC = () => {
       if (!canCommitEvents() || requestId !== eventsRequestRef.current) return;
       eventsCommittedSeqRef.current = requestId;
       setTradeEvents([]);
-      setCashEvents([]);
       setCorporateEvents([]);
       setEventsError(getParsedApiError(err));
     } finally {
@@ -1054,7 +909,6 @@ const PortfolioPage: React.FC = () => {
     eventActionType,
     eventDateFrom,
     eventDateTo,
-    eventDirection,
     eventSide,
     eventSymbol,
     eventType,
@@ -1067,6 +921,7 @@ const PortfolioPage: React.FC = () => {
   }, [eventPage, loadEventsPage]);
 
   const refreshPortfolioData = useCallback(async (page = eventPage) => {
+    refreshCash(value => value + 1);
     await Promise.all([loadSnapshotAndRisk(), loadEventsPage(page)]);
   }, [eventPage, loadEventsPage, loadSnapshotAndRisk]);
   refreshPortfolioDataRef.current = refreshPortfolioData;
@@ -1087,7 +942,6 @@ const PortfolioPage: React.FC = () => {
     eventsCommittedSeqRef.current = eventsRequestRef.current;
     setEventsError(null);
     setTradeEvents([]);
-    setCashEvents([]);
     setCorporateEvents([]);
   }, [eventsPageScopeKey]);
 
@@ -1097,12 +951,12 @@ const PortfolioPage: React.FC = () => {
   }, [loadAccounts, loadBrokers]);
 
   useEffect(() => {
-    void loadSnapshotAndRisk();
-  }, [loadSnapshotAndRisk]);
+    if (accountsReady) void loadSnapshotAndRisk();
+  }, [accountsReady, loadSnapshotAndRisk]);
 
   useEffect(() => {
-    void loadEvents();
-  }, [loadEvents]);
+    if (accountsReady) void loadEvents();
+  }, [accountsReady, loadEvents]);
 
   useEffect(() => {
     refreshContextRef.current = {
@@ -1116,7 +970,7 @@ const PortfolioPage: React.FC = () => {
   useEffect(() => {
     activeEventPageRef.current = 1;
     setEventPage(1);
-  }, [eventType, queryAccountId, eventDateFrom, eventDateTo, eventSymbol, eventSide, eventDirection, eventActionType]);
+  }, [eventType, queryAccountId, eventDateFrom, eventDateTo, eventSymbol, eventSide, eventActionType]);
 
   useEffect(() => {
     if (!writeBlocked) {
@@ -1141,18 +995,7 @@ const PortfolioPage: React.FC = () => {
   }, [snapshot]);
   // A missing snapshot is unknown, not a successfully loaded empty portfolio.
   const positionCount = snapshot === null ? '--' : positionRows.length;
-  const exposureTotal = snapshot?.totalMarketValue;
-  const exposureEmptyLabel = snapshot !== null && positionRows.length === 0 && hasFreshFxEvidence(snapshot)
-    ? riskDashboardText.noExposure
-    : riskDashboardText.exposureUnavailable;
-  const marketExposureRows = useMemo(
-    () => buildExposureRows(snapshot, 'market'),
-    [snapshot],
-  );
-  const currencyExposureRows = useMemo(
-    () => buildExposureRows(snapshot, 'currency'),
-    [snapshot],
-  );
+  const portfolioMarketValue = snapshot?.totalMarketValue;
   const portfolioRiskFlags = useMemo(
     () => buildPortfolioRiskFlags(risk, positionRows, snapshot, riskDashboardText),
     [positionRows, risk, riskDashboardText, snapshot],
@@ -1317,7 +1160,7 @@ const PortfolioPage: React.FC = () => {
   const concentrationPieData = sectorPieData.length > 0 ? sectorPieData : positionFallbackPieData;
   const concentrationMode = sectorPieData.length > 0 ? 'sector' : 'position';
 
-  const handleTradeSubmit = async (e: React.FormEvent) => {
+  const handleTradeSubmit = async (e: React.FormEvent, tradeForm: typeof tradeRows[number]) => {
     e.preventDefault();
     if (!writableAccountId) {
       setWriteWarning('请先在右上角选择具体账户，再进行录入或导入提交。');
@@ -1325,7 +1168,6 @@ const PortfolioPage: React.FC = () => {
     }
     const submittedAccountId = writableAccountId;
     if (tradeSubmitInFlightRef.current.has(submittedAccountId)) return;
-    const submittedRevision = tradeFormRevisionRef.current;
     const submittedSymbol = tradeForm.symbol;
     const submittedTradeUid = tradeForm.tradeUid;
     const submittedNote = tradeForm.note;
@@ -1346,15 +1188,7 @@ const PortfolioPage: React.FC = () => {
         note: submittedNote || undefined,
       });
       if (!mountedRef.current) return;
-      if (tradeFormRevisionRef.current === submittedRevision) {
-        tradeFormRevisionRef.current += 1;
-        setTradeForm((prev) => ({
-          ...prev,
-          symbol: '',
-          tradeUid: '',
-          note: '',
-        }));
-      }
+      setTradeRows(rows => rows.filter(row => row !== tradeForm));
       if (activeQueryAccountIdRef.current === submittedAccountId || activeQueryAccountIdRef.current === undefined) {
         await refreshPortfolioDataRef.current();
       }
@@ -1369,7 +1203,7 @@ const PortfolioPage: React.FC = () => {
     }
   };
 
-  const handleCashSubmit = async (e: React.FormEvent) => {
+  const handleCashSubmit = async (e: React.FormEvent, cashForm: typeof cashRows[number]) => {
     e.preventDefault();
     if (!writableAccountId) {
       setWriteWarning('请先在右上角选择具体账户，再进行录入或导入提交。');
@@ -1377,7 +1211,6 @@ const PortfolioPage: React.FC = () => {
     }
     const submittedAccountId = writableAccountId;
     if (cashSubmitInFlightRef.current.has(submittedAccountId)) return;
-    const submittedRevision = cashFormRevisionRef.current;
     const submittedNote = cashForm.note;
     cashSubmitInFlightRef.current.add(submittedAccountId);
     setAccountBusy(setCashSubmittingAccounts, submittedAccountId, true);
@@ -1392,14 +1225,7 @@ const PortfolioPage: React.FC = () => {
         note: submittedNote || undefined,
       });
       if (!mountedRef.current) return;
-      if (cashFormRevisionRef.current === submittedRevision) {
-        cashFormRevisionRef.current += 1;
-        setCashForm((prev) => ({
-          ...prev,
-          amount: '',
-          note: '',
-        }));
-      }
+      setCashRows(rows => rows.filter(row => row !== cashForm));
       if (activeQueryAccountIdRef.current === submittedAccountId || activeQueryAccountIdRef.current === undefined) {
         await refreshPortfolioDataRef.current();
       }
@@ -1608,7 +1434,7 @@ const PortfolioPage: React.FC = () => {
     const submittedAccountId = writableAccountId;
     const submittedEventsScopeKey = eventsScopeKey;
     deleteInFlightRef.current = true;
-    const nextPage = currentEventCount === 1 && eventPage > 1 ? eventPage - 1 : eventPage;
+    const nextPage = pendingDelete.eventType === eventType && currentEventCount === 1 && eventPage > 1 ? eventPage - 1 : eventPage;
     try {
       setDeleteLoading(true);
       setWriteWarning(null);
@@ -1691,6 +1517,7 @@ const PortfolioPage: React.FC = () => {
   };
 
   const handleRefresh = async () => {
+    refreshCash(value => value + 1);
     await Promise.all([loadAccounts(), loadSnapshotAndRisk(), loadEvents(), loadBrokers()]);
     if (!mountedRef.current) return;
     setPortfolioSignalsRefreshKey((current) => current + 1);
@@ -1832,6 +1659,22 @@ const PortfolioPage: React.FC = () => {
       .join(language === 'en' ? '; ' : '；')
     : null;
 
+  const accountPicker = (label: string, entry = false) => (
+  <select
+    aria-label={label}
+    value={String(selectedAccount)}
+    onChange={(e) => setSelectedAccount(e.target.value === 'all' ? 'all' : Number(e.target.value))}
+    className={PORTFOLIO_SELECT_CLASS}
+  >
+    <option value="all">{entry ? '请选择具体账户' : text.allAccounts}</option>
+    {accounts.map((account) => (
+      <option key={account.id} value={account.id}>
+        {account.name} (#{account.id})
+      </option>
+    ))}
+  </select>
+  );
+
   return (
     <div className="portfolio-page min-h-screen space-y-4 p-4 md:p-6">
       <section className="space-y-3">
@@ -1846,18 +1689,7 @@ const PortfolioPage: React.FC = () => {
             <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_220px_280px] gap-2 items-end">
               <div>
                 <p className="text-xs text-secondary mb-1">{text.accountView}</p>
-                <select
-                  value={String(selectedAccount)}
-                  onChange={(e) => setSelectedAccount(e.target.value === 'all' ? 'all' : Number(e.target.value))}
-                  className={PORTFOLIO_SELECT_CLASS}
-                >
-                  <option value="all">{text.allAccounts}</option>
-                  {accounts.map((account) => (
-                    <option key={account.id} value={account.id}>
-                      {account.name} (#{account.id})
-                    </option>
-                  ))}
-                </select>
+                {accountPicker(text.accountView)}
               </div>
               <div>
                 <p className="text-xs text-secondary mb-1">{text.costMethod}</p>
@@ -2066,8 +1898,8 @@ const PortfolioPage: React.FC = () => {
         </Card>
       </section>
 
-      <section>
-        <Card padding="md">
+      <section className="grid grid-cols-1 gap-3 lg:grid-cols-4">
+        <Card className="min-w-0 lg:col-span-3" padding="md">
           <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-cyan" />
@@ -2075,10 +1907,10 @@ const PortfolioPage: React.FC = () => {
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs text-secondary">
               <span>{riskDashboardText.positions}: {positionCount}</span>
-              <span>{text.totalMarketValue}: {formatMoney(exposureTotal, snapshot?.currency || 'CNY')}</span>
+              <span>{text.totalMarketValue}: {formatMoney(portfolioMarketValue, snapshot?.currency || 'CNY')}</span>
             </div>
           </div>
-          <div className="grid gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,0.75fr)]">
+          <div className="grid gap-2">
             <div className="min-w-0">
               <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-secondary">
                 <AlertTriangle className="h-3.5 w-3.5 text-warning" />
@@ -2090,32 +1922,44 @@ const PortfolioPage: React.FC = () => {
                 ))}
               </div>
             </div>
-            <div className="grid min-w-0 gap-3 md:grid-cols-2 xl:grid-cols-1">
-              <div className="mb-[-0.25rem] hidden items-center gap-2 text-xs font-semibold text-secondary xl:flex">
-                <Layers3 className="h-3.5 w-3.5 text-cyan" />
-                {riskDashboardText.marketExposure} / {riskDashboardText.currencyExposure}
-              </div>
-              <PortfolioExposureList
-                title={riskDashboardText.marketExposure}
-                rows={marketExposureRows}
-                currency={snapshot?.currency || 'CNY'}
-                emptyLabel={exposureEmptyLabel}
-                positionLabel={riskDashboardText.positions}
-              />
-              <PortfolioExposureList
-                title={riskDashboardText.currencyExposure}
-                rows={currencyExposureRows}
-                currency={snapshot?.currency || 'CNY'}
-                emptyLabel={exposureEmptyLabel}
-                positionLabel={riskDashboardText.positions}
-              />
+
+          </div>
+        </Card>
+        <Card className="min-w-0 flex flex-col" padding="sm">
+          <h2 className="text-sm font-semibold text-foreground mb-1">
+            {concentrationMode === 'sector' ? text.sectorConcentration : text.positionConcentrationFallback}
+          </h2>
+          {concentrationPieData.length > 0 ? (
+            <div className="h-44 flex-1">
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie data={concentrationPieData} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius="88%">
+                    {concentrationPieData.map((entry, index) => (
+                      <Cell key={`cell-${entry.name}`} fill={PIE_COLORS[index % PIE_COLORS.length]} />
+                    ))}
+                  </Pie>
+                  <Tooltip formatter={(value) => `${Number(value).toFixed(2)}%`} />
+                  <Legend iconSize={10} wrapperStyle={{ fontSize: 12 }} />
+                </PieChart>
+              </ResponsiveContainer>
             </div>
+          ) : (
+            <EmptyState
+              title={text.noConcentrationTitle}
+              description={text.noConcentrationDescription}
+              className="border-none bg-transparent px-4 py-10 shadow-none"
+            />
+          )}
+          <div className="mt-1 text-xs text-secondary space-y-1">
+            <div>{text.displayScope}: {concentrationMode === 'sector' ? text.sectorDimension : text.positionDimensionFallback}</div>
+            <div>{text.sectorAlert}: {riskAvailability.sectorConcentration ? (risk?.sectorConcentration?.alert ? text.yes : text.no) : riskDashboardText.unavailable}</div>
+            <div>{text.topWeight}: {formatPct(concentrationTopWeight)}</div>
           </div>
         </Card>
       </section>
 
-      <section className="grid grid-cols-1 xl:grid-cols-3 gap-3">
-        <Card className="xl:col-span-2" padding="md">
+      <section>
+        <Card className="min-w-0" padding="md">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-sm font-semibold text-foreground">{text.positionsTitle}</h2>
             <span className="text-xs text-secondary">{formatUiText(text.countItems, { count: positionCount })}</span>
@@ -2214,38 +2058,6 @@ const PortfolioPage: React.FC = () => {
             </div>
           )}
         </Card>
-
-        <Card padding="md">
-          <h2 className="text-sm font-semibold text-foreground mb-3">
-            {concentrationMode === 'sector' ? text.sectorConcentration : text.positionConcentrationFallback}
-          </h2>
-          {concentrationPieData.length > 0 ? (
-            <div className="h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie data={concentrationPieData} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={90}>
-                    {concentrationPieData.map((entry, index) => (
-                      <Cell key={`cell-${entry.name}`} fill={PIE_COLORS[index % PIE_COLORS.length]} />
-                    ))}
-                  </Pie>
-                  <Tooltip formatter={(value) => `${Number(value).toFixed(2)}%`} />
-                  <Legend />
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
-          ) : (
-            <EmptyState
-              title={text.noConcentrationTitle}
-              description={text.noConcentrationDescription}
-              className="border-none bg-transparent px-4 py-10 shadow-none"
-            />
-          )}
-          <div className="mt-3 text-xs text-secondary space-y-1">
-            <div>{text.displayScope}: {concentrationMode === 'sector' ? text.sectorDimension : text.positionDimensionFallback}</div>
-            <div>{text.sectorAlert}: {riskAvailability.sectorConcentration ? (risk?.sectorConcentration?.alert ? text.yes : text.no) : riskDashboardText.unavailable}</div>
-            <div>{text.topWeight}: {formatPct(concentrationTopWeight)}</div>
-          </div>
-        </Card>
       </section>
 
       {writeBlocked && hasAccounts ? (
@@ -2309,61 +2121,168 @@ const PortfolioPage: React.FC = () => {
         </Card>
       </section>
 
-      <section className="grid grid-cols-1 xl:grid-cols-3 gap-3">
+      <section className="portfolio-entry grid min-w-0 gap-3">
         <Card padding="md">
-          <h3 id="portfolio-trade-entry" className="text-sm font-semibold text-foreground mb-3">手工录入：交易</h3>
-          <form className="space-y-2" onSubmit={handleTradeSubmit}>
-            <input className={PORTFOLIO_INPUT_CLASS} placeholder="股票代码（例如 600519）" value={tradeForm.symbol}
-              onChange={(e) => updateTradeForm((prev) => ({ ...prev, symbol: e.target.value }))} required />
-            <div className="grid grid-cols-2 gap-2">
-              <input className={PORTFOLIO_INPUT_CLASS} type="date" value={tradeForm.tradeDate}
-                onChange={(e) => updateTradeForm((prev) => ({ ...prev, tradeDate: e.target.value }))} required />
-              <select className={PORTFOLIO_SELECT_CLASS} value={tradeForm.side}
-                onChange={(e) => updateTradeForm((prev) => ({ ...prev, side: e.target.value as PortfolioSide }))}>
+          <div className="entry-heading">
+            <h3 id="portfolio-trade-entry">交易流水</h3>
+            {tradeRows.length > 0 && <><span>金额不含费税</span>{hasAccounts && accountPicker('录入账户', true)}</>}
+          </div>
+            <div className="ledger-filters">
+              <select id="portfolio-events" className={PORTFOLIO_SELECT_CLASS} value={eventType} onChange={(e) => setEventType(e.target.value as EventType)}>
+                <option value="trade">交易流水</option>
+                <option value="corporate">公司行为</option>
+              </select>
+              <button type="button" className="btn-secondary text-sm" onClick={() => { refreshCash(value => value + 1); void loadEvents(); }} disabled={eventLoading}>
+                {eventLoading ? '加载中...' : '刷新流水'}
+              </button>
+              <input className={PORTFOLIO_INPUT_CLASS} type="date" aria-label="交易起始日期" value={eventDateFrom} onChange={(e) => setEventDateFrom(e.target.value)} />
+              <input className={PORTFOLIO_INPUT_CLASS} type="date" aria-label="交易结束日期" value={eventDateTo} onChange={(e) => setEventDateTo(e.target.value)} />
+              <input className={PORTFOLIO_INPUT_CLASS} placeholder="按股票代码筛选" value={eventSymbol}
+                onChange={(e) => setEventSymbol(e.target.value)} />
+            {eventType === 'trade' ? (
+              <select className={PORTFOLIO_SELECT_CLASS} value={eventSide} onChange={(e) => setEventSide(e.target.value as '' | PortfolioSide)}>
+                <option value="">全部买卖方向</option>
                 <option value="buy">买入</option>
                 <option value="sell">卖出</option>
               </select>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <input className={PORTFOLIO_INPUT_CLASS} type="number" min="0" step="0.0001" placeholder="数量（必填）" value={tradeForm.quantity}
-                onChange={(e) => updateTradeForm((prev) => ({ ...prev, quantity: e.target.value }))} required />
-              <input className={PORTFOLIO_INPUT_CLASS} type="number" min="0" step="0.0001" placeholder="成交价（必填）" value={tradeForm.price}
-                onChange={(e) => updateTradeForm((prev) => ({ ...prev, price: e.target.value }))} required />
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <input className={PORTFOLIO_INPUT_CLASS} type="number" min="0" step="0.0001" placeholder="手续费（可选）" value={tradeForm.fee}
-                onChange={(e) => updateTradeForm((prev) => ({ ...prev, fee: e.target.value }))} />
-              <input className={PORTFOLIO_INPUT_CLASS} type="number" min="0" step="0.0001" placeholder="税费（可选）" value={tradeForm.tax}
-                onChange={(e) => updateTradeForm((prev) => ({ ...prev, tax: e.target.value }))} />
-            </div>
-            <p className="text-xs text-secondary">手续费和税费可留空，系统将按 0 处理。</p>
-            <button type="submit" className="btn-secondary w-full" disabled={!writableAccountId || tradeSubmitting}>提交交易</button>
-          </form>
-        </Card>
-
-        <Card padding="md">
-          <h3 className="text-sm font-semibold text-foreground mb-3">手工录入：资金流水</h3>
-          <form className="space-y-2" onSubmit={handleCashSubmit}>
-            <div className="grid grid-cols-2 gap-2">
-              <input className={PORTFOLIO_INPUT_CLASS} type="date" value={cashForm.eventDate}
-                onChange={(e) => updateCashForm((prev) => ({ ...prev, eventDate: e.target.value }))} required />
-              <select className={PORTFOLIO_SELECT_CLASS} value={cashForm.direction}
-                onChange={(e) => updateCashForm((prev) => ({ ...prev, direction: e.target.value as PortfolioCashDirection }))}>
-                <option value="in">流入</option>
-                <option value="out">流出</option>
+            ) : null}
+            {eventType === 'corporate' ? (
+              <select className={PORTFOLIO_SELECT_CLASS} value={eventActionType}
+                onChange={(e) => setEventActionType(e.target.value as '' | PortfolioCorporateActionType)}>
+                <option value="">全部公司行为</option>
+                <option value="cash_dividend">现金分红</option>
+                <option value="split_adjustment">拆并股调整</option>
               </select>
+            ) : null}
             </div>
-            <input className={PORTFOLIO_INPUT_CLASS} type="number" min="0" step="0.0001" placeholder="金额"
-              value={cashForm.amount} onChange={(e) => updateCashForm((prev) => ({ ...prev, amount: e.target.value }))} required />
-            <input className={PORTFOLIO_INPUT_CLASS} placeholder={`币种（可选，默认 ${writableAccount?.baseCurrency || '账户基准币'}）`} value={cashForm.currency}
-              onChange={(e) => updateCashForm((prev) => ({ ...prev, currency: e.target.value }))} />
-            <button type="submit" className="btn-secondary w-full" disabled={!writableAccountId || cashSubmitting}>提交资金流水</button>
-          </form>
+            <div className="ledger-scroll">
+              {eventsError ? (
+                <InlineAlert
+                  variant="danger"
+                  title="流水加载失败"
+                  message={eventsError.message || '无法加载事件流水，请刷新重试。'}
+                  className="rounded-lg px-3 py-2 text-xs shadow-none"
+                />
+              ) : (
+                <>
+                  {eventType === 'trade' && tradeEvents.length > 0 && <table>
+                    <thead><tr>{['日期','方向','证券代码','成交价','数量','成交金额','费税','币种',writeBlocked ? '账户' : '操作'].map(label => <th key={label}>{label}</th>)}</tr></thead>
+                    <tbody>{tradeEvents.map(item => <tr key={item.id}>
+                      <td>{item.tradeDate}</td><td className={item.side === 'buy' ? 'text-red-500' : 'text-emerald-500'}>{formatSideLabel(item.side)}</td>
+                      <td>{item.symbol}</td><td>{item.price}</td><td>{item.quantity}</td>
+                      <td>{(item.quantity * item.price).toLocaleString('zh-CN', { maximumFractionDigits: 4 })}</td>
+                      <td>{Number((item.fee + item.tax).toFixed(4))}</td><td>{item.currency}</td>
+                      <td>{writeBlocked ? '#'+item.accountId : <button onClick={() => openDeleteDialog({
+                        eventType: 'trade', id: item.id,
+                        message: `确认删除 ${item.tradeDate} 的${formatSideLabel(item.side)}流水 ${item.symbol}（数量 ${item.quantity}，价格 ${item.price}）吗？`,
+                      })}>删除</button>}</td>
+                    </tr>)}</tbody>
+                  </table>}
+                  {eventType === 'corporate' && corporateEvents.map((item) => (
+                    <div key={`ca-${item.id}`} className="flex items-start justify-between gap-3 border-b border-white/5 py-2 text-xs text-secondary">
+                      <div className="min-w-0">
+                        {item.effectiveDate} {formatCorporateActionLabel(item.actionType)} {item.symbol}
+                      </div>
+                      {!writeBlocked ? (
+                        <button
+                          type="button"
+                          className="btn-secondary shrink-0 !px-3 !py-1 !text-[11px]"
+                          onClick={() => openDeleteDialog({
+                            eventType: 'corporate',
+                            id: item.id,
+                            message: `确认删除 ${item.effectiveDate} 的公司行为 ${formatCorporateActionLabel(item.actionType)}（${item.symbol}）吗？`,
+                          })}
+                        >
+                          删除
+                        </button>
+                      ) : null}
+                    </div>
+                  ))}
+                  {!eventLoading
+                    && ((eventType === 'trade' && tradeEvents.length === 0)
+                      || (eventType === 'corporate' && corporateEvents.length === 0)) ? (
+                        <EmptyState
+                          title="暂无流水"
+                          description="调整筛选条件或先录入一笔交易、资金流水或公司行为。"
+                          className="border-none bg-transparent px-3 py-6 shadow-none"
+                        />
+                      ) : null}
+                </>
+              )}
+            </div>
+            {totalEventPages > 1 && <div className="flex items-center justify-between text-xs text-secondary">
+              <span>第 {eventPage} / {totalEventPages} 页</span>
+              <div className="flex gap-2">
+                <button type="button" className="btn-secondary text-xs px-3 py-1" disabled={eventPage <= 1}
+                  onClick={() => setEventPage((prev) => Math.max(1, prev - 1))}>
+                  上一页
+                </button>
+                <button type="button" className="btn-secondary text-xs px-3 py-1" disabled={eventPage >= totalEventPages}
+                  onClick={() => setEventPage((prev) => Math.min(totalEventPages, prev + 1))}>
+                  下一页
+                </button>
+              </div>
+            </div>}
+          {tradeRows.map((row, index) => {
+            const update = (patch: Partial<typeof row>) => setTradeRows(rows =>
+              rows.map(item => item.id === row.id ? { ...item, ...patch } : item));
+            return <form key={row.id} className="entry-row entry-trade" onSubmit={e => void handleTradeSubmit(e, row)}>
+              <label>方向<select value={row.side} className={row.side === 'buy' ? 'text-red-500' : 'text-emerald-500'}
+                onChange={e => update({ side: e.target.value as PortfolioSide })}>
+                <option value="buy">买入</option><option value="sell">卖出</option>
+              </select></label>
+              <label>日期<input type="date" value={row.tradeDate} onChange={e => update({ tradeDate: e.target.value })} required /></label>
+              <label>证券代码<input placeholder="股票代码（例如 600519）" value={row.symbol} onChange={e => update({ symbol: e.target.value })} required /></label>
+              <label>成交价<input type="number" step="0.0001" min="0.0001" placeholder="成交价（必填）" value={row.price} onChange={e => update({ price: e.target.value })} required /></label>
+              <label>数量<input type="number" step="0.0001" min="0.0001" placeholder="数量（必填）" value={row.quantity} onChange={e => update({ quantity: e.target.value })} required /></label>
+              <div>成交金额<output>{row.quantity && row.price ? (Number(row.price) * Number(row.quantity)).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 4 }) : '—'}</output></div>
+              <label>手续费<input type="number" step="0.0001" min="0" placeholder="0" value={row.fee} onChange={e => update({ fee: e.target.value })} /></label>
+              <label>税费<input type="number" step="0.0001" min="0" placeholder="0" value={row.tax} onChange={e => update({ tax: e.target.value })} /></label>
+              <div className="entry-buttons">
+                <button type="submit" className="btn-secondary" disabled={!writableAccountId || tradeSubmitting}>提交交易</button>
+                <button type="button" aria-label={`移除交易草稿 ${index + 1}`} disabled={tradeSubmitting}
+                  onClick={() => setTradeRows(rows => rows.filter(item => item.id !== row.id))}>×</button>
+              </div>
+            </form>;
+          })}
+          <button className="entry-add" onClick={() => {
+            const row = newTradeRow(nextRow.current++);
+            setTradeRows(rows => [...rows, rows.length ? { ...row, symbol: rows.at(-1)!.symbol, tradeDate: rows.at(-1)!.tradeDate } : row]);
+          }}>＋ 添加交易行</button>
         </Card>
-
         <Card padding="md">
+          <div className="entry-heading"><h3>资金流水</h3>
+            {cashRows.length > 0 && <><span>币种留空使用账户基准币</span>{hasAccounts && accountPicker('资金录入账户', true)}</>}
+          </div>
+          {accountsReady && <CashLedgerDetails key={selectedAccount} accountId={queryAccountId} revision={cashRevision} pageSize={DEFAULT_PAGE_SIZE}
+            onDelete={item => openDeleteDialog({eventType: 'cash', id: item.id,
+              message: `确认删除 ${item.eventDate} 的资金流水（${formatCashDirectionLabel(item.direction)} ${item.amount} ${item.currency}）吗？`})} />}
+          {cashRows.map((row, index) => {
+            const update = (patch: Partial<typeof row>) => setCashRows(rows =>
+              rows.map(item => item.id === row.id ? { ...item, ...patch } : item));
+            return <form key={row.id} className="entry-row entry-cash" onSubmit={e => void handleCashSubmit(e, row)}>
+              <label>方向<select value={row.direction} onChange={e => update({ direction: e.target.value as PortfolioCashDirection })}>
+                <option value="in">流入</option><option value="out">流出</option>
+              </select></label>
+              <label>日期<input type="date" value={row.eventDate} onChange={e => update({ eventDate: e.target.value })} required /></label>
+              <label>金额<input type="number" min="0.0001" step="0.0001" placeholder="金额" value={row.amount} onChange={e => update({ amount: e.target.value })} required /></label>
+              <label>币种<input placeholder={writableAccount?.baseCurrency || '账户基准币'} value={row.currency} onChange={e => update({ currency: e.target.value.toUpperCase() })} /></label>
+              <label>备注<input placeholder="可选" value={row.note} onChange={e => update({ note: e.target.value })} /></label>
+              <div className="entry-buttons">
+                <button type="submit" className="btn-secondary" disabled={!writableAccountId || cashSubmitting}>提交资金流水</button>
+                <button type="button" aria-label={`移除资金草稿 ${index + 1}`} disabled={cashSubmitting}
+                  onClick={() => setCashRows(rows => rows.filter(item => item.id !== row.id))}>×</button>
+              </div>
+            </form>;
+          })}
+          <button className="entry-add" onClick={() => {
+            const row = newCashRow(nextRow.current++);
+            setCashRows(rows => [...rows, rows.length ? { ...row, eventDate: rows.at(-1)!.eventDate, currency: rows.at(-1)!.currency } : row]);
+          }}>＋ 添加资金行</button>
+        </Card>
+        <Card style={{ display: "none" }} padding="md">
           <h3 className="text-sm font-semibold text-foreground mb-3">手工录入：公司行为</h3>
-          <form className="space-y-2" onSubmit={handleCorporateSubmit}>
+          <form className="grid gap-2 lg:grid-cols-5 [&>div]:col-span-2" onSubmit={handleCorporateSubmit}>
             <input className={PORTFOLIO_INPUT_CLASS} placeholder="股票代码" value={corpForm.symbol}
               onChange={(e) => updateCorpForm((prev) => ({ ...prev, symbol: e.target.value }))} required />
             <div className="grid grid-cols-2 gap-2">
@@ -2389,7 +2308,7 @@ const PortfolioPage: React.FC = () => {
         </Card>
       </section>
 
-      <section className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+      <section hidden>
         <Card padding="md">
           <h3 id="portfolio-csv-import" className="text-sm font-semibold text-foreground mb-3">券商 CSV 导入</h3>
           <div className="space-y-2">
@@ -2446,151 +2365,7 @@ const PortfolioPage: React.FC = () => {
           </div>
         </Card>
 
-        <Card padding="md">
-          <h3 className="text-sm font-semibold text-foreground mb-3">事件记录</h3>
-          <div className="space-y-2">
-            <div className="grid grid-cols-2 gap-2">
-              <select id="portfolio-events" className={PORTFOLIO_SELECT_CLASS} value={eventType} onChange={(e) => setEventType(e.target.value as EventType)}>
-                <option value="trade">交易流水</option>
-                <option value="cash">资金流水</option>
-                <option value="corporate">公司行为</option>
-              </select>
-              <button type="button" className="btn-secondary text-sm" onClick={() => void loadEvents()} disabled={eventLoading}>
-                {eventLoading ? '加载中...' : '刷新流水'}
-              </button>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <input className={PORTFOLIO_INPUT_CLASS} type="date" value={eventDateFrom} onChange={(e) => setEventDateFrom(e.target.value)} />
-              <input className={PORTFOLIO_INPUT_CLASS} type="date" value={eventDateTo} onChange={(e) => setEventDateTo(e.target.value)} />
-            </div>
-            {(eventType === 'trade' || eventType === 'corporate') ? (
-              <input className={PORTFOLIO_INPUT_CLASS} placeholder="按股票代码筛选" value={eventSymbol}
-                onChange={(e) => setEventSymbol(e.target.value)} />
-            ) : null}
-            {eventType === 'trade' ? (
-              <select className={PORTFOLIO_SELECT_CLASS} value={eventSide} onChange={(e) => setEventSide(e.target.value as '' | PortfolioSide)}>
-                <option value="">全部买卖方向</option>
-                <option value="buy">买入</option>
-                <option value="sell">卖出</option>
-              </select>
-            ) : null}
-            {eventType === 'cash' ? (
-              <select className={PORTFOLIO_SELECT_CLASS} value={eventDirection}
-                onChange={(e) => setEventDirection(e.target.value as '' | PortfolioCashDirection)}>
-                <option value="">全部资金方向</option>
-                <option value="in">流入</option>
-                <option value="out">流出</option>
-              </select>
-            ) : null}
-            {eventType === 'corporate' ? (
-              <select className={PORTFOLIO_SELECT_CLASS} value={eventActionType}
-                onChange={(e) => setEventActionType(e.target.value as '' | PortfolioCorporateActionType)}>
-                <option value="">全部公司行为</option>
-                <option value="cash_dividend">现金分红</option>
-                <option value="split_adjustment">拆并股调整</option>
-              </select>
-            ) : null}
-            <div className="text-[11px] text-secondary">
-              {writeBlocked ? '删除修正仅在单账户视图可用。请先选择具体账户后再删除错误流水。' : '如有错误流水，可直接删除后重新录入。'}
-            </div>
-            <div className="max-h-64 overflow-auto rounded-lg border border-white/10 p-2">
-              {eventsError ? (
-                <InlineAlert
-                  variant="danger"
-                  title="流水加载失败"
-                  message={eventsError.message || '无法加载事件流水，请刷新重试。'}
-                  className="rounded-lg px-3 py-2 text-xs shadow-none"
-                />
-              ) : (
-                <>
-                  {eventType === 'trade' && tradeEvents.map((item) => (
-                    <div key={`t-${item.id}`} className="flex items-start justify-between gap-3 border-b border-white/5 py-2 text-xs text-secondary">
-                      <div className="min-w-0">
-                        {item.tradeDate} {formatSideLabel(item.side)} {item.symbol} 数量={item.quantity} 价格={item.price}
-                      </div>
-                      {!writeBlocked ? (
-                        <button
-                          type="button"
-                          className="btn-secondary shrink-0 !px-3 !py-1 !text-[11px]"
-                          onClick={() => openDeleteDialog({
-                            eventType: 'trade',
-                            id: item.id,
-                            message: `确认删除 ${item.tradeDate} 的${formatSideLabel(item.side)}流水 ${item.symbol}（数量 ${item.quantity}，价格 ${item.price}）吗？`,
-                          })}
-                        >
-                          删除
-                        </button>
-                      ) : null}
-                    </div>
-                  ))}
-                  {eventType === 'cash' && cashEvents.map((item) => (
-                    <div key={`c-${item.id}`} className="flex items-start justify-between gap-3 border-b border-white/5 py-2 text-xs text-secondary">
-                      <div className="min-w-0">
-                        {item.eventDate} {formatCashDirectionLabel(item.direction)} {item.amount} {item.currency}
-                      </div>
-                      {!writeBlocked ? (
-                        <button
-                          type="button"
-                          className="btn-secondary shrink-0 !px-3 !py-1 !text-[11px]"
-                          onClick={() => openDeleteDialog({
-                            eventType: 'cash',
-                            id: item.id,
-                            message: `确认删除 ${item.eventDate} 的资金流水（${formatCashDirectionLabel(item.direction)} ${item.amount} ${item.currency}）吗？`,
-                          })}
-                        >
-                          删除
-                        </button>
-                      ) : null}
-                    </div>
-                  ))}
-                  {eventType === 'corporate' && corporateEvents.map((item) => (
-                    <div key={`ca-${item.id}`} className="flex items-start justify-between gap-3 border-b border-white/5 py-2 text-xs text-secondary">
-                      <div className="min-w-0">
-                        {item.effectiveDate} {formatCorporateActionLabel(item.actionType)} {item.symbol}
-                      </div>
-                      {!writeBlocked ? (
-                        <button
-                          type="button"
-                          className="btn-secondary shrink-0 !px-3 !py-1 !text-[11px]"
-                          onClick={() => openDeleteDialog({
-                            eventType: 'corporate',
-                            id: item.id,
-                            message: `确认删除 ${item.effectiveDate} 的公司行为 ${formatCorporateActionLabel(item.actionType)}（${item.symbol}）吗？`,
-                          })}
-                        >
-                          删除
-                        </button>
-                      ) : null}
-                    </div>
-                  ))}
-                  {!eventLoading
-                    && ((eventType === 'trade' && tradeEvents.length === 0)
-                      || (eventType === 'cash' && cashEvents.length === 0)
-                      || (eventType === 'corporate' && corporateEvents.length === 0)) ? (
-                        <EmptyState
-                          title="暂无流水"
-                          description="调整筛选条件或先录入一笔交易、资金流水或公司行为。"
-                          className="border-none bg-transparent px-3 py-6 shadow-none"
-                        />
-                      ) : null}
-                </>
-              )}
-            </div>
-            <div className="flex items-center justify-between text-xs text-secondary">
-              <span>第 {eventPage} / {totalEventPages} 页</span>
-              <div className="flex gap-2">
-                <button type="button" className="btn-secondary text-xs px-3 py-1" disabled={eventPage <= 1}
-                  onClick={() => setEventPage((prev) => Math.max(1, prev - 1))}>
-                  上一页
-                </button>
-                <button type="button" className="btn-secondary text-xs px-3 py-1" disabled={eventPage >= totalEventPages}
-                  onClick={() => setEventPage((prev) => Math.min(totalEventPages, prev + 1))}>
-                  下一页
-                </button>
-              </div>
-            </div>
-          </div>
-        </Card>
+
       </section>
       <ConfirmDialog
         isOpen={Boolean(pendingDelete)}

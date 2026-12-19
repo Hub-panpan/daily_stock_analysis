@@ -95,7 +95,7 @@ class WatchlistObservationService:
             return [self._summary(session, code, self._bars(session, code, target, 30), target)
                     for code in codes for target in [self._target(code)]]
 
-    def detail(self, code, period, as_of=None):
+    def detail(self, code, period, as_of=None, *, include_amount=False):
         target = self._target(code)
         if as_of is not None:
             target = min(target, as_of)
@@ -110,7 +110,8 @@ class WatchlistObservationService:
                 change = row.pct_chg
                 if change is None and previous and previous.data_source == row.data_source:
                     change = (row.close / previous.close - 1) * 100
-                bars.append({"date": row.date.isoformat(), "open": row.open, "high": row.high, "low": row.low,
+                bars.append({**({"amount": row.amount if row.amount is not None and isfinite(row.amount) else None}
+                                if include_amount else {}), "date": row.date.isoformat(), "open": row.open, "high": row.high, "low": row.low,
                              "close": row.close, "volume": row.volume,
                              "change_pct": change if change is not None and isfinite(change) else None})
             bars = aggregate_bars(bars, period)

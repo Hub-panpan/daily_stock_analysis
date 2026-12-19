@@ -66,6 +66,8 @@ class MetricVM:
     label: str
     value: str
     tone: str = "neutral"  # up | down | warn | neutral
+    # Structured cells for rich layouts. Plain-text channels still consume value.
+    pattern_rows: Tuple[Tuple[str, str, str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -184,6 +186,10 @@ class MarketReviewViewModel:
     board_kind_label: str
     summary_markdown: str
     markdown_fallback: str
+    overview_rows: Tuple[MetricVM, ...] = ()
+    amv_rows: Tuple[MetricVM, ...] = ()
+    amv_heading: str = ""
+    timing: str = ""
 
 
 @dataclass(frozen=True)
@@ -341,7 +347,14 @@ def _build_attribution(signal_attr: Any, labels: Mapping[str, str]) -> Optional[
     )
 
 
-def _build_technicals(data_persp: Mapping[str, Any], labels: Mapping[str, str], lang: str) -> Tuple[MetricVM, ...]:
+def _build_technicals(
+    data_persp: Mapping[str, Any],
+    labels: Mapping[str, str],
+    lang: str,
+    candlestick_patterns: Any = None,
+) -> Tuple[MetricVM, ...]:
+    from src.services.candlestick_evidence import candlestick_display_rows, format_candlestick_evidence
+
     trend = _mapping(data_persp.get("trend_status"))
     price = _mapping(data_persp.get("price_position"))
     chip = _mapping(data_persp.get("chip_structure"))
@@ -361,6 +374,7 @@ def _build_technicals(data_persp: Mapping[str, Any], labels: Mapping[str, str], 
         )
     elif data_persp:
         chip_value = _text(get_chip_unavailable_reason(dict(data_persp), lang))
+    candlestick_text = format_candlestick_evidence(candlestick_patterns, lang)
     return _compact((
         _metric(labels.get("ma_alignment_label", "均线排列"), trend.get("ma_alignment")),
         _metric(labels.get("ma5_label", "MA5"), _format_number(price.get("ma5"))),
@@ -371,6 +385,11 @@ def _build_technicals(data_persp: Mapping[str, Any], labels: Mapping[str, str], 
         _metric(labels.get("support_level_label", "支撑位"), _format_number(price.get("support_level"))),
         _metric(labels.get("resistance_level_label", "压力位"), _format_number(price.get("resistance_level"))),
         _metric(labels.get("chip_label", "筹码"), chip_value),
+        MetricVM(
+            label=labels.get("candlestick_patterns_label", "近期 K 线形态"),
+            value=candlestick_text,
+            pattern_rows=tuple(candlestick_display_rows(candlestick_patterns, lang)),
+        ) if candlestick_text else None,
     ))
 
 
@@ -663,7 +682,12 @@ def build_stock_viewmodel(
         checklist=_build_checklist(battle.get("action_checklist"), labels),
         attribution=_build_attribution(dashboard.get("signal_attribution"), labels),
         snapshot_items=snapshot_items,
-        technicals=_build_technicals(data_persp, labels, lang),
+        technicals=_build_technicals(
+            data_persp,
+            labels,
+            lang,
+            candlestick_patterns=getattr(result, "candlestick_patterns", None),
+        ),
         news_items=_compact((
             _metric(labels.get("earnings_outlook_label", "业绩预期"), intel.get("earnings_outlook")),
             _metric(labels.get("sentiment_summary_label", "舆情情绪"), intel.get("sentiment_summary")),
@@ -792,6 +816,50 @@ def _format_index_amount(amount: Optional[float], lang: str) -> str:
     return f"{number_text}{_AMOUNT_UNITS.get(lang, '亿')}"
 
 
+def _yi_amount(value):
+    amount = _to_float(value)
+    if amount is None or amount <= 0:
+        return "—"
+    return f"{amount / 10000:.2f} 万亿" if amount >= 10000 else f"{amount:,.2f} 亿"
+
+
+def _pct_metric(label, value):
+    change, tone = _format_pct(_to_float(value))
+    return MetricVM(label, change or "—", tone)
+
+
+def _amv_grid(context, report_date):
+    ctx = context if isinstance(context, Mapping) else {}
+    day = ctx.get("as_of")
+    if not isinstance(day, str) or not day or day > report_date:
+        return (MetricVM("活跃市值", "—"), MetricVM("单日涨跌幅", "—"),
+                MetricVM("多空区间", "—"), MetricVM("区间持续", "—")), "活跃市值 · 暂无数据", ""
+    stale = ctx.get("stale") or day != report_date or ctx.get("target") != day
+    heading = f"活跃市值 · {day}" + (" · 数据滞后，仅供回顾" if stale else "")
+    regime = ctx.get("regime")
+    regime = regime if isinstance(regime, Mapping) else {}
+    kind = regime.get("kind")
+    label, tone = {0: ("空头区间", "down"), 1: ("多头区间", "up")}.get(kind, ("—", "neutral"))
+    days = regime.get("days")
+    duration = f"第 {days} 个数据日" if kind in (0, 1) and isinstance(days, int) and days > 0 else "—"
+    rows = (
+        MetricVM("活跃市值", _yi_amount(ctx.get("close"))),
+        _pct_metric("单日涨跌幅", ctx.get("change_pct")),
+        MetricVM("多空区间", label, tone), MetricVM("区间持续", duration),
+    )
+    timing = []
+    two_day = _to_float(ctx.get("two_day_pct"))
+    if two_day is not None:
+        timing.append(f"两日涨跌幅之和 {two_day:+.2f}%")
+    thresholds = regime.get("thresholds")
+    limit = _to_float(thresholds.get("long_2d")) if isinstance(thresholds, Mapping) else None
+    if limit is not None:
+        timing.append(f"两日转多阈值 {limit * 100:+g}%")
+    if not stale and kind in (0, 1) and isinstance(ctx.get("regime_changed"), bool):
+        timing.append(f"**当日转入{label}**" if ctx["regime_changed"] else "区间未切换")
+    return rows, heading, " · ".join(timing)
+
+
 def build_market_review_viewmodel(
     overview: Any,
     *,
@@ -842,7 +910,20 @@ def build_market_review_viewmodel(
     lagging = _board_movers(bottom_concepts if use_concepts else getattr(overview, "bottom_sectors", None))
 
     date_text = _text(getattr(overview, "date", "")) or datetime.now().strftime("%Y-%m-%d")
+    overview_rows, amv_rows, heading, timing = (), (), "", ""
+    if lang == "zh" and (getattr(overview, "review_region", "") == "cn" or getattr(overview, "amv_context", None)):
+        counts = bool(up or down or flat or getattr(overview, "market_stats_received", False))
+        overview_rows = (
+            MetricVM("上涨家数", f"{up:,}" if counts else "—", "up"),
+            MetricVM("下跌家数", f"{down:,}" if counts else "—", "down"),
+            MetricVM("涨停家数", str(limit_up) if counts or limit_up or limit_down else "—", "up"),
+            MetricVM("跌停家数", str(limit_down) if counts or limit_up or limit_down else "—", "down"),
+            MetricVM("两市成交额", _yi_amount(total_amount)),
+            _pct_metric("成交额环比", getattr(overview, "turnover_change_pct", None)),
+        )
+        amv_rows, heading, timing = _amv_grid(getattr(overview, "amv_context", None), date_text)
     return MarketReviewViewModel(
+        overview_rows=overview_rows, amv_rows=amv_rows, amv_heading=heading, timing=timing,
         report_date=date_text,
         report_language=lang,
         title=f"{date_text} {_REVIEW_TITLES.get(lang, _REVIEW_TITLES['zh'])}",

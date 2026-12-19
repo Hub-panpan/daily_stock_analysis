@@ -17,6 +17,7 @@ from contextlib import contextmanager
 import hashlib
 import json
 import logging
+import math
 import threading
 import time
 import uuid
@@ -224,6 +225,9 @@ class StockDaily(Base):
     
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
+        volume_ratio = self.volume_ratio
+        if volume_ratio is not None and not math.isfinite(volume_ratio):
+            volume_ratio = None  # 兼容旧日线记录中持久化的无穷量比
         return {
             'code': self.code,
             'date': self.date,
@@ -237,7 +241,7 @@ class StockDaily(Base):
             'ma5': self.ma5,
             'ma10': self.ma10,
             'ma20': self.ma20,
-            'volume_ratio': self.volume_ratio,
+            'volume_ratio': volume_ratio,
             'data_source': self.data_source,
             'canonical_id': self.canonical_id,
         }
@@ -2665,7 +2669,9 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
 
     @staticmethod
     def _normalize_sql_value(value: Any) -> Any:
-        return None if pd.isna(value) else value
+        if pd.isna(value) or (isinstance(value, float) and not math.isfinite(value)):
+            return None
+        return value
     
     def get_session(self) -> Session:
         """
@@ -2730,8 +2736,11 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 )
             ).scalar_one_or_none()
             
-            return result is not None
-    
+            if result is None:
+                return False
+            from src.core.trading_calendar import was_cached_before_close
+            return not was_cached_before_close(code, target_date, result.updated_at)
+
     def get_latest_data(
         self, 
         code: str, 
@@ -3696,6 +3705,122 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             )
             return list(results)
 
+    def get_daily_history_snapshot(
+        self,
+        day_start: datetime,
+        day_end: datetime,
+    ) -> Tuple[List[Tuple[AnalysisHistory, int]], Dict[str, int]]:
+        """Read daily representatives and latest IDs in one SQLite snapshot."""
+        history = AnalysisHistory.__table__
+        eligible = or_(history.c.report_type.is_(None), history.c.report_type != "market_review")
+        daily = (
+            select(
+                history.c.code,
+                func.max(history.c.id).label("day_max_id"),
+                func.count().label("day_count"),
+            )
+            .where(
+                eligible,
+                history.c.code != "MARKET",
+                history.c.created_at >= day_start,
+                history.c.created_at < day_end,
+            )
+            .group_by(history.c.code)
+            .cte("daily_history")
+        )
+
+        # SQLite can advance from one raw code to the next using its code index.
+        # Keep all raw codes available for service-level alias normalization,
+        # including aliases with reports only outside the requested day.
+        code_scan = history.alias("history_codes")
+        codes = select(func.min(code_scan.c.code).label("code")).cte("raw_codes", recursive=True)
+        next_code = (
+            select(func.min(code_scan.c.code))
+            .where(code_scan.c.code > codes.c.code)
+            .correlate(codes)
+            .scalar_subquery()
+        )
+        codes = codes.union_all(select(next_code).where(codes.c.code.is_not(None)))
+
+        latest = (
+            select(history.c.id)
+            .where(history.c.code == codes.c.code, eligible)
+            .order_by(history.c.id.desc())
+            .limit(1)
+            .correlate(codes)
+            .scalar_subquery()
+        )
+        snapshot = (
+            select(AnalysisHistory, codes.c.code, latest, daily.c.day_count)
+            .select_from(codes.outerjoin(daily, daily.c.code == codes.c.code)
+                         .outerjoin(history, history.c.id == daily.c.day_max_id))
+            .where(codes.c.code.is_not(None), codes.c.code.not_in(("", "MARKET")))
+        )
+
+        rows: List[Tuple[AnalysisHistory, int]] = []
+        global_latest: Dict[str, int] = {}
+        with self.get_session() as session:
+            for record, code, last_id, count in session.execute(snapshot):
+                if last_id is not None:
+                    global_latest[code] = last_id
+                if record is not None:
+                    rows.append((record, count))
+
+        rows.sort(key=lambda item: (item[0].created_at, item[0].id), reverse=True)
+        return rows, global_latest
+
+    def get_daily_history_all_snapshot(
+        self,
+        offset: int = 0,
+        limit: int = 20,
+    ) -> Tuple[List[AnalysisHistory], int, Dict[str, int]]:
+        """Read one page plus the latest ID for every raw code in one statement.
+
+        The service normalizes aliases such as 002460 and 002460.SZ. A code
+        absent from this page may own the newest report for an alias on it.
+        Keep the per-code aggregate narrow and load full reports only for page IDs.
+        """
+        history = AnalysisHistory.__table__
+        eligible = and_(
+            or_(history.c.report_type.is_(None), history.c.report_type != "market_review"),
+            history.c.code.not_in(("", "MARKET")),
+        )
+        stats = (
+            select(
+                history.c.code, func.max(history.c.id).label("last_id"),
+                func.count().label("code_count"),
+            )
+            .where(eligible)
+            .group_by(history.c.code)
+            .cte("history_by_code")
+        )
+        page = (
+            select(history.c.id, history.c.code)
+            .where(eligible)
+            .order_by(history.c.created_at.desc(), history.c.id.desc())
+            .offset(offset)
+            .limit(limit)
+            .cte("history_page")
+        )
+        snapshot = (
+            select(AnalysisHistory, stats.c.code, stats.c.last_id, stats.c.code_count)
+            .select_from(stats.outerjoin(page, stats.c.code == page.c.code)
+                         .outerjoin(history, history.c.id == page.c.id))
+        )
+        records: List[AnalysisHistory] = []
+        global_latest: Dict[str, int] = {}
+        total = 0
+        with self.get_session() as session:
+            for record, code, last_id, count in session.execute(snapshot):
+                if code not in global_latest:
+                    global_latest[code] = last_id
+                    total += count
+                if record is not None:
+                    records.append(record)
+        # Only the page needs ordering. Avoid sorting the global alias map and report payloads in SQLite.
+        records.sort(key=lambda record: (record.created_at or datetime.min, record.id), reverse=True)
+        return records, total, global_latest
+
     def get_latest_analysis_by_query_id(
         self,
         query_id: str,
@@ -3769,6 +3894,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         code: str,
         data_source: str = "Unknown",
         canonical_id: Optional[str] = None,
+        *, insert_only: bool = False,
     ) -> int:
         """
         保存日线数据到数据库
@@ -3785,6 +3911,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
           ``_backfill_canonical_ids()`` 幂等修复），推导失败写 NULL 降级（D1）。
         
         Args:
+            insert_only: 仅写入缺失日期，保留已有日线
             df: 包含日线数据的 DataFrame
             code: 股票代码
             data_source: 数据来源名称
@@ -3819,7 +3946,10 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
 
         now = datetime.now()
         records_by_date: Dict[date, Dict[str, Any]] = {}
+        from src.core.candlestick_patterns import _is_explicitly_unclosed_row
         for row in df.to_dict(orient='records'):
+            if _is_explicitly_unclosed_row(row, df.columns):
+                continue
             row_date = self._normalize_daily_date(row.get('date'))
             records_by_date[row_date] = {
                 'code': code,
@@ -3874,8 +4004,9 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 new_records = [
                     record for record in records if record['date'] not in existing_dates
                 ]
-                for i in range(0, len(records), _SQLITE_CHUNK):
-                    chunk = records[i : i + _SQLITE_CHUNK]
+                pending = new_records if insert_only else records
+                for i in range(0, len(pending), _SQLITE_CHUNK):
+                    chunk = pending[i : i + _SQLITE_CHUNK]
                     stmt = sqlite_insert(StockDaily).values(chunk)
                     excluded = stmt.excluded
                     session.execute(
@@ -3923,6 +4054,8 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                     if existing is None:
                         session.add(StockDaily(**record))
                         new_count += 1
+                        continue
+                    if insert_only:
                         continue
                     existing.open = record['open']
                     existing.high = record['high']

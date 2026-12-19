@@ -70,3 +70,25 @@ def get_data_capabilities(
         config,
         runtime_scheduler=getattr(request.app.state, "runtime_scheduler_service", None),
     )
+
+
+@router.get("/daily-quality")
+def daily_quality_report():
+    from src.services.full_market_daily_updates import daily_quality
+
+    try:
+        return daily_quality()
+    except ValueError as exc:
+        raise HTTPException(503, detail="calendar_unavailable") from exc
+
+
+@router.post("/daily-quality/{code}/repair")
+def repair_daily_quality(code: str):
+    from src.services.full_market_daily_updates import repair_daily_gaps
+
+    if len(code) != 6 or not code.isascii() or not code.isdigit():
+        raise HTTPException(422, detail="invalid_code")
+    try:
+        return repair_daily_gaps(code)
+    except ValueError as exc:
+        raise HTTPException(503, detail="calendar_unavailable") from exc

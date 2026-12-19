@@ -29,7 +29,7 @@ const STATIC_COMMANDS: PaletteItem[] = [
   { id: 'nav-screening', titleZh: '智能选股', titleEn: 'Stock Screening', subtitleZh: '多因子与自然语言条件筛选', subtitleEn: 'Multi-factor & NL screening', keywords: 'screening filter quant 选股 筛选', to: '/screening' },
   { id: 'nav-portfolio', titleZh: '真实持仓与风控', titleEn: 'Portfolio & Risk', subtitleZh: '账户快照、相关性压力测试与仓位计算', subtitleEn: 'Holdings, correlation & risk control', keywords: 'portfolio holdings risk stress 持仓 组合 风险 压力测试', to: '/portfolio' },
   { id: 'nav-signals', titleZh: 'AI 决策信号池', titleEn: 'AI Decision Signals', subtitleZh: '结构化信号与止盈止损跟踪', subtitleEn: 'Tracked AI signals & outcomes', keywords: 'signals decision 建议 信号', to: '/decision-signals' },
-  { id: 'nav-backtest', titleZh: '历史回测', titleEn: 'Backtest', subtitleZh: 'T+N 历史胜率与方向验证', subtitleEn: 'Historical outcome evaluation', keywords: 'backtest 回测 胜率', to: '/backtest' },
+  { id: 'nav-backtest', titleZh: '战法实验室', titleEn: 'Backtest', subtitleZh: '战法对比、回测记录与 AI 分析回测', subtitleEn: 'Historical outcome evaluation', keywords: 'backtest 回测 胜率', to: '/backtest' },
   { id: 'nav-alerts', titleZh: '实时告警中心', titleEn: 'Alerts', subtitleZh: '价格与观点失效盯盘触发器', subtitleEn: 'Price & thesis watch rules', keywords: 'alerts monitor 告警 盯盘 监控', to: '/alerts' },
   { id: 'nav-data', titleZh: '数据源中心', titleEn: 'Data Center', subtitleZh: '行情源可用性与优先级诊断', subtitleEn: 'Quote & news source diagnostics', keywords: 'data provider quote 数据中心 行情', to: '/data' },
   { id: 'nav-usage', titleZh: 'Token 用量监控', titleEn: 'Token Usage', subtitleZh: 'LLM 调用统计与费用核算', subtitleEn: 'LLM calls & token accounting', keywords: 'usage token llm cost 用量 统计', to: '/usage' },

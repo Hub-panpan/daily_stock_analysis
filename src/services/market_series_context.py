@@ -19,6 +19,7 @@ def build_amv_context(db=None, target=None):
         two_day = previous_change + change
     return {'as_of': board['coverage_end'], 'target': str(target), 'stale': date.fromisoformat(board['coverage_end']) < target,
             'source': board['source'], 'close': board['latest']['close'], 'change_pct': board['change_pct'], 'regime': board['regime'],
+            'regime_changed': any(turn['date'] == board['coverage_end'] for turn in board.get('regime_turns', [])),
             'two_day_pct': two_day, 'indicator': points[-1] if points else None,
             'previous_indicator': points[-2] if len(points) >= 2 else None, 'trade_position': board['trade_position'], 'recent_signals': list_signals(db, limit=6, as_of=target)}
 

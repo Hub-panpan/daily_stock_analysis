@@ -360,7 +360,27 @@ describe('PortfolioPage FX refresh', () => {
     ));
   });
 
+  it('selects the sole account once and respects a manual switch to all accounts', async () => {
+    render(<PortfolioPage />);
+    await waitForInitialLoad();
+    const view = screen.getAllByRole('combobox')[0];
+    expect(view).toHaveValue('1');
+    expect(screen.queryByPlaceholderText('成交价（必填）')).toBeNull();
+    expect(screen.queryByPlaceholderText('金额')).toBeNull();
+    fireEvent.click(screen.getByText('＋ 添加交易行'));
+    expect(screen.getByLabelText('录入账户')).toHaveValue('1');
+    expect(screen.getByText('手工录入：公司行为')).not.toBeVisible();
+    expect(screen.getByText('券商 CSV 导入')).not.toBeVisible();
+    expect(getSnapshot).toHaveBeenCalledWith({ accountId: 1, costMethod: 'fifo', includeRealtime: false });
+    fireEvent.change(view, { target: { value: 'all' } });
+    await waitFor(() => expect(getSnapshot).toHaveBeenLastCalledWith({ accountId: undefined, costMethod: 'fifo', includeRealtime: false }));
+    fireEvent.click(screen.getByRole('button', {name: '刷新数据'}));
+    await waitFor(() => expect(getAccounts).toHaveBeenCalledTimes(2));
+    expect(view).toHaveValue('all');
+  });
+
   it('uses fast portfolio valuation for page snapshot and risk loads', async () => {
+    getAccounts.mockResolvedValue(makeAccounts([{ id: 1, name: 'Main' }, { id: 2, name: 'Alt' }]));
     render(<PortfolioPage />);
 
     await waitForInitialLoad();
@@ -378,7 +398,7 @@ describe('PortfolioPage FX refresh', () => {
     expect(screen.getByRole('button', { name: '刷新汇率' })).toBeInTheDocument();
   });
 
-  it('renders portfolio risk flags and exposure dashboard from snapshot and risk data', async () => {
+  it('renders portfolio risk flags without exposure panels from snapshot and risk data', async () => {
     getSnapshot.mockResolvedValueOnce(makeSnapshot({
       fxStale: false,
       positions: [
@@ -439,7 +459,7 @@ describe('PortfolioPage FX refresh', () => {
 
     await waitForInitialLoad();
 
-    const dashboard = screen.getByText('风险与暴露看板').closest('section');
+    const dashboard = screen.getByText('持仓风险看板').closest('section');
     expect(dashboard).not.toBeNull();
     const dashboardScope = within(dashboard as HTMLElement);
 
@@ -452,235 +472,36 @@ describe('PortfolioPage FX refresh', () => {
     expect(dashboardScope.getByText('最大回撤: 18.50%')).toBeInTheDocument();
     expect(dashboardScope.getByText('触发: 1 · 接近: 2')).toBeInTheDocument();
     expect(dashboardScope.getByText('缺价: 0 · 过期价: 1')).toBeInTheDocument();
-    expect(dashboardScope.getAllByText('市场暴露').length).toBeGreaterThan(0);
-    expect(dashboardScope.getAllByText('币种暴露').length).toBeGreaterThan(0);
-    expect(dashboardScope.getByText('CN')).toBeInTheDocument();
-    expect(dashboardScope.getByText('HK')).toBeInTheDocument();
-    expect(dashboardScope.getByText('CNY')).toBeInTheDocument();
-    expect(dashboardScope.getByText('HKD')).toBeInTheDocument();
+    expect(dashboardScope.queryByText('市场暴露')).not.toBeInTheDocument();
+    expect(dashboardScope.queryByText('币种暴露')).not.toBeInTheDocument();
   });
 
-  it('converts single-account foreign-currency exposure values into the snapshot currency', async () => {
-    getSnapshot.mockResolvedValueOnce({
-      asOf: '2026-03-19',
-      costMethod: 'fifo' as const,
-      currency: 'CNY',
-      accountCount: 1,
-      totalCash: 0,
-      totalMarketValue: 700,
-      totalEquity: 700,
-      realizedPnl: 0,
-      unrealizedPnl: 0,
-      feeTotal: 0,
-      taxTotal: 0,
-      fxStale: false,
-      dataQuality: 'ok',
-      limitations: [],
-      accounts: [
-        {
-          accountId: 1,
-          accountName: 'USD Account',
-          ownerId: null,
-          broker: 'Demo',
-          market: 'us',
-          baseCurrency: 'USD',
-          asOf: '2026-03-19',
-          costMethod: 'fifo' as const,
-          totalCash: 0,
-          totalMarketValue: 100,
-          totalEquity: 100,
-          realizedPnl: 0,
-          unrealizedPnl: 0,
-          feeTotal: 0,
-          taxTotal: 0,
-          fxStale: false,
-          dataQuality: 'ok',
-          limitations: [],
-          positions: [
-            makePosition({
-              symbol: 'AAPL',
-              market: 'us',
-              currency: 'USD',
-              valuationCurrency: 'USD',
-              marketValueBase: 100,
-            }),
-          ],
-        },
-      ],
-    });
-
-    render(<PortfolioPage />);
-
-    await waitForInitialLoad();
-
-    const dashboard = screen.getByText('风险与暴露看板').closest('section');
-    expect(dashboard).not.toBeNull();
-    const dashboardScope = within(dashboard as HTMLElement);
-    expect(dashboardScope.getByText('US')).toBeInTheDocument();
-    expect(dashboardScope.getAllByText('CNY 700.00').length).toBeGreaterThan(0);
-    expect(dashboardScope.queryByText('CNY 100.00')).not.toBeInTheDocument();
-    expect(dashboardScope.getAllByText('100.00%').length).toBeGreaterThan(0);
-  });
-
-  it('converts mixed CNY and USD accounts using per-account aggregate market values', async () => {
-    getSnapshot.mockResolvedValueOnce({
-      asOf: '2026-03-19',
-      costMethod: 'fifo' as const,
-      currency: 'CNY',
-      accountCount: 2,
-      totalCash: 0,
-      totalMarketValue: 770,
-      totalEquity: 770,
-      realizedPnl: 0,
-      unrealizedPnl: 0,
-      feeTotal: 0,
-      taxTotal: 0,
-      fxStale: false,
-      dataQuality: 'ok',
-      limitations: [],
-      accounts: [
-        {
-          accountId: 1,
-          accountName: 'CNY Account',
-          ownerId: null,
-          broker: 'Demo',
-          market: 'cn',
-          baseCurrency: 'CNY',
-          asOf: '2026-03-19',
-          costMethod: 'fifo' as const,
-          totalCash: 0,
-          totalMarketValue: 70,
-          totalEquity: 70,
-          realizedPnl: 0,
-          unrealizedPnl: 0,
-          feeTotal: 0,
-          taxTotal: 0,
-          fxStale: false,
-          dataQuality: 'ok',
-          limitations: [],
-          positions: [
-            makePosition({
-              symbol: '600519',
-              market: 'cn',
-              currency: 'CNY',
-              valuationCurrency: 'CNY',
-              marketValueBase: 70,
-            }),
-          ],
-        },
-        {
-          accountId: 2,
-          accountName: 'USD Account',
-          ownerId: null,
-          broker: 'Demo',
-          market: 'us',
-          baseCurrency: 'USD',
-          asOf: '2026-03-19',
-          costMethod: 'fifo' as const,
-          totalCash: 0,
-          totalMarketValue: 100,
-          totalMarketValueAggregate: 700,
-          totalEquity: 100,
-          realizedPnl: 0,
-          unrealizedPnl: 0,
-          feeTotal: 0,
-          taxTotal: 0,
-          fxStale: false,
-          dataQuality: 'ok',
-          limitations: [],
-          positions: [
-            makePosition({
-              symbol: 'AAPL',
-              market: 'us',
-              currency: 'USD',
-              valuationCurrency: 'USD',
-              marketValueBase: 100,
-            }),
-          ],
-        },
-      ],
-    });
-
-    render(<PortfolioPage />);
-
-    await waitForInitialLoad();
-
-    const dashboard = screen.getByText('风险与暴露看板').closest('section');
-    expect(dashboard).not.toBeNull();
-    const dashboardScope = within(dashboard as HTMLElement);
-    for (const label of ['市场暴露', '币种暴露']) {
-      const exposure = dashboardScope.getByText(label).closest('div.rounded-xl');
-      const scope = within(exposure as HTMLElement);
-      expect(scope.getByText('CNY 70.00')).toBeInTheDocument();
-      expect(scope.getByText('CNY 700.00')).toBeInTheDocument();
-      expect(scope.getByText('9.09%')).toBeInTheDocument();
-      expect(scope.getByText('90.91%')).toBeInTheDocument();
-      expect(scope.queryByText('CNY 100.00')).not.toBeInTheDocument();
-    }
-    expect(dashboardScope.queryByText('暴露不可用')).not.toBeInTheDocument();
-  });
-
-  it.each(['fresh', 'stale', 'missing', 'zero-value-account'] as const)('handles three account valuation currencies with %s conversion evidence', async (evidence) => {
-    const snapshot = makeSnapshot({ fxStale: false });
-    const specs = [
-      { currency: 'CNY', market: 'cn', symbol: '600519', raw: 70, converted: 70 },
-      { currency: 'USD', market: 'us', symbol: 'AAPL', raw: 100, converted: 700 },
-      { currency: 'HKD', market: 'hk', symbol: 'HK00700', raw: 200, converted: 180 },
-    ];
-    const accounts = specs.map((item, index) => ({
-      ...snapshot.accounts[0],
-      accountId: index + 1,
-      baseCurrency: item.currency,
-      totalMarketValue: item.raw,
-      totalMarketValueAggregate: evidence === 'missing' && index === 1 ? undefined : item.converted,
-      fxStale: evidence === 'stale' && index === 1,
-      positions: [makePosition({
-        symbol: item.symbol, market: item.market, currency: item.currency,
-        valuationCurrency: item.currency, marketValueBase: item.raw,
-      })],
-    }));
-    if (evidence === 'zero-value-account') {
-      accounts.push({
-        ...accounts[2], accountId: 4, totalMarketValue: 0, totalMarketValueAggregate: 0,
-        positions: [makePosition({
-          symbol: 'HK09988', market: 'hk', currency: 'HKD', valuationCurrency: 'HKD', marketValueBase: 0,
-        })],
-      });
-    }
-    getSnapshot.mockResolvedValueOnce({ ...snapshot, accounts, accountCount: accounts.length, totalMarketValue: 950 });
-
+  it('saves only the selected ledger row and keeps other drafts', async () => {
     render(<PortfolioPage />);
     await waitForInitialLoad();
-    const dashboard = within(screen.getByText('风险与暴露看板').closest('section') as HTMLElement);
-    if (evidence === 'stale' || evidence === 'missing') {
-      expect(dashboard.getAllByText('暴露不可用')).toHaveLength(2);
-      expect(dashboard.queryByText('73.68%')).not.toBeInTheDocument();
-      return;
-    }
-    for (const label of ['市场暴露', '币种暴露']) {
-      const exposure = within(dashboard.getByText(label).closest('div.rounded-xl') as HTMLElement);
-      for (const value of ['CNY 700.00', 'CNY 180.00', 'CNY 70.00', '73.68%', '18.95%', '7.37%']) {
-        expect(exposure.getByText(value)).toBeInTheDocument();
-      }
-      if (evidence === 'zero-value-account') {
-        expect(exposure.getByText('持仓 2')).toBeInTheDocument();
-      }
-    }
+    fireEvent.click(screen.getByText('＋ 添加交易行'));
+    fireEvent.change(screen.getByLabelText('录入账户'), { target: { value: '1' } });
+    fireEvent.change(screen.getByPlaceholderText('股票代码（例如 600519）'), { target: { value: '510300' } });
+    fireEvent.click(screen.getByText('＋ 添加交易行'));
+    fireEvent.change(screen.getAllByPlaceholderText('成交价（必填）')[1], { target: { value: '3.145' } });
+    fireEvent.change(screen.getAllByPlaceholderText('数量（必填）')[1], { target: { value: '100' } });
+    expect(screen.getByText('314.50')).toBeInTheDocument();
+    fireEvent.click(screen.getAllByText('提交交易')[1]);
+    await waitFor(() => expect(screen.getAllByText('提交交易')).toHaveLength(1));
+    expect(createTrade).toHaveBeenCalledWith(expect.objectContaining({ accountId: 1, symbol: '510300', price: 3.145, quantity: 100 }));
+    expect(screen.getByPlaceholderText('股票代码（例如 600519）')).toHaveValue('510300');
+    fireEvent.click(screen.getByText('＋ 添加资金行'));
+    fireEvent.click(screen.getByText('＋ 添加资金行'));
+    const amounts = screen.getAllByPlaceholderText('金额');
+    fireEvent.change(amounts[0], { target: { value: '500' } });
+    fireEvent.change(amounts[1], { target: { value: '200' } });
+    fireEvent.click(screen.getAllByText('提交资金流水')[0]);
+    await waitFor(() => expect(screen.getAllByText('提交资金流水')).toHaveLength(1));
+    expect(createCashLedger).toHaveBeenCalledWith(expect.objectContaining({ amount: 500, accountId: 1 }));
+    expect(screen.getByPlaceholderText('金额')).toHaveValue(200);
   });
 
-  it.each([NaN, Infinity, -1, undefined])('does not hide invalid position valuation %s in otherwise complete exposure', async (marketValueBase) => {
-    getSnapshot.mockResolvedValueOnce(makeSnapshot({
-      fxStale: false,
-      positions: [makePosition(), makePosition({ symbol: 'AAPL', market: 'us', marketValueBase })],
-    }));
-
-    render(<PortfolioPage />);
-    await waitForInitialLoad();
-    const dashboard = within(screen.getByText('风险与暴露看板').closest('section') as HTMLElement);
-    expect(dashboard.getAllByText('暴露不可用')).toHaveLength(2);
-  });
-
-  it('distinguishes an empty portfolio from unavailable exposure', async () => {
+  it('shows a zero total for an empty portfolio', async () => {
     const snapshot = makeSnapshot({ fxStale: false });
     getSnapshot.mockResolvedValueOnce({
       ...snapshot, totalMarketValue: 0, totalEquity: 1000,
@@ -689,137 +510,12 @@ describe('PortfolioPage FX refresh', () => {
 
     render(<PortfolioPage />);
     await waitForInitialLoad();
-    const dashboard = within(screen.getByText('风险与暴露看板').closest('section') as HTMLElement);
-    expect(dashboard.getAllByText('暂无暴露数据')).toHaveLength(2);
+    const dashboard = within(screen.getByText('持仓风险看板').closest('section') as HTMLElement);
     expect(dashboard.getByText('总市值: CNY 0.00')).toBeInTheDocument();
     expect(dashboard.getByText('持仓: 0')).toBeInTheDocument();
     expect(screen.getByText('共 0 项')).toBeInTheDocument();
     expect(screen.getByText('当前无持仓数据')).toBeInTheDocument();
     expect(screen.getByText('最新')).toBeInTheDocument();
-    expect(dashboard.queryByText('暴露不可用')).not.toBeInTheDocument();
-  });
-
-  it('labels unavailable exposure in English when FX evidence is stale', async () => {
-    renderEnglishPage();
-    await waitForInitialLoad();
-    const dashboard = within(screen.getByText('Risk and exposure dashboard').closest('section') as HTMLElement);
-    expect(dashboard.getAllByText('Exposure unavailable')).toHaveLength(2);
-    expect(dashboard.queryByText('No exposure data')).not.toBeInTheDocument();
-  });
-
-  it('hides exposure breakdowns when positions mix valuation currencies under one aggregate snapshot', async () => {
-    getSnapshot.mockResolvedValueOnce({
-      asOf: '2026-03-19',
-      costMethod: 'fifo' as const,
-      currency: 'CNY',
-      accountCount: 1,
-      totalCash: 0,
-      totalMarketValue: 1040,
-      totalEquity: 1040,
-      realizedPnl: 0,
-      unrealizedPnl: 0,
-      feeTotal: 0,
-      taxTotal: 0,
-      fxStale: false,
-      dataQuality: 'ok',
-      limitations: [],
-      accounts: [
-        {
-          accountId: 1,
-          accountName: 'Mixed FX Account',
-          ownerId: null,
-          broker: 'Demo',
-          market: 'us',
-          baseCurrency: 'USD',
-          asOf: '2026-03-19',
-          costMethod: 'fifo' as const,
-          totalCash: 0,
-          totalMarketValue: 300,
-          totalEquity: 300,
-          realizedPnl: 0,
-          unrealizedPnl: 0,
-          feeTotal: 0,
-          taxTotal: 0,
-          fxStale: false,
-          dataQuality: 'ok',
-          limitations: [],
-          positions: [
-            makePosition({
-              symbol: 'AAPL',
-              market: 'us',
-              currency: 'USD',
-              valuationCurrency: 'USD',
-              marketValueBase: 100,
-            }),
-            makePosition({
-              symbol: 'HK00700',
-              market: 'hk',
-              currency: 'HKD',
-              valuationCurrency: 'HKD',
-              marketValueBase: 200,
-            }),
-          ],
-        },
-      ],
-    });
-
-    render(<PortfolioPage />);
-
-    await waitForInitialLoad();
-
-    const dashboard = screen.getByText('风险与暴露看板').closest('section');
-    expect(dashboard).not.toBeNull();
-    const dashboardScope = within(dashboard as HTMLElement);
-    expect(dashboardScope.getAllByText('暴露不可用')).toHaveLength(2);
-  });
-
-  it('renders every market exposure group instead of silently dropping the remainder', async () => {
-    getSnapshot.mockResolvedValueOnce(makeSnapshot({
-      fxStale: false,
-      positions: [
-        makePosition({ symbol: '600519', market: 'cn', marketValueBase: 100 }),
-        makePosition({ symbol: 'HK00700', market: 'hk', marketValueBase: 100 }),
-        makePosition({ symbol: 'AAPL', market: 'us', marketValueBase: 100 }),
-        makePosition({ symbol: '7203.T', market: 'jp', marketValueBase: 100 }),
-        makePosition({ symbol: '005930.KS', market: 'kr', marketValueBase: 100 }),
-        makePosition({ symbol: '2330.TW', market: 'tw', marketValueBase: 100 }),
-      ],
-    }));
-
-    render(<PortfolioPage />);
-
-    await waitForInitialLoad();
-    const marketExposure = screen.getByText('市场暴露').closest('div.rounded-xl');
-    expect(marketExposure).not.toBeNull();
-    const exposureScope = within(marketExposure as HTMLElement);
-    for (const market of ['CN', 'HK', 'US', 'JP', 'KR', 'TW']) {
-      expect(exposureScope.getByText(market)).toBeInTheDocument();
-    }
-  });
-
-  it('hides exposure amounts and weights when aggregate FX uses stale fallback values', async () => {
-    getSnapshot.mockResolvedValueOnce(makeSnapshot({
-      fxStale: true,
-      positions: [
-        makePosition({
-          symbol: 'AAPL',
-          market: 'us',
-          currency: 'USD',
-          valuationCurrency: 'USD',
-          marketValueBase: 100,
-        }),
-      ],
-    }));
-
-    render(<PortfolioPage />);
-
-    await waitForInitialLoad();
-    const dashboard = screen.getByText('风险与暴露看板').closest('section');
-    expect(dashboard).not.toBeNull();
-    const dashboardScope = within(dashboard as HTMLElement);
-    expect(dashboardScope.getAllByText('暴露不可用')).toHaveLength(2);
-    expect(dashboardScope.queryByText('CNY 100.00')).not.toBeInTheDocument();
-    expect(dashboardScope.queryByText('100.00%')).not.toBeInTheDocument();
   });
 
   it('marks server-derived risk flags unavailable when risk loading fails', async () => {
@@ -837,7 +533,7 @@ describe('PortfolioPage FX refresh', () => {
     await waitForInitialLoad();
 
     expect(await screen.findByText('风险模块降级')).toBeInTheDocument();
-    const dashboard = screen.getByText('风险与暴露看板').closest('section');
+    const dashboard = screen.getByText('持仓风险看板').closest('section');
     expect(dashboard).not.toBeNull();
     const dashboardScope = within(dashboard as HTMLElement);
     expect(dashboardScope.getAllByText('不可用').length).toBeGreaterThanOrEqual(5);
@@ -881,7 +577,7 @@ describe('PortfolioPage FX refresh', () => {
 
     await waitForInitialLoad();
 
-    const dashboard = screen.getByText('风险与暴露看板').closest('section');
+    const dashboard = screen.getByText('持仓风险看板').closest('section');
     expect(dashboard).not.toBeNull();
     const dashboardScope = within(dashboard as HTMLElement);
     expect(dashboardScope.getAllByText('不可用').length).toBeGreaterThanOrEqual(5);
@@ -996,7 +692,7 @@ describe('PortfolioPage FX refresh', () => {
     { priceAvailable: true, priceSource: 'history_close', lastPrice: NaN },
     { priceAvailable: true, priceSource: 'history_close', lastPrice: Infinity },
     { priceAvailable: false, priceSource: 'missing', lastPrice: 0, separateAccount: true },
-  ])('hides concentration and exposure conclusions for an unusable quote: %j', async ({ separateAccount = false, ...quote }) => {
+  ])('hides concentration conclusions for an unusable quote: %j', async ({ separateAccount = false, ...quote }) => {
     const snapshot = makeSnapshot({
       fxStale: false,
       positions: [
@@ -1066,7 +762,6 @@ describe('PortfolioPage FX refresh', () => {
       expect(within(flag as HTMLElement).getByText('--')).toBeInTheDocument();
       expect(within(flag as HTMLElement).getAllByText('不可用')).toHaveLength(2);
     }
-    expect(screen.getAllByText('暴露不可用')).toHaveLength(2);
     expect(screen.queryByText('US')).not.toBeInTheDocument();
     expect(screen.queryByText('100.00%')).not.toBeInTheDocument();
     const concentrationCard = screen.getByText('行业数据暂不可用，当前展示个股集中度').closest('div.rounded-2xl');
@@ -1143,7 +838,6 @@ describe('PortfolioPage FX refresh', () => {
     expect(concentrationFlag).not.toBeNull();
     expect(within(concentrationFlag as HTMLElement).getByText('--')).toBeInTheDocument();
     expect(within(concentrationFlag as HTMLElement).getAllByText('不可用')).toHaveLength(2);
-    expect(screen.getAllByText('暴露不可用')).toHaveLength(2);
   });
 
   it('marks price quality unavailable when the portfolio snapshot fails', async () => {
@@ -1156,7 +850,7 @@ describe('PortfolioPage FX refresh', () => {
     expect(priceFlag).not.toBeNull();
     expect(within(priceFlag as HTMLElement).getByText('--')).toBeInTheDocument();
     expect(within(priceFlag as HTMLElement).getAllByText('不可用')).toHaveLength(2);
-    const dashboard = screen.getByText('风险与暴露看板').closest('section');
+    const dashboard = screen.getByText('持仓风险看板').closest('section');
     expect(within(dashboard as HTMLElement).getByText('总市值: --')).toBeInTheDocument();
     expect(within(dashboard as HTMLElement).queryByText(/总市值: CNY 0/)).not.toBeInTheDocument();
     expect(within(dashboard as HTMLElement).getByText('持仓: --')).toBeInTheDocument();
@@ -1811,6 +1505,7 @@ describe('PortfolioPage FX refresh', () => {
   });
 
   it('refreshes FX for a single selected account and only reloads snapshot/risk', async () => {
+    getAccounts.mockResolvedValue(makeAccounts([{ id: 1, name: 'Main' }, { id: 2, name: 'Alt' }]));
     getSnapshot
       .mockResolvedValueOnce(makeSnapshot({ fxStale: true }))
       .mockResolvedValueOnce(makeSnapshot({ accountId: 1, fxStale: true }))
@@ -1830,6 +1525,7 @@ describe('PortfolioPage FX refresh', () => {
 
     const snapshotCallsBeforeRefresh = getSnapshot.mock.calls.length;
     const riskCallsBeforeRefresh = getRisk.mock.calls.length;
+    const cashCallsBeforeRefresh = listCashLedger.mock.calls.length;
     const tradeCallsBeforeRefresh = listTrades.mock.calls.length;
 
     fireEvent.click(screen.getByRole('button', { name: '刷新汇率' }));
@@ -1839,12 +1535,13 @@ describe('PortfolioPage FX refresh', () => {
     await waitFor(() => expect(getSnapshot).toHaveBeenCalledTimes(snapshotCallsBeforeRefresh + 1));
     await waitFor(() => expect(getRisk).toHaveBeenCalledTimes(riskCallsBeforeRefresh + 1));
     expect(listTrades).toHaveBeenCalledTimes(tradeCallsBeforeRefresh);
-    expect(listCashLedger).not.toHaveBeenCalled();
+    expect(listCashLedger).toHaveBeenCalledTimes(cashCallsBeforeRefresh);
     expect(listCorporateActions).not.toHaveBeenCalled();
     expect(screen.getByText('最新')).toBeInTheDocument();
   });
 
   it('refreshes FX for the full portfolio without sending accountId and shows neutral feedback when no pair exists', async () => {
+    getAccounts.mockResolvedValue(makeAccounts([{ id: 1, name: 'Main' }, { id: 2, name: 'Alt' }]));
     refreshFx.mockResolvedValueOnce({
       asOf: '2026-03-19',
       accountCount: 1,
@@ -2284,6 +1981,7 @@ describe('PortfolioPage FX refresh', () => {
 
     const snapshotCallsBeforeRefresh = getSnapshot.mock.calls.length;
     const riskCallsBeforeRefresh = getRisk.mock.calls.length;
+    const cashCallsBeforeRefresh = listCashLedger.mock.calls.length;
     const tradeCallsBeforeRefresh = listTrades.mock.calls.length;
 
     fireEvent.click(screen.getByRole('button', { name: '刷新汇率' }));
@@ -2292,7 +1990,7 @@ describe('PortfolioPage FX refresh', () => {
     await waitFor(() => expect(getSnapshot).toHaveBeenCalledTimes(snapshotCallsBeforeRefresh + 1));
     await waitFor(() => expect(getRisk).toHaveBeenCalledTimes(riskCallsBeforeRefresh + 1));
     expect(listTrades).toHaveBeenCalledTimes(tradeCallsBeforeRefresh);
-    expect(listCashLedger).not.toHaveBeenCalled();
+    expect(listCashLedger).toHaveBeenCalledTimes(cashCallsBeforeRefresh);
     expect(listCorporateActions).not.toHaveBeenCalled();
   });
 
@@ -2397,6 +2095,7 @@ describe('PortfolioPage FX refresh', () => {
   });
 
   it('drops late FX refresh results after switching cost method', async () => {
+    getAccounts.mockResolvedValue(makeAccounts([{ id: 1, name: 'Main' }, { id: 2, name: 'Alt' }]));
     const pendingRefresh = deferredPromise<{
       asOf: string;
       accountCount: number;
@@ -2466,7 +2165,7 @@ describe('PortfolioPage FX refresh', () => {
     await waitFor(() => expect(deleteAccount).toHaveBeenCalledWith(1));
     await waitFor(() => expect(getAccounts).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByText('Main (#1)')).not.toBeInTheDocument());
-    expect(screen.getByRole('option', { name: 'Alt (#2)' })).toBeInTheDocument();
+    expect(within(screen.getAllByRole('combobox')[0]).getByRole('option', { name: 'Alt (#2)' })).toBeInTheDocument();
   });
 
   it('ignores stale getSnapshot responses when switching accounts', async () => {
@@ -2547,8 +2246,9 @@ describe('PortfolioPage FX refresh', () => {
     fireEvent.change(screen.getByDisplayValue('全部买卖方向'), { target: { value: 'buy' } });
     await waitFor(() => expect(listTrades).toHaveBeenCalledTimes(2));
 
-    fireEvent.change(screen.getByDisplayValue('交易流水'), { target: { value: 'cash' } });
-    expect(await screen.findByText(/2026-06-18 流入 5000 CNY/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('资金方向'), { target: { value: 'in' } });
+    fireEvent.change(screen.getByDisplayValue('买入'), {target: {value: 'sell'}});
+    expect(await screen.findByText('5,000')).toBeInTheDocument();
     expect(screen.getByText('第 1 / 3 页')).toBeInTheDocument();
 
     await act(async () => {
@@ -2576,7 +2276,7 @@ describe('PortfolioPage FX refresh', () => {
       await pendingTrades.promise;
     });
 
-    expect(screen.getByText(/2026-06-18 流入 5000 CNY/)).toBeInTheDocument();
+    expect(screen.getByText('5,000')).toBeInTheDocument();
     expect(screen.getByText('第 1 / 3 页')).toBeInTheDocument();
     expect(screen.queryByText('第 1 / 5 页')).not.toBeInTheDocument();
   });
@@ -2591,7 +2291,7 @@ describe('PortfolioPage FX refresh', () => {
 
     render(<PortfolioPage />);
     await waitForInitialLoad();
-    await screen.findByRole('option', { name: 'citic（中信）' });
+    await screen.findByRole('option', { name: 'citic（中信）', hidden: true });
 
     const initialBrokersCalls = listImportBrokers.mock.calls.length;
     const initialAccountsCalls = getAccounts.mock.calls.length;
@@ -2626,6 +2326,7 @@ describe('PortfolioPage FX refresh', () => {
 
       const accountSelect = screen.getAllByRole('combobox')[0];
       fireEvent.change(accountSelect, { target: { value: '1' } });
+      fireEvent.click(screen.getByText('＋ 添加交易行'));
       await waitFor(() => expect(screen.getByRole('button', { name: '提交交易' })).toBeEnabled());
 
       fireEvent.change(screen.getByPlaceholderText('股票代码（例如 600519）'), { target: { value: '600519' } });
@@ -2699,6 +2400,7 @@ describe('PortfolioPage FX refresh', () => {
 
     // Next, submit a trade while FX reload's getSnapshot is still pending
     getSnapshot.mockReturnValueOnce(pendingPostTradeSnapshot.promise);
+    fireEvent.click(screen.getByText('＋ 添加交易行'));
     fireEvent.change(screen.getByPlaceholderText('股票代码（例如 600519）'), { target: { value: '600519' } });
     fireEvent.change(screen.getByPlaceholderText('数量（必填）'), { target: { value: '100' } });
     fireEvent.change(screen.getByPlaceholderText('成交价（必填）'), { target: { value: '1800' } });
@@ -2752,6 +2454,7 @@ describe('PortfolioPage FX refresh', () => {
     expect(await screen.findByRole('button', { name: '刷新中...' })).toBeDisabled();
 
     getSnapshot.mockReturnValueOnce(pendingTradeRefreshSnapshot2.promise);
+    fireEvent.click(screen.getByText('＋ 添加交易行'));
     fireEvent.change(screen.getByPlaceholderText('股票代码（例如 600519）'), { target: { value: '000001' } });
     fireEvent.change(screen.getByPlaceholderText('数量（必填）'), { target: { value: '100' } });
     fireEvent.change(screen.getByPlaceholderText('成交价（必填）'), { target: { value: '12' } });
@@ -2919,7 +2622,8 @@ describe('PortfolioPage FX refresh', () => {
 
     expect(await screen.findByText(/accounts down/)).toBeInTheDocument();
     expect(accountSelect).toHaveValue('3');
-    expect(screen.getByRole('option', { name: 'Growth (#3)' })).toBeInTheDocument();
+    expect(within(screen.getAllByRole('combobox')[0]).getByRole('option', { name: 'Growth (#3)' })).toBeInTheDocument();
+    fireEvent.click(screen.getByText('＋ 添加交易行'));
     expect(screen.getByRole('button', { name: '提交交易' })).toBeEnabled();
   });
 
@@ -2976,6 +2680,7 @@ describe('PortfolioPage FX refresh', () => {
     expect(await screen.findByText('POS_A')).toBeInTheDocument();
     expect(await screen.findByText(/TRADE_A/)).toBeInTheDocument();
 
+    fireEvent.click(screen.getByText('＋ 添加交易行'));
     fireEvent.change(screen.getByPlaceholderText('股票代码（例如 600519）'), { target: { value: '600519' } });
     fireEvent.change(screen.getByPlaceholderText('数量（必填）'), { target: { value: '10' } });
     fireEvent.change(screen.getByPlaceholderText('成交价（必填）'), { target: { value: '150' } });
@@ -3136,6 +2841,7 @@ describe('PortfolioPage FX refresh', () => {
     fireEvent.click(refreshFxBtn);
     await waitFor(() => expect(acc1SnapCalls).toBe(2));
 
+    fireEvent.click(screen.getByText('＋ 添加交易行'));
     fireEvent.change(screen.getByPlaceholderText('股票代码（例如 600519）'), { target: { value: '600519' } });
     fireEvent.change(screen.getByPlaceholderText('数量（必填）'), { target: { value: '10' } });
     fireEvent.change(screen.getByPlaceholderText('成交价（必填）'), { target: { value: '150' } });
@@ -3264,6 +2970,7 @@ describe('PortfolioPage FX refresh', () => {
     fireEvent.change(accountSelect, { target: { value: '1' } });
     await waitFor(() => expect(getSnapshot).toHaveBeenLastCalledWith({ accountId: 1, costMethod: 'fifo', includeRealtime: false }));
 
+    fireEvent.click(screen.getByText('＋ 添加交易行'));
     const tradeSymbolInput = screen.getByPlaceholderText('股票代码（例如 600519）') as HTMLInputElement;
     fireEvent.change(tradeSymbolInput, { target: { value: '600519' } });
     fireEvent.change(screen.getByPlaceholderText('数量（必填）'), { target: { value: '10' } });
@@ -3291,7 +2998,7 @@ describe('PortfolioPage FX refresh', () => {
       accountId: 2,
       symbol: '000001',
     })));
-    await waitFor(() => expect(tradeSymbolInput.value).toBe(''));
+    await waitFor(() => expect(tradeSymbolInput).not.toBeInTheDocument());
 
     // Same account isolation holds for corporate actions.
     fireEvent.change(accountSelect, { target: { value: '1' } });
@@ -3300,16 +3007,16 @@ describe('PortfolioPage FX refresh', () => {
     const corpSymbolInput = screen.getByPlaceholderText('股票代码') as HTMLInputElement;
     fireEvent.change(corpSymbolInput, { target: { value: '600519' } });
     fireEvent.change(screen.getByPlaceholderText('每股分红'), { target: { value: '1.5' } });
-    fireEvent.click(screen.getByRole('button', { name: '提交企业行为' }));
+    fireEvent.click(screen.getByRole('button', { name: '提交企业行为', hidden: true }));
 
     await waitFor(() => expect(createCorporateAction).toHaveBeenCalledWith(expect.objectContaining({
       accountId: 1,
       symbol: '600519',
     })));
-    expect(screen.getByRole('button', { name: '提交企业行为' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '提交企业行为', hidden: true })).toBeDisabled();
 
     fireEvent.change(accountSelect, { target: { value: '2' } });
-    expect(screen.getByRole('button', { name: '提交企业行为' })).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: '提交企业行为', hidden: true })).not.toBeDisabled();
     fireEvent.change(corpSymbolInput, { target: { value: '000001' } });
 
     await act(async () => {
@@ -3318,7 +3025,7 @@ describe('PortfolioPage FX refresh', () => {
     });
 
     expect(corpSymbolInput.value).toBe('000001');
-    fireEvent.click(screen.getByRole('button', { name: '提交企业行为' }));
+    fireEvent.click(screen.getByRole('button', { name: '提交企业行为', hidden: true }));
     await waitFor(() => expect(createCorporateAction).toHaveBeenCalledWith(expect.objectContaining({
       accountId: 2,
       symbol: '000001',
@@ -3382,6 +3089,7 @@ describe('PortfolioPage FX refresh', () => {
     await waitFor(() => expect(bRiskCalls).toBe(1));
 
     // Submit a trade on account B so post-trade snapshot commits while post-trade risk stays pending.
+    fireEvent.click(screen.getByText('＋ 添加交易行'));
     fireEvent.change(screen.getByPlaceholderText('股票代码（例如 600519）'), { target: { value: 'AAPL' } });
     fireEvent.change(screen.getByPlaceholderText('数量（必填）'), { target: { value: '5' } });
     fireEvent.change(screen.getByPlaceholderText('成交价（必填）'), { target: { value: '200' } });
@@ -3418,6 +3126,7 @@ describe('PortfolioPage FX refresh', () => {
     fireEvent.change(accountSelect, { target: { value: '1' } });
     await waitFor(() => expect(getSnapshot).toHaveBeenLastCalledWith({ accountId: 1, costMethod: 'fifo', includeRealtime: false }));
 
+    fireEvent.click(screen.getByText('＋ 添加交易行'));
     const tradeSymbolInput = screen.getByPlaceholderText('股票代码（例如 600519）') as HTMLInputElement;
     fireEvent.change(tradeSymbolInput, { target: { value: '600519' } });
     fireEvent.change(screen.getByPlaceholderText('数量（必填）'), { target: { value: '10' } });
@@ -3436,15 +3145,15 @@ describe('PortfolioPage FX refresh', () => {
 
     // Switch back to account A: already-submitted draft must be cleared so clicking submit cannot duplicate it.
     fireEvent.change(accountSelect, { target: { value: '1' } });
-    await waitFor(() => expect(tradeSymbolInput.value).toBe(''));
-    fireEvent.click(screen.getByRole('button', { name: '提交交易' }));
+    await waitFor(() => expect(tradeSymbolInput).not.toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: '提交交易' })).toBeNull();
     expect(createTrade).toHaveBeenCalledTimes(1);
 
     // Same guarantee for corporate actions.
     const corpSymbolInput = screen.getByPlaceholderText('股票代码') as HTMLInputElement;
     fireEvent.change(corpSymbolInput, { target: { value: '600519' } });
     fireEvent.change(screen.getByPlaceholderText('每股分红'), { target: { value: '1.5' } });
-    fireEvent.click(screen.getByRole('button', { name: '提交企业行为' }));
+    fireEvent.click(screen.getByRole('button', { name: '提交企业行为', hidden: true }));
     await waitFor(() => expect(createCorporateAction).toHaveBeenCalledTimes(1));
 
     fireEvent.change(accountSelect, { target: { value: '2' } });
@@ -3457,7 +3166,7 @@ describe('PortfolioPage FX refresh', () => {
 
     fireEvent.change(accountSelect, { target: { value: '1' } });
     await waitFor(() => expect(corpSymbolInput.value).toBe(''));
-    fireEvent.click(screen.getByRole('button', { name: '提交企业行为' }));
+    fireEvent.click(screen.getByRole('button', { name: '提交企业行为', hidden: true }));
     expect(createCorporateAction).toHaveBeenCalledTimes(1);
   });
 
@@ -3504,14 +3213,14 @@ describe('PortfolioPage FX refresh', () => {
     expect(dryRunCheckbox.checked).toBe(false);
 
     // Start real CSV import in account A.
-    fireEvent.click(screen.getByRole('button', { name: '提交导入' }));
+    fireEvent.click(screen.getByRole('button', { name: '提交导入', hidden: true }));
     await waitFor(() => expect(commitCsvImport).toHaveBeenCalledWith(1, 'huatai', csvFile, false));
 
     // Switch to account B and run dry-run import.
     fireEvent.change(accountSelect, { target: { value: '2' } });
     fireEvent.click(dryRunCheckbox);
     expect(dryRunCheckbox.checked).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: '提交导入' }));
+    fireEvent.click(screen.getByRole('button', { name: '提交导入', hidden: true }));
     await waitFor(() => expect(commitCsvImport).toHaveBeenCalledWith(2, 'huatai', csvFile, true));
 
     // B finishes first.
@@ -3666,6 +3375,7 @@ describe('PortfolioPage FX refresh', () => {
     fireEvent.click(screen.getByRole('button', { name: '刷新数据' }));
     await waitFor(() => expect(acc1SnapCall).toBe(2));
 
+    fireEvent.click(screen.getByText('＋ 添加交易行'));
     fireEvent.change(screen.getByPlaceholderText('股票代码（例如 600519）'), { target: { value: '600519' } });
     fireEvent.change(screen.getByPlaceholderText('数量（必填）'), { target: { value: '10' } });
     fireEvent.change(screen.getByPlaceholderText('成交价（必填）'), { target: { value: '150' } });
@@ -3692,6 +3402,7 @@ describe('PortfolioPage FX refresh', () => {
     expect(await screen.findByText('BEFORE_RISK_FAIL')).toBeInTheDocument();
     await waitFor(() => expect(acc1RiskCall).toBe(2));
 
+    fireEvent.click(screen.getByText('＋ 添加交易行'));
     fireEvent.change(screen.getByPlaceholderText('股票代码（例如 600519）'), { target: { value: '000001' } });
     fireEvent.change(screen.getByPlaceholderText('数量（必填）'), { target: { value: '20' } });
     fireEvent.change(screen.getByPlaceholderText('成交价（必填）'), { target: { value: '12' } });
@@ -3718,6 +3429,7 @@ describe('PortfolioPage FX refresh', () => {
     fireEvent.click(screen.getByRole('button', { name: '刷新汇率' }));
     expect(await screen.findByRole('button', { name: '刷新中...' })).toBeDisabled();
 
+    fireEvent.click(screen.getByText('＋ 添加交易行'));
     fireEvent.change(screen.getByPlaceholderText('股票代码（例如 600519）'), { target: { value: '600519' } });
     fireEvent.change(screen.getByPlaceholderText('数量（必填）'), { target: { value: '5' } });
     fireEvent.change(screen.getByPlaceholderText('成交价（必填）'), { target: { value: '160' } });
@@ -3758,6 +3470,7 @@ describe('PortfolioPage FX refresh', () => {
     fireEvent.click(screen.getByRole('button', { name: '刷新汇率' }));
     expect(await screen.findByRole('button', { name: '刷新中...' })).toBeDisabled();
 
+    fireEvent.click(screen.getByText('＋ 添加交易行'));
     fireEvent.change(screen.getByPlaceholderText('股票代码（例如 600519）'), { target: { value: '000001' } });
     fireEvent.change(screen.getByPlaceholderText('数量（必填）'), { target: { value: '5' } });
     fireEvent.change(screen.getByPlaceholderText('成交价（必填）'), { target: { value: '13' } });

@@ -121,8 +121,28 @@ export default function DailyReviewPage({ localOnly = false }: { localOnly?: boo
     }
   }
 
-  const vibePageUrl = ['127.0.0.1', 'localhost', '[::1]'].includes(window.location.hostname)
-    ? review?.vibe_page_url : null;
+  const host = window.location.hostname;
+  const localBrowser = ['127.0.0.1', 'localhost', '[::1]'].includes(host)
+    || /^(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.[0-9.]+$/.test(host);
+  // The bridge supplies a validated loopback URL. Embed the app root, not its review subroute.
+  const vibePageUrl = localBrowser && review?.vibe_page_url
+    ? new URL('/', review.vibe_page_url).href : null;
+
+  if (!localOnly && !vibePageUrl && review?.vibe_enabled) {
+    return <main className="mx-auto w-full max-w-7xl space-y-4 px-3 pb-8 md:px-6">
+      <header className="flex flex-wrap items-center gap-3 border-b border-subtle py-3">
+        <h1 className="mr-auto text-lg font-semibold">Vibe Research</h1>
+        <Link to="/daily-review/local" className="text-sm text-primary hover:underline">
+          {english ? 'Daily review' : '每日复盘'}
+        </Link>
+        <button type="button" disabled={busy} onClick={() => setRevision(value => value + 1)}
+          className="rounded-lg border border-subtle px-3 py-2 text-sm hover:bg-hover">
+          {english ? 'Refresh' : '刷新数据'}
+        </button>
+      </header>
+      <VibeReviewSections revision={revision} />
+    </main>;
+  }
 
   if (!localOnly && !vibePageUrl) {
     return (
@@ -136,7 +156,11 @@ export default function DailyReviewPage({ localOnly = false }: { localOnly?: boo
 
   if (vibePageUrl && !localOnly) {
     return (
-      <main className="flex h-[calc(100dvh-5rem)] min-h-0 w-full lg:h-[calc(100dvh-2rem)]">
+      <main className="flex h-[calc(100dvh-5rem)] min-h-0 w-full flex-col lg:h-[calc(100dvh-2rem)]">
+        <nav className="flex items-center justify-end gap-4 pb-2 text-xs text-primary">
+          <Link to="/daily-review/local">{english ? 'Local review' : '本地复盘'}</Link>
+          <a href={vibePageUrl} target="_blank" rel="noreferrer">{english ? 'Open Vibe Research ↗' : '新窗口打开 Vibe Research ↗'}</a>
+        </nav>
         <iframe src={vibePageUrl} title="Vibe Research Daily Review"
           className="min-h-0 w-full flex-1 rounded-lg border border-subtle bg-surface" />
       </main>

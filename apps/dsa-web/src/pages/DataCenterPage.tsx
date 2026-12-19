@@ -2,7 +2,7 @@ import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Database, RefreshCw, Settings2, TriangleAlert } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { dataCapabilityApi } from '../api/dataCapability';
+import { dataCapabilityApi, type DailyQuality } from '../api/dataCapability';
 import { AppPage, Badge, Button, Card, EmptyState, InlineAlert, Loading, PageHeader } from '../components/common';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import type { DataCapabilityOverview, DatasetQualityStatus, ProviderCapabilityStatus } from '../types/dataCapability';
@@ -46,6 +46,66 @@ function SummaryTile({ label, value, note }: { label: string; value: number; not
       <div className="mt-2 text-2xl font-semibold text-foreground">{value}</div>
       <div className="mt-1 text-xs text-muted-text">{note}</div>
     </div>
+  );
+}
+
+function DailyQualityPanel() {
+  const { language } = useUiLanguage();
+  const en = language === 'en';
+  const [report, setReport] = useState<DailyQuality>();
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [filter, setFilter] = useState('');
+  async function check(code?: string) {
+    setBusy(true);
+    setNotice('');
+    try {
+      if (code) {
+        const result = await dataCapabilityApi.repairDaily(code);
+        setNotice(result.error
+          ? (en ? 'No usable quote. Retry later.' : '数据源未返回可用行情，请稍后重试。')
+          : [code, result.source, en ? 'Rows added' : '新增日线', result.inserted].join(' '));
+      }
+      setReport(await dataCapabilityApi.dailyQuality());
+    } catch {
+      setReport(undefined);
+      setNotice(en ? 'Check failed. Refresh to verify.' : '请求失败，请重新检查以核实结果。');
+    } finally {
+      setBusy(false);
+    }
+  }
+  const rows = report?.issues.filter(row => row.code.includes(filter.trim()));
+  return (
+    <Card className="space-y-2 p-4 text-sm">
+      <div className="flex flex-wrap items-center gap-3">
+        <strong>{en ? 'Local daily bars · 5 sessions' : '本地日线 · 近 5 个交易日'}</strong>
+        <Button size="sm" disabled={busy} onClick={() => void check()}>
+          {busy ? (en ? 'Working…' : '处理中…') : (en ? 'Check coverage' : '检查行情')}
+        </Button>
+        <span role="status">{notice}</span>
+      </div>
+      {report && rows && <>
+        <p>{report.start} — {report.end} · {en ? 'Stocks' : '股票'} {report.totals.stock} · ETF {report.totals.etf}
+          {' · '}{en ? 'Gaps' : '缺日线'} {report.issues.filter(r => r.missing.length).length}
+          {' · '}{en ? 'Invalid' : '量价异常'} {report.issues.filter(r => r.invalid.length).length}</p>
+        <p className="text-xs text-secondary-text">{en
+          ? 'Symbols observed in the last 30 days. Check suspensions before filling gaps. Existing bars are preserved.'
+          : '范围为近 30 天有本地记录的标的。缺口可能来自停牌，补齐只新增日线。量价异常需单独核实。'}</p>
+        <input className="rounded border border-border bg-transparent px-2 py-1" value={filter}
+          placeholder={en ? 'Filter by code' : '按代码筛选'} onChange={e => setFilter(e.target.value)} />
+        <div className="max-h-72 overflow-auto">
+          {rows.map(row => <div key={row.code} className="flex flex-wrap items-center gap-3 border-b border-border py-2">
+            <strong>{row.code} {row.kind === 'etf' ? 'ETF' : ''}</strong>
+            <span>{en ? 'Latest' : '最新'} {row.latest}</span>
+            {!!row.missing.length && <span>{en ? 'Missing' : '缺失'} {row.missing.join(', ')}</span>}
+            {!!row.invalid.length && <span>{en ? 'Invalid' : '异常'} {row.invalid.join(', ')}</span>}
+            {!!row.missing.length && <Button size="sm" disabled={busy} onClick={() => void check(row.code)}>
+              {en ? 'Fill gaps' : '补齐缺口'}
+            </Button>}
+          </div>)}
+        </div>
+      </>}
+    </Card>
   );
 }
 
@@ -95,7 +155,7 @@ const DataCenterPage: React.FC = () => {
   }, [overview]);
 
   return (
-    <AppPage className="space-y-5">
+    <AppPage className="space-y-3">
       <PageHeader eyebrow="Data Center" title={t('dataCenter.title')} description={t('dataCenter.description')} />
 
       <div className="flex justify-end gap-2">
@@ -109,6 +169,8 @@ const DataCenterPage: React.FC = () => {
           <RefreshCw className="h-4 w-4" />{t('dataCenter.refresh')}
         </Button>
       </div>
+
+      <DailyQualityPanel />
 
       {error ? (
         <InlineAlert

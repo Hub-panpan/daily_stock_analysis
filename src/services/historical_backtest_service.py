@@ -10,7 +10,7 @@ import pandas as pd
 from sqlalchemy import select
 
 from data_provider.base import _is_etf_code
-from src.core.trading_calendar import get_market_for_stock, get_trading_dates
+from src.core.trading_calendar import get_market_for_stock, unobserved_sessions
 from src.services.index_board_service import IndexBoardService
 from src.services.rule_screening_service import RULE_NAMES
 from src.services.stock_diagnosis_service import _s1_markers, evaluate_historical_rule
@@ -185,7 +185,7 @@ def _reduce(position, config, bar, previous, metrics, line_values, s1, *, after_
             position.reductions_done.add(index)
 
 
-def _exit(position, config, bars, metrics, s1_dates, i):
+def _exit(position, config, bars, metrics, s1_dates, i, *, deadline=None, force_close=None):
     bar = bars[i]
     previous = bars[i - 1] if i else None
     line_values = metrics[i - 1] if config.trigger == "touch" and previous is not None else (
@@ -215,7 +215,8 @@ def _exit(position, config, bars, metrics, s1_dates, i):
                 after_profit=True, phase="after_profit")
     while position.remaining and position.target_index < len(config.take_profit):
         target = config.take_profit[position.target_index]
-        fill = _threshold_fill(bar, position.entry_price * (1 + target.gain / 100), config.trigger, upward=True)
+        level = position.entry_price + position.entry_price * target.gain / 100
+        fill = _threshold_fill(bar, level, config.trigger, upward=True)
         if fill is None:
             break
         position.target_index += 1
@@ -224,11 +225,37 @@ def _exit(position, config, bars, metrics, s1_dates, i):
             and (config.trigger == "close" or bar["close"] < bar["open"])):
         _reduce(position, config, bar, previous, metrics[i], line_values, bar["date"] in s1_dates,
                 after_profit=True, phase="after_profit")
-    if position.remaining and config.max_hold is not None and i - position.index + 1 >= config.max_hold:
+    limit = config.max_hold if deadline is None else deadline
+    close_end = config.force_close if force_close is None else force_close
+    if position.remaining and limit is not None and i - position.index + 1 >= limit:
         position.sell(bar["date"], bar["close"], 1, "max_hold")
-    if position.remaining and i == len(bars) - 1 and config.force_close:
+    if position.remaining and i == len(bars) - 1 and close_end:
         position.sell(bar["date"], bar["close"], 1, "end")
     position.peak = max(position.peak, bar["close"])
+
+
+def match_groups(config, bars, lines, metrics, i):
+    rule_matches = {}
+
+    def match(condition):
+        if condition.kind == "indicator":
+            return _indicator_match(condition, metrics, i)
+        params = condition.parameters
+        settings = {} if params is None else {
+            "j_threshold": params.j, "volume_ratio": params.volume_ratio,
+            "touch_lines": tuple((key, label) for key, label, enabled in (
+                ("white", "打到白线", params.touch_white), ("yellow", "打到黄线", params.touch_yellow)
+            ) if enabled),
+        }
+        cache_key = (condition.key, tuple(settings.items()))
+        if cache_key not in rule_matches:
+            result = evaluate_historical_rule(RULE_NAMES[condition.key], bars[:i + 1], lines[:i + 1], **settings)
+            rule_matches[cache_key] = None if any(factor["status"] == "insufficient"
+                for factor in result["factors"]) else {"matched": True, "unmatched": False}.get(result["status"])
+        return rule_matches[cache_key]
+
+    return _combine((_combine((match(item) for item in group.conditions), group.join)
+                       for group in config.entry_groups), config.entry_join)
 
 
 class HistoricalBacktestService:
@@ -273,9 +300,8 @@ class HistoricalBacktestService:
         bars = [bar for bar, _ in pairs]
         lines = [line for _, line in pairs]
         start, end = config.start.isoformat(), config.end.isoformat()
-        calendar = get_trading_dates(get_market_for_stock(code) or "cn", config.start, config.end)
         observed = {bar["date"] for bar in bars if start <= bar["date"] <= end}
-        missing = None if calendar is None else sorted({day.date().isoformat() for day in calendar} - observed)
+        missing = unobserved_sessions(get_market_for_stock(code) or "cn", config.start, config.end, observed)
         fingerprint = hashlib.sha256(json.dumps(bars, sort_keys=True).encode()).hexdigest()
         if not observed:
             return {"code": code, "first_available": None, "last_available": None, "missing_dates": missing,
@@ -320,27 +346,7 @@ class HistoricalBacktestService:
                     continue
                 if regime != (1 if config.market == "bull" else 0):
                     continue
-            rule_matches = {}
-
-            def match(condition):
-                if condition.kind == "indicator":
-                    return _indicator_match(condition, metrics, i)
-                params = condition.parameters
-                settings = {} if params is None else {
-                    "j_threshold": params.j, "volume_ratio": params.volume_ratio,
-                    "touch_lines": tuple((key, label) for key, label, enabled in (
-                        ("white", "打到白线", params.touch_white), ("yellow", "打到黄线", params.touch_yellow)
-                    ) if enabled),
-                }
-                cache_key = (condition.key, tuple(settings.items()))
-                if cache_key not in rule_matches:
-                    result = evaluate_historical_rule(RULE_NAMES[condition.key], bars[:i + 1], lines[:i + 1], **settings)
-                    rule_matches[cache_key] = None if any(factor["status"] == "insufficient"
-                        for factor in result["factors"]) else {"matched": True, "unmatched": False}.get(result["status"])
-                return rule_matches[cache_key]
-
-            signal = _combine((_combine((match(item) for item in group.conditions), group.join)
-                               for group in config.entry_groups), config.entry_join)
+            signal = match_groups(config, bars, lines, metrics, i)
             if signal is None:
                 insufficient += 1
             if not signal:

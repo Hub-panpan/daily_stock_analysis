@@ -547,7 +547,7 @@ def _classify_bare_code(bare: str) -> Tuple[str, str]:
             # ``data_provider/baostock_fetcher.py`` and
             # ``data_provider/yfinance_fetcher.py`` (and the
             # ``ETF_PREFIXES`` tuple in ``data_provider/base.py``):
-            #   51/52/56/58 -> sh (Shanghai ETF)
+            #   51/52/530/551/56/58 -> sh (Shanghai ETF)
             #   15/16/18    -> sz (Shenzhen ETF)
             # Routing them through ``CN`` was a review blocker
             # (``OR-COR-1b643ee6``) because ``_canonicalize_for_stock``
@@ -556,7 +556,7 @@ def _classify_bare_code(bare: str) -> Tuple[str, str]:
             # the routing here in lock-step with the fetchers ensures the
             # canonical_id this PR produces round-trips into ``BaseFetcher``
             # lookups unchanged.
-            if bare.startswith(("51", "52", "56", "58")):
+            if bare.startswith(("51", "52", "530", "551", "56", "58")):
                 return "SH", ParseStatus.STOCK
             if bare.startswith(("15", "16", "18")):
                 return "SZ", ParseStatus.STOCK

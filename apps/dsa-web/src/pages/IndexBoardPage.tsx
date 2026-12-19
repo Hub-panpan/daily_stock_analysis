@@ -14,7 +14,7 @@ const amvMaPeriods = [10, 20, 60] as const;
 const indexMaPeriods = [5, ...amvMaPeriods] as const;
 
 const indices: [IndexKey, string][] = [['amv', '活跃市值'], ['sh', '上证'], ['sz', '深证'], ['star50', '科创50'], ['growth', '创业板']];
-const button = 'rounded-lg px-3 py-2 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-cyan hover:bg-hover disabled:opacity-50';
+const button = 'rounded-md px-2.5 py-1.5 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-cyan hover:bg-hover disabled:opacity-50';
 export default function IndexBoardPage() {
   const [key, setKey] = useState<IndexKey>('amv');
   const [period, setPeriod] = useState<Period>('daily');
@@ -91,7 +91,7 @@ export default function IndexBoardPage() {
           <button
             key={id}
             type="button"
-            className={`min-h-10 flex-1 shrink-0 whitespace-nowrap border-b-2 px-2 text-sm transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan sm:flex-none sm:px-4 ${key === id ? 'border-cyan bg-hover font-semibold text-foreground' : 'border-transparent text-secondary-text'}`}
+            className={`min-h-10 flex-1 shrink-0 whitespace-nowrap border-b-2 px-2 text-sm transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan sm:flex-none sm:px-4 ${key === id ? 'selection-control font-semibold' : 'border-transparent text-secondary-text'}`}
             aria-pressed={key === id}
             onClick={() => { setKey(id); setFocusSignal(null); }}
           >{name}</button>
@@ -134,15 +134,15 @@ export default function IndexBoardPage() {
         </div>
       </header>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-1">
-        <div className="flex gap-1" role="group" aria-label="K线周期">{([['daily', '日K'], ['weekly', '周K'], ['monthly', '月K']] as const).map(([id, name]) => <button className={`${button} ${period === id ? 'bg-hover font-medium' : 'text-secondary-text'}`} aria-pressed={period === id} key={id} onClick={() => setPeriod(id)}>{name}</button>)}</div>
-        <div className="flex gap-1" role="group" aria-label="历史范围">{([['1y', '近1年'], ['5y', '近5年'], ['all', '全部']] as const).map(([id, name]) => <button className={`${button} ${window === id ? 'bg-hover font-medium' : 'text-secondary-text'}`} aria-pressed={window === id} key={id} onClick={() => setWindow(id)}>{name}</button>)}</div>
+        <div className="flex gap-1" role="group" aria-label="K线周期">{([['daily', '日K'], ['weekly', '周K'], ['monthly', '月K']] as const).map(([id, name]) => <button className={`${button} ${period === id ? 'selection-control font-medium' : 'text-secondary-text'}`} aria-pressed={period === id} key={id} onClick={() => setPeriod(id)}>{name}</button>)}</div>
+        <div className="flex gap-1" role="group" aria-label="历史范围">{([['1y', '近1年'], ['5y', '近5年'], ['all', '全部']] as const).map(([id, name]) => <button className={`${button} ${window === id ? 'selection-control font-medium' : 'text-secondary-text'}`} aria-pressed={window === id} key={id} onClick={() => setWindow(id)}>{name}</button>)}</div>
         <div className="flex flex-wrap items-center gap-1"><div className="flex gap-1" role="group" aria-label="均线指标">
-          {(isAmv ? amvMaPeriods : indexMaPeriods).map(n => <button key={n} className={`${button} ${ma.includes(n) ? 'bg-hover' : 'text-secondary-text'}`}
+          {(isAmv ? amvMaPeriods : indexMaPeriods).map(n => <button key={n} className={`${button} ${ma.includes(n) ? 'selection-control' : 'text-secondary-text'}`}
             aria-pressed={ma.includes(n)} onClick={() => setMaByKey(current => ({ ...current, [key]: ma.includes(n) ? ma.filter(value => value !== n) : [...ma, n] }))}>MA{n}</button>)}
         </div>
-          <div className="flex gap-1" role="group" aria-label="副图指标">{([['volume', 'VOL'], ['macd', 'MACD'], ['kdj', 'KDJ'], ...(isAmv ? [['brick', '砖形图'] as const] : [])] as const).map(([id, label]) => <button key={id} className={`${button} ${subs.includes(id) ? 'bg-hover' : 'text-secondary-text'}`} aria-pressed={subs.includes(id)} onClick={() => setSubs(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id])}>{label}</button>)}</div>
-          <button className={`${button} ${trend ? 'bg-hover' : ''}`} aria-pressed={trend} onClick={() => setTrendByKey(current => ({ ...current, [key]: !current[key] }))}>白黄线</button>
-          {isAmv && <><button className={`${button} ${regimes ? 'bg-hover' : ''}`} aria-pressed={regimes} onClick={() => setRegimes(v => !v)}>多空背景</button><button className={`${button} ${showTurns ? 'bg-hover' : ''}`}
+          <div className="flex gap-1" role="group" aria-label="副图指标">{([['volume', 'VOL'], ['macd', 'MACD'], ['kdj', 'KDJ'], ...(isAmv ? [['brick', '砖形图'] as const] : [])] as const).map(([id, label]) => <button key={id} className={`${button} ${subs.includes(id) ? 'selection-control' : 'text-secondary-text'}`} aria-pressed={subs.includes(id)} onClick={() => setSubs(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id])}>{label}</button>)}</div>
+          <button className={`${button} ${trend ? 'selection-control' : ''}`} aria-pressed={trend} onClick={() => setTrendByKey(current => ({ ...current, [key]: !current[key] }))}>白黄线</button>
+          {isAmv && <><button className={`${button} ${regimes ? 'selection-control' : ''}`} aria-pressed={regimes} onClick={() => setRegimes(v => !v)}>多空背景</button><button className={`${button} ${showTurns ? 'selection-control' : ''}`}
             aria-pressed={showTurns} onClick={() => setShowTurns(v => !v)}>B / S（MA10）</button>
             {subs.includes('brick') && <select aria-label="砖形图版本" className="rounded-lg border border-border bg-card px-2 py-2 text-sm" value={brickVersion} onChange={event => setBrickVersion(event.target.value as typeof brickVersion)}><option value="original">原版砖形</option><option value="optimized">优化版砖形</option></select>}
           </>}

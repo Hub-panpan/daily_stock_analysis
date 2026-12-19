@@ -1,5 +1,8 @@
+import { toggles, useReviewSettings } from './reviewChartSettings';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { ChevronLeft, ChevronRight, PanelRightClose, Maximize2, Minimize2 } from 'lucide-react';
+import './portfolio-review.css';
 import api from '../api';
 import IndexChart from '../components/index-board/IndexChart';
 import type { ChartSignal } from '../components/index-board/IndexChart';
@@ -7,6 +10,7 @@ import type { IndexBar, Period, SeriesIndicator, SubIndicator } from '../api/ind
 import { useStockIndex } from '../hooks/useStockIndex';
 import { normalizeStockCode } from '../utils/stockCode';
 
+type ReviewPeriod = Period | 'quarterly';
 type Cycle = {
   id: number; account_id: number; account_name: string; code: string; currency: string;
   opened: string; closed: string | null; days: number; buy_count: number; sell_count: number;
@@ -23,14 +27,16 @@ type ReviewTemplate = {
 };
 type Account = { id: number; name: string };
 type Detail = Cycle & {
-  period: Period; trades: Trade[]; review: Partial<Review>; bars: IndexBar[]; indicators: SeriesIndicator[];
+  markers?: { date: string; group: string; rules: string[] }[];
+  period: ReviewPeriod; trades: Trade[]; review: Partial<Review>; bars: IndexBar[]; indicators: SeriesIndicator[];
   quote_date: string | null; unrealized: number | null; entry_matches?: string[];
 };
 const endpoint = '/api/v1/portfolio/reviews';
-const tabs = ['流水', '笔记', '计划', '策略', 'AI评', '统计'] as const;
+const tabs = ['计划', '策略', '笔记', 'AI评', '流水', '统计'] as const;
 const emptyReview: Review = { plan: '', stop: '', strategy: '', note: '', checklist: [] };
-const periods: [Period, string][] = [['daily', '日K'], ['weekly', '周K'], ['monthly', '月K']];
-const indicators: SubIndicator[] = ['volume', 'kdj', 'brick'];
+const periods: [ReviewPeriod, string][] = [['daily', '日K'], ['weekly', '周K'], ['monthly', '月K'], ['quarterly', '季K']];
+const subKeys: SubIndicator[] = ['kdj', 'brick', 'volume', 'macd'];
+const containsDate = (bar: IndexBar, date: string) => bar.date <= date && (bar.period_end ?? bar.date) >= date;
 const input = 'w-full rounded-md border border-border bg-card px-2 py-1.5';
 const number = (value: number | null) => value == null ? '—' : value.toLocaleString('zh-CN', { maximumFractionDigits: 2 });
 
@@ -39,7 +45,12 @@ export default function PortfolioReviewPage() {
   const [account, setAccount] = useState('');
   const [scope, setScope] = useState('all');
   const [selected, setSelected] = useState<number>();
-  const [period, setPeriod] = useState<Period>('daily');
+  const [period, setPeriod] = useState<ReviewPeriod>('daily');
+  const { settings, set, handle } = useReviewSettings();
+  const [focus, setFocus] = useState<{cycle: number; date: string; trade?: number}>();
+  const { kdj, brick, volume, macd } = settings;
+  const indicators = useMemo(() => subKeys.filter(key => ({kdj, brick, volume, macd})[key]),
+    [kdj, brick, volume, macd]);
   const detailId = useRef<number>(undefined);
   const [detail, setDetail] = useState<Detail>();
   const [draft, setDraft] = useState<Review>(emptyReview);
@@ -47,6 +58,7 @@ export default function PortfolioReviewPage() {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [ai, setAi] = useState('');
+  const [expanded, setExpanded] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
   const [templates, setTemplates] = useState<ReviewTemplate[]>([]);
   const [availableAccounts, setAvailableAccounts] = useState<Account[]>([]);
@@ -109,30 +121,65 @@ export default function PortfolioReviewPage() {
   useEffect(() => {
     if (id == null) return;
     const abort = new AbortController();
-    api.get<Detail>(`${endpoint}/${id}`, { params: { period }, signal: abort.signal }).then(({data}) => {
+    api.get<Detail>(`${endpoint}/${id}`, { params: { period, signals: settings.strategy }, signal: abort.signal }).then(({data}) => {
       if (abort.signal.aborted) return;
       setDetail(data);
       if (detailId.current !== id) setDraft({ ...emptyReview, ...data.review });
       detailId.current = id;
     }).catch(() => { if (!abort.signal.aborted) setMessage('无法读取交易复盘。'); });
     return () => abort.abort();
-  }, [id, period]);
+  }, [id, period, settings.strategy]);
 
+  const picked = focus?.cycle === id ? focus : undefined;
+  const focusedBar = current?.bars.find(bar => picked && containsDate(bar, picked.date));
+  const review = useMemo(() => ({
+    cost: settings.cost, focus: focusedBar?.date,
+    onPick(date: string) {
+      const bar = current?.bars.find(item => item.date === date);
+      if (!current || !bar || !current.trades.some(t => containsDate(bar, t.date))) return;
+      setFocus({cycle: current.id, date});
+      setTab('流水');
+      setExpanded(true);
+      setFullscreen(false);
+    },
+  }), [current, settings.cost, focusedBar?.date]);
+  useEffect(() => {
+    if (picked?.trade != null && window.matchMedia('(max-width: 800px)').matches) {
+      document.querySelector('.review-chart')?.scrollIntoView?.({block: 'nearest'});
+    } else if (picked && expanded && tab === '流水') {
+      document.querySelector('.review-details tr[aria-selected=true]')?.scrollIntoView?.({block: 'nearest'});
+    }
+  }, [picked, expanded, tab, period]);
+  useEffect(() => {
+    if (!fullscreen) return;
+    const exit = (event: KeyboardEvent) => { if (event.key === 'Escape') setFullscreen(false); };
+    window.addEventListener('keydown', exit);
+    return () => window.removeEventListener('keydown', exit);
+  }, [fullscreen]);
   const signals = useMemo(() => {
     if (!current) return [];
     const grouped = new Map<string, ChartSignal>();
-    for (const trade of current.trades) {
-      const bar = current.bars.find(item => item.date <= trade.date && (item.period_end ?? item.date) >= trade.date);
+    if (settings.trades) for (const trade of current.trades) {
+      const bar = current.bars.find(item => containsDate(item, trade.date));
       if (!bar) continue;
-      const side = trade.side === 'buy' ? '买' : '卖';
-      const key = `${bar.date}:${side}`;
-      const description = `${side} ${trade.date} · ${trade.price} × ${trade.quantity} · 费税 ${number(trade.fee + trade.tax)}`;
+      const buy = trade.side === 'buy';
+      const key = bar.date + trade.side;
+      const description = `${buy ? '买' : '卖'} ${trade.date} · ${trade.price} × ${trade.quantity} · 金额 ${number(trade.amount)} · 费税 ${number(trade.fee + trade.tax)}`;
       const previous = grouped.get(key);
-      grouped.set(key, { date: bar.date, label: side, placement: trade.side === 'buy' ? 'below' : 'above',
-        detail: previous ? `${previous.detail}；${description}` : description });
+      grouped.set(key, { date: bar.date, label: buy ? 'B' : 'S', color: buy ? '#ef4444' : '#10b981',
+        placement: buy ? 'below' : 'above', detail: previous ? previous.detail+'；'+description : description });
+    }
+    if (settings.strategy) for (const marker of current.markers ?? []) {
+      const bar = current.bars.find(item => containsDate(item, marker.date));
+      if (!bar) continue;
+      const key = bar.date + marker.group;
+      const previous = grouped.get(key);
+      const text = marker.date+' '+marker.rules.join('、');
+      grouped.set(key, {date: bar.date, label: marker.group, shape: 'circle', color: '#579cff',
+        placement: marker.group === 'S1' ? 'above' : 'below', detail: previous ? previous.detail+'；'+text : text});
     }
     return [...grouped.values()];
-  }, [current]);
+  }, [current, settings.trades, settings.strategy]);
 
   async function save() {
     if (!current) return;
@@ -200,23 +247,43 @@ export default function PortfolioReviewPage() {
     return { currency, count: closed.length, winRate: closed.length ? wins.length / closed.length * 100 : null,
       ratio: wins.length && losses.length ? (profit / wins.length) / (loss / losses.length) : null, pnl: profit - loss };
   });
-  return <main className="space-y-3 px-2 pb-6 text-sm">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <div className="flex flex-wrap gap-2">
-        <select aria-label="复盘账户" className={input + ' max-w-44'} disabled={dirty || busy} value={account} onChange={event => setAccount(event.target.value)}>
-          <option value="">全部账户</option>{[...accounts].map(([key, name]) => <option key={key} value={key}>{name}</option>)}
-        </select>
-        <select aria-label="交易状态" className={input + ' max-w-36'} disabled={dirty || busy} value={scope} onChange={event => setScope(event.target.value)}>
-          <option value="all">全部交易</option><option value="open">持仓中</option><option value="closed">已清仓</option>
-        </select>
-      </div>
-      <div className="flex flex-wrap gap-2">
+  const activeName = active && names.get(normalizeStockCode(active.code));
+  function move(offset: number) {
+    setSelected(visible[currentIndex + offset].id);
+    setAi('');
+    setMessage('');
+  }
+  return <main className="trade-review min-w-0 space-y-2 pb-2 text-sm tabular-nums">
+    <header className="review-top">
+      <nav aria-label="持仓模式" className="review-switch">
+        <Link to="/portfolio">持仓总览</Link>
+        <Link to="/portfolio?mode=review" aria-current="page">交易复盘</Link>
+      </nav>
+      {active && <>
+        <div className="flex items-center gap-2">
+          <strong className="text-base">{activeName || active.code}</strong>
+          {activeName && <span className="text-secondary-text">{active.code}</span>}
+          <span className={active.closed ? 'text-secondary-text' : 'text-cyan'}>{active.closed ? '已清仓' : '持仓中'}</span>
+        </div>
+        <dl className="review-metrics">
+          <div><dt>持仓天数</dt><dd>{active.days} 天</dd></div>
+          <div><dt>买 / 卖</dt><dd>{active.buy_count} / {active.sell_count} 笔</dd></div>
+          <div><dt>累计买入</dt><dd>{number(active.buy_amount)} {active.currency}</dd></div>
+          <div><dt>建仓日</dt><dd>{active.opened}</dd></div>
+          {active.closed && <div><dt>清仓日</dt><dd>{active.closed}</dd></div>}
+        </dl>
+      </>}
+      <div className="review-actions">
+        {active && <>
+          <button aria-label="上一轮" title="上一轮" disabled={dirty || busy || currentIndex <= 0} onClick={() => move(-1)}><ChevronLeft size={15} /></button>
+          <span>复盘 {currentIndex + 1}/{visible.length}</span>
+          <button aria-label="下一轮" title="下一轮" disabled={dirty || busy || currentIndex + 1 >= visible.length} onClick={() => move(1)}><ChevronRight size={15} /></button>
+        </>}
         <button className="btn-secondary" disabled={busy} onClick={() => setNewTemplate('plan')}>＋计划</button>
         <button className="btn-secondary" disabled={busy} onClick={() => setNewTemplate('strategy')}>保存策略模板</button>
         <Link className="btn-secondary" to="/portfolio#portfolio-trade-entry">新增成交</Link>
-        <Link className="btn-secondary" to="/portfolio#portfolio-csv-import">导入流水</Link>
       </div>
-    </div>
+    </header>
     {newTemplate && <form onSubmit={saveTemplate} className="grid gap-2 rounded-xl border border-border bg-card p-3 sm:grid-cols-2">
       <h2 className="font-semibold sm:col-span-2">{newTemplate === 'plan' ? '新建事前计划' : '新建策略模板'}</h2>
       <label>名称<input name="title" className={input} required maxLength={160} /></label>
@@ -232,56 +299,105 @@ export default function PortfolioReviewPage() {
         <button type="button" className="btn-secondary" disabled={busy} onClick={() => setNewTemplate(null)}>取消</button></div>
     </form>}
     {message && <p role="status" className="text-secondary-text">{message}</p>}
-    {cycles && !visible.length && <p className="rounded-xl border border-border bg-card p-5 text-secondary-text">
-      {cycles.length ? '没有符合当前条件的交易。' : '还没有成交记录。录入或导入到账户后，交易轮次将在这里显示。'}
-    </p>}
-    {active && <div className="grid min-w-0 gap-2 xl:grid-cols-[184px_minmax(0,1fr)_minmax(310px,30%)]">
-      <aside className="space-y-1 rounded-xl border border-border bg-card p-2">
-        <h2 className="px-2 py-1 font-semibold">交易轮次 · {visible.length}</h2>
-        {visible.map(row => <button key={row.id} disabled={dirty || busy} aria-pressed={id === row.id}
-          className={`block w-full rounded-md px-2 py-2 text-left ${id === row.id ? 'bg-hover' : ''}`}
-          onClick={() => {setSelected(row.id);setAi('');setMessage('');}}>
-          <strong>{names.get(normalizeStockCode(row.code)) ?? row.code}</strong> <span className="text-xs text-secondary-text">{row.code}</span>
-          <span className="block text-xs text-secondary-text">{row.account_name} · {row.opened} · {row.closed ? '已清仓' : '持仓中'}</span>
-        </button>)}
-      </aside>
-      <section className={`min-w-0 rounded-xl border border-border bg-card ${fullscreen ? 'fixed inset-0 z-50 overflow-auto' : ''}`}>
-        <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
-          <strong className="mr-auto">{names.get(normalizeStockCode(active.code)) ?? active.code} <span className="text-secondary-text">{active.code}</span></strong>
-          <button disabled={dirty || busy || currentIndex <= 0} onClick={() => {setSelected(visible[currentIndex - 1].id);setAi('');}}>上一轮</button>
-          <span>{currentIndex + 1}/{visible.length}</span>
-          <button disabled={dirty || busy || currentIndex + 1 >= visible.length} onClick={() => {setSelected(visible[currentIndex + 1].id);setAi('');}}>下一轮</button>
-          {periods.map(([value, label]) => <button key={value} aria-pressed={value === period} disabled={busy}
-            className={`rounded px-2 py-1 ${value === period ? 'bg-hover' : ''}`} onClick={() => setPeriod(value)}>{label}</button>)}
-          <button onClick={() => setFullscreen(value => !value)}>{fullscreen ? '退出全屏' : '全屏'}</button>
+    <nav className="review-tools review-nav" aria-label="复盘视图">
+      <button onClick={() => set(prev => ({...prev, collapsed: !prev.collapsed}))}>
+        {settings.collapsed ? '展开轮次' : '收起轮次'}
+      </button>
+      <strong>交易 K 线</strong>
+      <div role="group" aria-label="复盘模块" className="review-switch">
+        {tabs.map(item => <button key={item} aria-pressed={expanded && tab === item}
+          onClick={() => { setTab(item); setExpanded(true); }}>{item}</button>)}
+      </div>
+    </nav>
+    <div style={{'--left': settings.left+'px', '--right': settings.right+'px'} as React.CSSProperties}
+      className={`review-grid ${settings.collapsed ? 'review-collapsed' : ''} ${expanded && active ? '' : 'review-wide'}`}>
+      <aside className="review-list">
+        <div className="sticky top-0 z-10 space-y-1.5 bg-card p-2">
+          <h2 className="flex justify-between font-semibold">交易轮次 <span className="text-cyan">{visible.length}</span></h2>
+        <select aria-label="复盘账户" className={input} disabled={dirty || busy} value={account} onChange={event => setAccount(event.target.value)}>
+          <option value="">全部账户</option>{[...accounts].map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+        </select>
+        <select aria-label="交易状态" className={input} disabled={dirty || busy} value={scope} onChange={event => setScope(event.target.value)}>
+          <option value="all">全部交易</option><option value="open">持仓中</option><option value="closed">已清仓</option>
+        </select>
         </div>
-        <p className="px-3 py-2 text-xs text-secondary-text">建仓 {active.opened} · {active.days} 天 · 买／卖 {active.buy_count}／{active.sell_count} 笔 · {active.closed ? `清仓 ${active.closed}` : '持仓中'}</p>
-        {chartReady && current?.bars.length ? <IndexChart bars={current.bars} indicators={current.indicators} signals={signals} ma={false}
-          subs={indicators} unit={current.currency} trend regimes={false} brickVersion="original" />
+        {visible.map(row => {
+          const name = names.get(normalizeStockCode(row.code));
+          return <button key={row.id} disabled={dirty || busy} aria-pressed={id === row.id}
+            onClick={() => {setSelected(row.id);setAi('');setMessage('');}}>
+            <span className="flex items-center justify-between gap-1">
+              <strong className="truncate">{name || row.code}</strong>
+              <small className={row.closed ? 'text-secondary-text' : 'text-cyan'}>{row.closed ? '已清仓' : '持仓中'}</small>
+            </span>
+            <span className="block truncate text-secondary-text">{name && row.code + ' · '}{row.account_name}</span>
+            <span className="text-secondary-text">{row.opened} · {row.days} 天</span>
+          </button>;
+        })}
+      </aside>
+      {!active ? <p className="p-5 text-secondary-text">
+        {!cycles ? '正在加载交易轮次…' : cycles.length ? '没有符合当前条件的交易。' : '还没有成交记录。录入到账户后，交易轮次将在这里显示。'}
+      </p> : <>
+      {!settings.collapsed && <button className="review-grip grip-left" aria-label="调整轮次宽度" {...handle('left')}/>}
+      {expanded && <button className="review-grip grip-right" aria-label="调整详情宽度" {...handle('right')}/>}
+      <section className={`review-chart ${fullscreen ? 'review-full' : ''}`}>
+        <div className="review-tools chart-controls">
+          {fullscreen && <strong>{activeName || active.code}</strong>}
+          {periods.map(([value, label]) => <button key={value} aria-pressed={value === period} disabled={busy}
+            onClick={() => setPeriod(value)}>{label}</button>)}
+          {(['trend','trades','cost'] as const).map(key => <button key={key} aria-pressed={settings[key]}
+            onClick={() => set(prev => ({...prev, [key]: !prev[key]}))}>{toggles[key]}</button>)}
+          <details className="relative" onBlur={e => {
+            if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false;
+          }}>
+            <summary>指标</summary>
+            <div className="review-options">
+              {(Object.keys(toggles) as (keyof typeof toggles)[]).slice(3).map(key =>
+                <button key={key} aria-pressed={settings[key]} onClick={() => set(prev => ({...prev, [key]: !prev[key]}))}>
+                  {toggles[key]}
+                </button>)}
+            </div>
+          </details>
+          {picked && <button onClick={() => setFocus(undefined)}>复位</button>}
+          <button className="ml-auto gap-1" onClick={() => setFullscreen(value => !value)}>
+            {fullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}{fullscreen ? '退出全屏' : '全屏'}
+          </button>
+        </div>
+        {chartReady && current?.bars.length ? <IndexChart review={review} rightOffset={15} bars={current.bars} indicators={current.indicators} signals={signals} ma={settings.ma}
+          subs={indicators} unit={current.currency} trend={settings.trend} regimes={false} brickVersion="original" />
           : <p className="p-6 text-secondary-text">{chartReady ? '本地没有覆盖该轮交易的日线。成交仍可在右侧查看。' : '正在读取复盘…'}</p>}
-        <p className="px-3 py-2 text-xs text-secondary-text">买卖标记按成交日期定位，十字线显示原始成交价和数量。 · <a href="https://www.tradingview.com/">TradingView Lightweight Charts™</a></p>
+        <p className="flex flex-wrap justify-between gap-1 px-2 py-1 text-xs text-secondary-text">
+          <span>{picked && !focusedBar ? '该笔成交缺少对应行情' : '点击买卖点查看流水 · 点击流水定位 K 线'}</span><a href="https://www.tradingview.com/">TradingView Lightweight Charts™</a>
+        </p>
       </section>
-      <aside className="min-w-0 rounded-xl border border-border bg-card p-3">
-        <div role="group" aria-label="复盘模块" className="mb-3 flex flex-wrap gap-1">
-          {tabs.map(item => <button key={item} aria-pressed={tab === item} onClick={() => setTab(item)}
-            className={`rounded-md px-2 py-1 ${tab === item ? 'bg-hover font-semibold' : 'text-secondary-text'}`}>{item}</button>)}
+      {expanded && <aside className="review-details">
+        <div className="mb-2 flex items-center justify-between border-b border-border pb-2">
+          <h2 className="font-semibold">{tab === '流水' ? '交易流水' : tab}</h2>
+          <span className="ml-auto mr-2 truncate text-xs text-secondary-text">{active.account_name}</span>
+          <button aria-label="收起详情" title="收起详情" onClick={() => setExpanded(false)}><PanelRightClose size={16} /></button>
         </div>
         {tab === '统计' ? <ul className="space-y-3">{stats.map(item => <li key={item.currency} className="rounded-md border border-border p-2">
           {item.currency} · 已清仓 {item.count} 轮<br />胜率 {item.winRate == null ? '—' : `${number(item.winRate)}%`} · 盈亏比 {number(item.ratio)}<br />已清仓盈亏（含分红） {number(item.pnl)}
         </li>)}</ul> : current && <>
           {tab === '流水' && <>
-            <div className="mb-2 space-y-1 text-xs tabular-nums">
-              <p>累计买入 {number(current.buy_amount)} · 卖出净回收 {number(current.sell_amount)} {current.currency}</p>
-              <p>已实现盈亏 {number(current.realized)} · 分红 {number(current.dividends)}</p>
-              <p>剩余 {number(current.quantity)} · 剩余成本 {number(current.cost)} · 浮动盈亏 {number(current.unrealized)}</p>
+            <dl className="review-summary">
+              <div><dt>卖出净回收</dt><dd>{number(current.sell_amount)}</dd></div>
+              <div><dt>已实现盈亏</dt><dd>{number(current.realized)}</dd></div>
+              <div><dt>分红</dt><dd>{number(current.dividends)}</dd></div>
+              <div><dt>剩余数量</dt><dd>{number(current.quantity)}</dd></div>
+              <div><dt>剩余成本</dt><dd>{number(current.cost)}</dd></div>
+              <div><dt>浮动盈亏</dt><dd className={current.unrealized ? current.unrealized > 0 ? 'text-red-500' : 'text-emerald-500' : ''}>{number(current.unrealized)}</dd></div>
+            </dl>
+            <div className="mb-2 text-xs text-secondary-text">
               {!current.closed && current.quote_date && <p>估值行情 {current.quote_date}（本地收盘）</p>}
               {current.entry_matches?.length ? <p>入场日收盘命中 {current.entry_matches.join('、')}</p> : null}
             </div>
-            <div className="max-h-[62vh] overflow-auto"><table className="w-full text-xs tabular-nums"><thead><tr>
-              {['方向','日期','价格','数量','费税'].map(col => <th key={col} className="p-1 text-left">{col}</th>)}
-            </tr></thead><tbody>{current.trades.map(trade => <tr key={trade.id} className="border-t border-border">
+            <div className="overflow-x-auto"><table className="w-full text-xs tabular-nums"><thead><tr>
+              {['方向','日期','价格','数量 / 金额','费税'].map(col => <th key={col} className="p-1 text-left">{col}</th>)}
+            </tr></thead><tbody>{current.trades.map(trade => <tr key={trade.id} className="cursor-pointer border-t border-border"
+              aria-selected={picked?.trade != null ? picked.trade === trade.id : !!focusedBar && containsDate(focusedBar, trade.date)}
+              onClick={() => setFocus({cycle: current.id, date: trade.date, trade: trade.id})}>
               <td className={trade.side === 'buy' ? 'text-red-500' : 'text-emerald-500'}>{trade.side === 'buy' ? '买' : '卖'}</td>
-              <td className="whitespace-nowrap p-1">{trade.date}</td><td>{trade.price}</td><td>{trade.quantity}</td><td>{number(trade.fee + trade.tax)}</td>
+              <td className="whitespace-nowrap p-1"><button aria-label={`定位 ${trade.date} ${trade.side === 'buy' ? '买入' : '卖出'}`}>{trade.date}</button></td><td>{trade.price}</td><td>{number(trade.quantity)}<small className="block text-secondary-text">{number(trade.amount)}</small></td><td>{number(trade.fee + trade.tax)}</td>
             </tr>)}</tbody></table></div>
             <Link className="mt-2 inline-block text-cyan underline" to="/portfolio#portfolio-events">在账本中修正流水</Link>
           </>}
@@ -341,7 +457,8 @@ export default function PortfolioReviewPage() {
             <button className="btn-secondary" onClick={() => exportReview('pdf')}>打印／PDF</button>
           </div>
         </>}
-      </aside>
-    </div>}
+      </aside>}
+      </>}
+    </div>
   </main>;
 }

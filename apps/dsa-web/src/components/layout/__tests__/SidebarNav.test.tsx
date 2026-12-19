@@ -27,14 +27,14 @@ vi.mock('../../theme/ThemeToggle', () => ({
 }));
 
 describe('SidebarNav', () => {
-  it('keeps screening directly after chat without requiring configuration', () => {
+  it('keeps screening directly before chat without requiring configuration', () => {
     render(<MemoryRouter initialEntries={['/']}><SidebarNav /></MemoryRouter>);
 
-    expect(screen.getByRole('link', { name: '选股' })).toHaveAttribute('href', '/screening');
+    expect(screen.getByRole('link', { name: '智能选股' })).toHaveAttribute('href', '/screening');
     const hrefs = within(screen.getByRole('navigation', { name: '主导航' }))
       .getAllByRole('link')
       .map((link) => link.getAttribute('href'));
-    expect(hrefs.slice(0, 9)).toEqual(['/', '/daily-review/local', '/daily-review', '/watchlist', '/indices', '/chat', '/screening', '/portfolio', '/decision-signals']);
+    expect(hrefs.slice(0, 10)).toEqual(['/', '/daily-review/local', '/daily-review', '/watchlist', '/indices', '/etf', '/screening', '/chat', '/portfolio', '/decision-signals']);
     expect(screen.getByText('投研分析')).toBeInTheDocument();
     expect(screen.getByText('组合与验证')).toBeInTheDocument();
     expect(screen.getByText('系统')).toBeInTheDocument();

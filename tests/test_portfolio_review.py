@@ -30,3 +30,38 @@ def test_review_uses_existing_ledger_and_fifo_with_split(tmp_path):
     detail = service.detail(closed["id"], "daily")
     assert detail["review"] == {"note": "先减仓再清仓"}
     assert len(detail["trades"]) == 3 and detail["unrealized"] is None
+    history = service._find(closed["id"])["cost_history"]
+    assert history == {date(2026, 5, 1): 20.2, date(2026, 5, 3): 10.1,
+                       date(2026, 5, 4): 10.1, date(2026, 5, 5): None}
+
+
+def test_quarterly_review_preserves_missing_amount():
+    from src.services.index_board_service import aggregate_bars
+
+    bars = [dict(date=day, open=1, high=3, low=1, close=2, volume=10, amount=amount)
+            for day, amount in [("2026-01-05", 10), ("2026-03-31", None), ("2026-04-01", 20)]]
+    first, second = aggregate_bars(bars, "quarterly")
+    assert first["period_end"] == "2026-03-31" and first["amount"] is None
+    assert first["volume"] == 20 and second["amount"] == 20
+
+
+def test_review_chart_includes_six_calendar_months(tmp_path):
+    import pandas as pd
+
+    db = DatabaseManager(db_url=f"sqlite:///{tmp_path / 'chart.db'}")
+    with db.get_session() as session:
+        account = PortfolioAccount(name="测试账户", market="cn", base_currency="CNY")
+        session.add(account)
+        session.flush()
+        session.add(PortfolioTrade(account_id=account.id, symbol="600519", market="cn",
+                                   currency="CNY", trade_date=date(2023, 8, 31), side="buy",
+                                   quantity=10, price=20, fee=0))
+        session.commit()
+    bars = [dict(date=day, open=20, high=21, low=19, close=20, volume=100)
+            for day in ("2023-02-27", "2023-02-28", "2023-08-31")]
+    db.save_daily_data(pd.DataFrame(bars), "600519", data_source="test", canonical_id="sh600519")
+    service = PortfolioReviewService(db)
+    detail = service.detail(service.list()[0]["id"], "daily")
+    assert [bar["date"] for bar in detail["bars"]] == ["2023-02-28", "2023-08-31"]
+    assert [bar["unit_cost"] for bar in detail["bars"]] == [None, 20]
+    assert detail["opened"] == date(2023, 8, 31)

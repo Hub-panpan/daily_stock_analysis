@@ -380,7 +380,7 @@ export default function RuleScreeningPage() {
       <fieldset disabled={busy} className="flex flex-wrap gap-2">
         <legend className="mb-1 font-medium">战法规则</legend>
         {Object.entries(options?.rules ?? {}).map(([key, label]) => <label key={key}
-          className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 ${rules.includes(key) ? 'border-cyan bg-hover' : 'border-border'}`}>
+          className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 ${rules.includes(key) ? 'selection-surface' : 'border-border'}`}>
           <input type="checkbox" checked={rules.includes(key)}
             onChange={event => setRules(items => event.target.checked ? [...items, key] : items.filter(item => item !== key))} />
           {label}
@@ -478,7 +478,7 @@ export default function RuleScreeningPage() {
           <ul ref={listRef} className="max-h-[70dvh] space-y-1 overflow-auto p-1">
             {filtered.map(row => <li key={row.code}><button type="button" aria-pressed={candidate?.code === row.code}
               onClick={() => selectCandidate(row, true)}
-              className={`w-full rounded-lg border px-2 py-2 text-left ${candidate?.code === row.code ? 'border-cyan bg-hover' : 'border-transparent hover:bg-hover'}`}>
+              className={`w-full rounded-lg border px-2 py-2 text-left ${candidate?.code === row.code ? 'selection-surface' : 'border-transparent hover:bg-hover'}`}>
               <strong>{names.get(normalizeStockCode(row.code)) ?? row.code}</strong> <span className="text-xs text-secondary-text">{row.code}</span>
               <div className="mt-1 flex items-start justify-between gap-1 text-xs">
                 <span className="text-secondary-text">{row.rules.map(rule => options?.rules[rule] ?? rule).join('、')}</span>
@@ -503,7 +503,7 @@ export default function RuleScreeningPage() {
               onClick={() => void addCandidate(candidate.code)}>{candidateSaved ? '已在自选' : adding ? '加入中…' : '加入自选'}</button>
           </div>
           {addError && <p role="alert" className="text-danger">{addError}</p>}
-          <RuleCandidatePreview code={candidate.code} date={result.as_of} hits={candidate.rules.map(rule => options?.rules[rule] ?? rule)} />
+          <RuleCandidatePreview key={result.run_id} code={candidate.code} nextCode={filtered[selectedIndex + 1]?.code} date={result.as_of} hits={candidate.rules.map(rule => options?.rules[rule] ?? rule)} />
         </div>}
         {!candidate && <p className="p-4 text-secondary-text">没有符合当前过滤条件的证券。</p>}
       </div>}

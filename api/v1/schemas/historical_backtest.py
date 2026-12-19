@@ -48,15 +48,7 @@ class EntryGroup(BaseModel):
     conditions: list[EntryCondition] = Field(min_length=1, max_length=12)
 
 
-class HistoricalBacktestRequest(BaseModel):
-    codes: list[str] = Field(min_length=1, max_length=10)
-    asset: Literal["stock", "etf"] = "stock"
-    start: date
-    end: date
-    entry_join: Literal["all", "any"] = "any"
-    entry_groups: list[EntryGroup] = Field(min_length=1, max_length=8)
-    market: Literal["any", "bull", "bear"] = "any"
-    entry: Literal["close", "next_open"] = "next_open"
+class ExitRules(BaseModel):
     trigger: Literal["touch", "close"] = "touch"
     stop_loss_group: Literal[0, 1, 2, 3] = 0
     stop_groups: dict[int, Literal["all", "any"]] = Field(default_factory=dict)
@@ -67,6 +59,36 @@ class HistoricalBacktestRequest(BaseModel):
     take_profit: list[ProfitTarget] = Field(default_factory=list, max_length=10)
     reductions: list[Reduction] = Field(default_factory=list, max_length=12)
     reduction_join: Literal["all", "any"] = "any"
+
+    @model_validator(mode="after")
+    def validate_targets(self):
+        levels = [target.gain for target in self.take_profit]
+        if levels != sorted(set(levels)) or sum(target.portion for target in self.take_profit) > 100 + 1e-9:
+            raise ValueError("止盈涨幅须严格递增，卖出比例合计最多 100%")
+        return self
+
+
+class LabExit(ExitRules):
+    name: str = Field(min_length=1, max_length=40)
+
+
+class ExecutionCosts(BaseModel):
+    conservative: bool = True
+    force_close: bool = False
+    sell_bps: FiniteFloat | None = Field(default=None, ge=0, le=100)
+    tax_bps: FiniteFloat = Field(default=0, ge=0, le=100)
+    slip_bps: FiniteFloat = Field(default=0, ge=0, le=100)
+
+
+class HistoricalBacktestRequest(ExitRules):
+    codes: list[str] = Field(min_length=1, max_length=10)
+    asset: Literal["stock", "etf"] = "stock"
+    start: date
+    end: date
+    entry_join: Literal["all", "any"] = "any"
+    entry_groups: list[EntryGroup] = Field(min_length=1, max_length=8)
+    market: Literal["any", "bull", "bear"] = "any"
+    entry: Literal["close", "next_open"] = "next_open"
     max_hold: int | None = Field(default=None, ge=1, le=1300)
     force_close: bool = True
     fee_bps: FiniteFloat = Field(default=0, ge=0, le=100)
@@ -81,7 +103,4 @@ class HistoricalBacktestRequest(BaseModel):
             earliest = self.end.replace(year=self.end.year - 5, day=28)
         if not earliest <= self.start <= self.end:
             raise ValueError("回测区间须按日期顺序且最长五年")
-        levels = [target.gain for target in self.take_profit]
-        if levels != sorted(set(levels)) or sum(target.portion for target in self.take_profit) > 100 + 1e-9:
-            raise ValueError("止盈涨幅须严格递增，卖出比例合计最多 100%")
         return self

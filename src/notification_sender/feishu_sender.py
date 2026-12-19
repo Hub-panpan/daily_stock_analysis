@@ -35,6 +35,7 @@ from src.formatters import (
     strip_hidden_markdown_metadata,
 )
 from src.report_language import SUPPORTED_REPORT_LANGUAGES, get_report_labels
+from src.services.report_viewmodel import MarketReviewViewModel
 from src.services.feishu_card_builder import (
     build_feishu_cards_v2,
     extract_card_v2_fallback_markdown,
@@ -505,12 +506,18 @@ class FeishuSender:
             so the caller should automatically fall back to Card 1.0;
             ``False`` when delivery outcome is ambiguous (timeout/network error) or a later card failed.
         """
-        def _prepare(web_url: str) -> Optional[list[Tuple[Dict[str, Any], str]]]:
+        budget = max(2_000, min(self._feishu_max_bytes, _APP_MAX_REQUEST_BYTES) - 4_000)
+        # Only standalone market reviews use the larger default. Respect explicit budgets.
+        review = isinstance(viewmodel, MarketReviewViewModel)
+        if review and self._feishu_max_bytes == 20_000 and not os.getenv("FEISHU_MAX_BYTES"):
+            budget = 24_000
+
+        def _prepare(web_url: str, card_budget: int) -> Optional[list[Tuple[Dict[str, Any], str]]]:
             try:
                 cards = build_feishu_cards_v2(
                     viewmodel,
                     web_url=web_url,
-                    max_card_bytes=max(2_000, min(self._feishu_max_bytes, _APP_MAX_REQUEST_BYTES) - 4_000),
+                    max_card_bytes=card_budget,
                     ensure_ascii_budget=False,
                 )
             except Exception as e:
@@ -520,13 +527,16 @@ class FeishuSender:
                 return None
             prepared = [(card, json.dumps(card, ensure_ascii=False)) for card in cards]
             if any(self._app_card_request_bytes(payload) > _APP_MAX_REQUEST_BYTES for _, payload in prepared):
+                # Rebuild before sending anything if JSON escaping consumed the headroom.
+                if review and card_budget > 16_000:
+                    return _prepare(web_url, 16_000)
                 return None
             return prepared
 
-        prepared_cards = _prepare(self._web_url)
+        prepared_cards = _prepare(self._web_url, budget)
         if prepared_cards is None and self._web_url:
             logger.warning("Feishu App Bot Card 2.0 exceeded budget, retrying without workbench button")
-            prepared_cards = _prepare("")
+            prepared_cards = _prepare("", budget)
         if not prepared_cards:
             logger.warning("Feishu App Bot Card 2.0 unavailable or over size limit, falling back to Card 1.0")
             return None

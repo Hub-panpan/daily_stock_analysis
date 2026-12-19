@@ -73,7 +73,7 @@ for (const state of ['complete', 'missing-price', 'snapshot-error', 'invalid-top
       await route.fulfill({ json });
     });
     await page.goto('/portfolio');
-    const dashboard = page.locator('section').filter({ has: page.getByText('风险与暴露看板', { exact: true }) });
+    const dashboard = page.locator('section').filter({ has: page.getByText('持仓风险看板', { exact: true }) });
     await expect(dashboard).toBeVisible();
     await expect(page.getByRole('button', { name: '刷新数据', exact: true })).toBeVisible();
     if (state === 'snapshot-error') {
@@ -87,19 +87,19 @@ for (const state of ['complete', 'missing-price', 'snapshot-error', 'invalid-top
     if (state === 'empty') {
       await expect(dashboard.getByText('总市值: CNY 0.00')).toBeVisible();
       await expect(dashboard.getByText('持仓: 0')).toBeVisible();
-      await expect(dashboard.getByText('暂无暴露数据')).toHaveCount(2);
+
       await expect(page.getByText('当前无持仓数据', { exact: true })).toBeVisible();
     }
     if (state === 'rounded-tail') {
       await expect(dashboard.getByText('Top1: 600519')).toBeVisible();
       await expect(dashboard.getByText('Top1: 白酒')).toBeVisible();
-      await expect(dashboard.getByText('100.00%')).toHaveCount(4);
+      await expect(dashboard.getByText('100.00%')).toHaveCount(2);
       await expect(page.locator('.recharts-pie-sector')).toHaveCount(1);
       await expect(page.getByText('暂无集中度数据', { exact: true })).toHaveCount(0);
     }
     if (state === 'complete') {
       await expect(dashboard.getByText('Top1: 600519')).toBeVisible();
-      await expect(dashboard.getByText('60.00%')).toHaveCount(3);
+      await expect(dashboard.getByText('60.00%')).toHaveCount(1);
     }
     if (state === 'invalid-top') {
       await expect(dashboard.getByText('Top1: AAPL')).toHaveCount(0);
@@ -110,7 +110,7 @@ for (const state of ['complete', 'missing-price', 'snapshot-error', 'invalid-top
       await expect(dashboard.getByText('Top1: 600519')).toBeVisible();
       await expect(page.getByText('行业数据暂不可用，当前展示个股集中度', { exact: true })).toBeVisible();
     }
-    if (state === 'missing-price') await expect(dashboard.getByText('暴露不可用')).toHaveCount(2);
+    await expect(dashboard.getByText(/市场暴露|币种暴露/)).toHaveCount(0);
     for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
       await page.setViewportSize(viewport);
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

@@ -26,7 +26,7 @@ for (const { language, scope, method } of [
       return route.fulfill({ json: { items: [], tasks: [], total: 0, page: 1 } });
     });
 
-    await page.goto('/backtest');
+    await page.goto('/backtest?mode=analysis');
     await expect(page.getByText(scope, { exact: true })).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText(method, { exact: false })).toBeVisible();
     await expect(page.getByText('+10.00%', { exact: true }).first()).toBeVisible();

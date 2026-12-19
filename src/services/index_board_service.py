@@ -116,7 +116,8 @@ def aggregate_bars(bars, period):
         return bars
     frame = pd.DataFrame(bars)
     frame["date"] = pd.to_datetime(frame["date"])
-    grouped = frame.groupby(frame["date"].dt.to_period("W-SUN" if period == "weekly" else "M"))
+    frequency = {"weekly": "W-SUN", "quarterly": "Q"}.get(period, "M")
+    grouped = frame.groupby(frame["date"].dt.to_period(frequency))
     result = []
     for _, group in grouped:
         result.append({
@@ -124,6 +125,8 @@ def aggregate_bars(bars, period):
             "open": float(group.iloc[0]["open"]), "close": float(group.iloc[-1]["close"]),
             "high": float(group["high"].max()), "low": float(group["low"].min()),
             "period_end": group.iloc[-1]["date"].strftime("%Y-%m-%d"),
+            **({"amount": float(group["amount"].sum()) if group["amount"].notna().all() else None}
+               if "amount" in group else {}),
             "volume": float(group["volume"].sum()) if group["volume"].notna().all() else None,
         })
     return result

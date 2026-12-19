@@ -1464,3 +1464,29 @@ def test_email_card_renderer_prefers_pyinstaller_meipass_and_packaging_bundles_t
     for script_text in (win_script, mac_script):
         assert "email_report.html.j2" in script_text
         assert "report_markdown.j2" in script_text
+
+
+def test_app_review_single_card_and_serialized_size_retry(monkeypatch):
+    monkeypatch.delenv("FEISHU_MAX_BYTES", raising=False)
+    sender = FeishuSender(SimpleNamespace(feishu_max_bytes=20000))
+    vm = replace(_sample_market_review(), summary_markdown="市场复盘数据" * 850 + "末尾标记")
+
+    def size(payload):
+        return len(json.dumps({"content": payload}, ensure_ascii=False).encode())
+
+    with patch.object(sender, "_app_send_raw", return_value=True) as send, \
+            patch.object(sender, "_app_card_request_bytes", side_effect=size) as measure:
+        assert sender._try_send_v2_via_app_bot(object(), vm)
+        assert send.call_count == 1
+        assert "末尾标记" in send.call_args.args[2]
+        send.reset_mock()
+        measure.side_effect = lambda payload: 30001 if size(payload) > 17000 else size(payload)
+        assert sender._try_send_v2_via_app_bot(object(), vm)
+        assert send.call_count > 1
+        assert all(size(call.args[2]) <= 17000 for call in send.call_args_list)
+        assert "末尾标记" in send.call_args.args[2]
+        monkeypatch.setenv("FEISHU_MAX_BYTES", "20000")
+        measure.side_effect = size
+        send.reset_mock()
+        assert sender._try_send_v2_via_app_bot(object(), vm)
+        assert send.call_count > 1

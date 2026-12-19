@@ -213,6 +213,33 @@ class MarketIndex:
         }
 
 
+def _turnover_change_pct(target, amount, config):
+    """Compare only adjacent CN review sessions in the same CNY unit."""
+    import math
+    from src.core.trading_calendar import get_trading_dates
+    from src.services.daily_market_context import DailyMarketContextService
+
+    if not amount or amount <= 0 or not math.isfinite(amount):
+        return None
+    sessions = get_trading_dates('cn', target - timedelta(days=30), target)
+    if sessions is None or len(sessions) < 2 or sessions[-1].date() != target:
+        return None
+    previous = sessions[-2].date()
+    context = DailyMarketContextService().get_context(
+        region='cn', config=config, notifier=None, allow_generate=False, target_date=previous,
+    )
+    payload = (context.market_review_payload if context else None) or {}
+    payload = (payload.get('markets') or {}).get('cn', payload)
+    breadth = payload.get('breadth') or {}
+    if (payload.get('date') != str(previous) or payload.get('region') != 'cn'
+            or breadth.get('turnover_unit') not in ('亿', 'CNY 100m')):
+        return None
+    prior = breadth.get('total_amount')
+    if isinstance(prior, (float, int)) and not isinstance(prior, bool) and prior > 0 and math.isfinite(prior):
+        return (amount / prior - 1) * 100
+    return None
+
+
 @dataclass
 class MarketOverview:
     """市场概览数据"""
@@ -233,6 +260,8 @@ class MarketOverview:
     bottom_concepts: List[Dict] = field(default_factory=list) # 跌幅前5概念
     amv_context: Optional[Dict[str, Any]] = None
     market_stats_received: bool = False
+    turnover_change_pct: Optional[float] = None
+    review_region: str = ""
 
     @property
     def has_market_stats(self) -> bool:
@@ -778,7 +807,7 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
         """
         now = get_market_now(self.region) if self.region in {"tw", "au"} else datetime.now()
         today = now.strftime('%Y-%m-%d')
-        overview = MarketOverview(date=today)
+        overview = MarketOverview(date=today, review_region=self.region)
         
         # 1. 获取主要指数行情（按 region 切换 A 股/美股）
         self._emit_progress(progress_callback, 20, self._stage_progress_message("indices"))
@@ -1460,6 +1489,7 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
                 "limit_up_count": overview.limit_up_count,
                 "limit_down_count": overview.limit_down_count,
                 "total_amount": overview.total_amount,
+                "turnover_change_pct": getattr(overview, "turnover_change_pct", None),
                 "turnover_unit": self._get_turnover_unit_label(),
             }
 
@@ -2631,6 +2661,8 @@ Focus on specific themes when available. Use broad industries as context."""
 - 上涨: {overview.up_count} 家 | 下跌: {overview.down_count} 家 | 平盘: {overview.flat_count} 家
 - 涨停: {overview.limit_up_count} 家 | 跌停: {overview.limit_down_count} 家
 - 两市成交额: {overview.total_amount:.0f} 亿元"""
+                if getattr(overview, 'turnover_change_pct', None) is not None:
+                    stats_block += f"\n- 两市成交额较前一交易日变化 {overview.turnover_change_pct:+.2f}%。优先使用此同口径数据。"
 
             if self.profile.has_sector_rankings:
                 sector_block = f"""## 板块表现
@@ -2980,6 +3012,11 @@ Market conditions can change quickly. The data above is for reference only and d
                 from src.services.index_board_updates import ensure_indices_current
                 from src.services.market_series_context import build_amv_context
                 target = get_frozen_target_date() or get_effective_trading_date('cn')
+                if str(target) == overview.date:
+                    try:
+                        overview.turnover_change_pct = _turnover_change_pct(target, overview.total_amount, self.config)
+                    except Exception:
+                        logger.warning("Previous review turnover unavailable", exc_info=True)
                 if not get_frozen_target_date() and getattr(self.config, 'index_board_auto_update_enabled', False):
                     ensure_indices_current(target=target)
                 overview.amv_context = build_amv_context(target=target)

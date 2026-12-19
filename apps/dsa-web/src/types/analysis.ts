@@ -421,6 +421,26 @@ export interface StrategyConsensusSummary {
   conflictSeverity: StrategyConflictSeverity;
 }
 
+export type CandlestickPatternId =
+  | 'morning_star'
+  | 'evening_star'
+  | 'bullish_engulfing'
+  | 'bearish_engulfing'
+  | 'three_white_soldiers'
+  | 'three_black_crows'
+  | 'hammer'
+  | 'hanging_man'
+  | 'inverted_hammer'
+  | 'shooting_star'
+  | 'double_bottom';
+
+export interface CandlestickPatternEvidence {
+  patternId: CandlestickPatternId;
+  direction: 'bullish' | 'bearish';
+  strength: 'medium' | 'strong';
+  confirmedDate: string;
+}
+
 /** Details section */
 export interface ReportDetails {
   newsContent?: string;
@@ -435,6 +455,7 @@ export interface ReportDetails {
   conceptRankings?: SectorRankings;
   marketStructure?: MarketStructureContext | null;
   strategyConsensus?: StrategyConsensusSummary | null;
+  candlestickPatterns?: CandlestickPatternEvidence[] | null;
 }
 
 /** Full analysis report */
@@ -682,6 +703,32 @@ export interface StockBarItem {
 export interface StockBarResponse {
   total: number;
   items: StockBarItem[];
+}
+
+
+// ============ Daily History Types (issue #1661 首页历史区日期回看) ============
+
+export interface DailyHistoryItem {
+  id: number;
+  code: string;
+  name?: string;
+  reportType?: string;
+  sentimentScore?: number | null;
+  sentimentLabel?: string | null;
+  operationAdvice?: string | null;
+  action?: DecisionAction | null;
+  actionLabel?: string | null;
+  trendPrediction?: string | null;
+  isLatest: boolean;
+  analysisCount: number;
+  createdAt?: string;
+}
+
+export interface DailyHistoryListResponse {
+  total: number;
+  page: number;
+  limit: number;
+  items: DailyHistoryItem[];
 }
 
 // ============ Error Types ============

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Activity, BarChart3, Bell, CalendarDays, ExternalLink, BriefcaseBusiness, Database, Gauge, Home, LogOut, MessageSquareQuote, PanelLeftClose, PanelLeftOpen, Search, Settings2 } from 'lucide-react';
+import { Layers, Activity, BarChart3, Bell, CalendarDays, ExternalLink, BriefcaseBusiness, Database, Gauge, Home, LogOut, MessageSquareQuote, PanelLeftClose, PanelLeftOpen, Search, Settings2 } from 'lucide-react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { useAgentChatStore } from '../../stores/agentChatStore';
@@ -45,8 +45,9 @@ const NAV_GROUPS: NavGroup[] = [
       { key: 'vibe-research', labelKey: 'layout.nav.vibeResearch', to: '/daily-review', icon: BarChart3, exact: true },
       { key: 'watchlist', labelKey: 'layout.nav.watchlist', to: '/watchlist', icon: Activity },
       { key: 'indices', labelKey: 'layout.nav.indices', to: '/indices', icon: BarChart3 },
-      { key: 'chat', labelKey: 'layout.nav.chat', to: '/chat', icon: MessageSquareQuote, badge: 'completion' },
+      { key: 'etf', labelKey: 'layout.nav.etf', to: '/etf', icon: Layers },
       { key: 'screening', labelKey: 'layout.nav.screening', to: '/screening', icon: Search },
+      { key: 'chat', labelKey: 'layout.nav.chat', to: '/chat', icon: MessageSquareQuote, badge: 'completion' },
     ],
   },
   {
@@ -81,7 +82,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onTog
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const isRail = variant === 'rail';
   const itemBaseClass = cn(
-    'group relative flex h-[var(--nav-item-height)] w-full lg:h-[2.375rem] items-center overflow-hidden rounded-2xl border border-transparent text-sm leading-none text-secondary-text transition-all',
+    'group relative flex h-[var(--nav-item-height)] w-full lg:h-9 items-center overflow-hidden rounded-lg border border-transparent text-sm leading-none text-secondary-text transition-all',
     collapsed
       ? 'justify-center px-0'
       : isRail

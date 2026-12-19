@@ -589,3 +589,43 @@ class TestNotificationViewModelWiring(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_feishu_review_grid_retains_frozen_amv_and_hides_stale_switch():
+    from src.core.market_review import build_market_review_viewmodel_from_context
+    from src.services.feishu_card_builder import build_feishu_cards_v2, extract_card_v2_fallback_markdown
+
+    payload = dict(date="2026-12-16", region="cn", breadth=dict(
+        up_count=1513, down_count=3943, flat_count=119, limit_up_count=35, limit_down_count=28,
+        total_amount=14101.63, turnover_change_pct=3.698,
+    ), amv_context=dict(
+        target="2026-12-16", as_of="2026-12-15", stale=True, close=142514.7, change_pct=-1.35,
+        regime=dict(kind=0, days=8, thresholds=dict(long_2d=.04)), regime_changed=True, two_day_pct=-1.82,
+    ))
+    vm = build_market_review_viewmodel_from_context(payload=payload)
+    assert [m.value for m in vm.overview_rows] == ["1,513", "3,943", "35", "28", "1.41 万亿", "+3.70%"]
+    assert [m.value for m in vm.amv_rows] == ["14.25 万亿", "-1.35%", "空头区间", "第 8 个数据日"]
+    text = extract_card_v2_fallback_markdown(build_feishu_cards_v2(vm)[0])
+    assert "数据滞后" in text and "当日转入" not in text and "-1.82%" in text
+    payload["amv_context"].update(stale=False, as_of="2026-12-16")
+    assert "当日转入空头区间" in build_market_review_viewmodel_from_context(payload=payload).timing
+    payload["amv_context"] = None
+    assert all(m.value == "—" for m in build_market_review_viewmodel_from_context(payload=payload).amv_rows)
+
+
+def test_turnover_requires_previous_session_and_matching_units():
+    from datetime import date
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from src.market_analyzer import _turnover_change_pct
+
+    previous = dict(region="cn", date="2026-12-11", breadth=dict(total_amount=100, turnover_unit="亿"))
+    with patch("src.services.daily_market_context.DailyMarketContextService.get_context") as lookup:
+        lookup.return_value = SimpleNamespace(market_review_payload=previous)
+        target = date(2026, 12, 14)
+        assert _turnover_change_pct(target, 125, None) == 25
+        assert lookup.call_args.kwargs["allow_generate"] is False
+        previous["date"] = "2026-12-10"
+        assert _turnover_change_pct(target, 125, None) is None
+        previous.update(date="2026-12-11", breadth=dict(total_amount=100, turnover_unit="USD bn"))
+        assert _turnover_change_pct(target, 125, None) is None

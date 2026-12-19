@@ -651,10 +651,14 @@ class EfinanceFetcher(BaseFetcher):
                     ohlc_synthesized = True
 
         # Fill volume and amount if missing
+        volume_unavailable = False
         if 'volume' not in df.columns:
             df['volume'] = 0
+            volume_unavailable = True
+        amount_unavailable = False
         if 'amount' not in df.columns:
             df['amount'] = 0
+            amount_unavailable = True
 
         # efinance/东方财富 returns A-share and ETF volume in lots (手, 100 shares),
         # while the project stores volume in shares consistently across all providers.
@@ -674,6 +678,10 @@ class EfinanceFetcher(BaseFetcher):
         df.attrs['price_adjustment'] = 'forward'
         if ohlc_synthesized:
             df.attrs['ohlc_synthesized'] = True
+        if volume_unavailable:
+            df.attrs['volume_unavailable'] = True
+        if amount_unavailable:
+            df.attrs['amount_unavailable'] = True
         
         return df
     

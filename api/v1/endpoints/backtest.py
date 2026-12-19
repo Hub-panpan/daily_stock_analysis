@@ -4,13 +4,16 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from datetime import date
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, FiniteFloat
 
-from api.deps import get_database_manager
+from api.deps import get_database_manager, get_system_config_service
+from src.services.task_queue import get_task_queue
+from src.services.batch_rule_backtest import run_batch
 from data_provider.base import _is_etf_code
 from src.core.trading_calendar import get_effective_trading_date
 from api.v1.endpoints.stocks import _validate_and_normalize_stock_code
@@ -22,7 +25,7 @@ from api.v1.schemas.backtest import (
     PerformanceMetrics,
 )
 from api.v1.schemas.common import ErrorResponse
-from api.v1.schemas.historical_backtest import HistoricalBacktestRequest
+from api.v1.schemas.historical_backtest import EntryGroup, ExecutionCosts, HistoricalBacktestRequest, LabExit
 from src.repositories.historical_backtest_repo import HistoricalBacktestRepository
 from src.services.historical_backtest_service import HistoricalBacktestService, INDICATORS, PENDING_RULES, RULE_NAMES
 from src.services.backtest_service import BacktestService
@@ -36,12 +39,46 @@ BacktestAnalysisPhaseQuery = Literal["premarket", "intraday", "postmarket", "unk
 
 
 
-class RuleBacktestRequest(BaseModel):
+RuleKey = Literal["b1", "b1_loose", "b1_weekly", "b2", "b3", "red_brick", "single_needle"]
+
+
+class Strategy(BaseModel):
+    unlimited: bool = False
+    entry: Literal["close", "next_open"] = "next_open"
+    entry_join: Literal["all", "any"] = "any"
+    entry_groups: list[EntryGroup] = Field(default_factory=list, max_length=8)
+
+
+def _validate_groups(request):
+    for group in request.entry_groups:
+        for condition in group.conditions:
+            if condition.kind == "rule":
+                if condition.key not in RULE_NAMES:
+                    name = PENDING_RULES.get(condition.key, condition.key)
+                    raise HTTPException(422, detail=f"战法 {name} 尚未支持回测")
+            elif condition.key not in INDICATORS or (
+                isinstance(condition.value, str) and condition.value not in INDICATORS
+            ):
+                raise HTTPException(422, detail="存在未知指标")
+            if condition.parameters and (condition.kind != "rule" or condition.key not in {"b1", "b1_loose", "b1_weekly"}):
+                raise HTTPException(422, detail="该条件不支持 B1 参数")
+
+
+class LabRequest(BaseModel):
+    strategy: Strategy | None = None
+    save_run: bool = False
+
+
+class RuleBacktestRequest(LabRequest):
     code: str = Field(min_length=1, max_length=24)
-    rule: Literal["b1", "b1_loose", "b1_weekly", "b2", "b3", "red_brick", "single_needle"]
+    rule: RuleKey
+    market: Literal["any", "bull", "bear"] = "any"
+    include_bars: bool = False
+    plan: LabExit | None = None
+    costs: ExecutionCosts | None = None
     start: date
     end: date
-    hold_days: int = Field(default=5, ge=1, le=60)
+    hold_days: int = Field(default=5, ge=1, le=1300)
     fee_bps: FiniteFloat = Field(default=0, ge=0, le=100)
 
 
@@ -54,13 +91,112 @@ def rule_backtest_options():
 
 
 @router.post("/rules/run")
-def run_rule_backtest(request: RuleBacktestRequest):
+def run_rule_backtest(request: RuleBacktestRequest, db=Depends(get_database_manager)):
     from src.services.rule_backtest_service import RuleBacktestService
 
     if request.start > request.end:
         raise HTTPException(422, detail="开始日期不能晚于结束日期")
     code = _validate_and_normalize_stock_code(request.code)
-    return RuleBacktestService().run(**{**request.model_dump(), "code": code})
+    if request.strategy:
+        _validate_groups(request.strategy)
+    params = dict(request)
+    params.pop("save_run")
+    params["code"] = code
+    result = RuleBacktestService().run(**params)
+    if request.save_run:
+        from fastapi.encoders import jsonable_encoder
+        HistoricalBacktestRepository(db).save(request, jsonable_encoder(result))
+    return result
+
+
+class BatchRequest(LabRequest):
+    plans: list[LabExit] = Field(default_factory=list, max_length=6)
+    costs: ExecutionCosts | None = None
+    scope: Literal["watchlist", "custom", "stock", "etf"]
+    codes: list[str] = Field(default_factory=list, max_length=500)
+    rules: list[RuleKey] = Field(min_length=1, max_length=7)
+    periods: list[Annotated[int, Field(ge=1, le=1300)]] = Field(min_length=1, max_length=10)
+    start: date
+    end: date
+    fee_bps: FiniteFloat = Field(default=0, ge=0, le=100)
+    market: Literal["any", "bull", "bear"] = "any"
+
+
+@router.post("/rules/tasks", status_code=202)
+def start_batch(request: BatchRequest, db=Depends(get_database_manager),
+                config=Depends(get_system_config_service)):
+    if request.start > request.end or request.end > get_effective_trading_date("cn"):
+        raise HTTPException(422, detail="请选择已完成的交易日期范围")
+    if request.strategy:
+        _validate_groups(request.strategy)
+        if request.strategy.entry_groups and len(request.rules) != 1:
+            raise HTTPException(422, detail="组合条件只运行一套买入规则")
+    if request.strategy and request.strategy.unlimited and len(request.periods) != 1:
+        raise HTTPException(422, detail="不限持有期时只运行一个周期")
+    if request.save_run and (not request.plans or not request.costs):
+        raise HTTPException(422, detail="保存批量回测需要卖出方案和费用设置")
+    codes = []
+    if request.scope == "watchlist":
+        codes = config.get_watchlist_snapshot()[0]
+    elif request.scope == "custom":
+        codes = [_validate_and_normalize_stock_code(code) for code in request.codes]
+    if request.scope in {"custom", "watchlist"} and not codes:
+        raise HTTPException(422, detail="股票池为空")
+    queue = get_task_queue()
+    task_id = uuid.uuid4().hex
+
+    def execute():
+        result = run_batch(db, request, codes, lambda n, msg: queue.update_task_progress(task_id, n, msg))
+        if request.save_run:
+            HistoricalBacktestRepository(db).save(request.model_copy(update={"codes": codes}), result)
+        return result
+
+    queue.submit_background_task(execute, stock_code="batch_rules", stock_name="批量战法回测",
+                                 report_type="batch_rules", task_id=task_id, trace_id=task_id)
+    return {"task_id": task_id}
+
+
+def _batch_task(task_id: str):
+    task = get_task_queue().get_task(task_id)
+    if not task or task.report_type != "batch_rules":
+        raise HTTPException(404, detail="回测任务不存在")
+    return task
+
+
+@router.get("/rules/tasks/{task_id}")
+def batch_status(task_id: str):
+    task = _batch_task(task_id)
+    result = None
+    if task.status.value == "completed":
+        result = {key: value for key, value in task.result.items() if key != "rankings"}
+    return dict(status=task.status.value, progress=task.progress, message=task.message,
+                error=task.error, result=result)
+
+
+@router.get("/rules/tasks/{task_id}/ranking")
+def batch_ranking(task_id: str, rule: RuleKey, days: int, plan_index: int = 0):
+    task = _batch_task(task_id)
+    if task.status.value != "completed":
+        raise HTTPException(409, detail="回测尚未完成")
+    return _ranking(task.result, rule, days, plan_index)
+
+
+@router.get("/historical/runs/{run_id}/ranking")
+def saved_ranking(run_id: int, rule: RuleKey, days: int, plan_index: int = 0, db=Depends(get_database_manager)):
+    run = HistoricalBacktestRepository(db).get(run_id)
+    if not run:
+        raise HTTPException(404, detail="回测记录不存在")
+    return _ranking(run["result"], rule, days, plan_index)
+
+
+def _ranking(result, rule, days, plan_index):
+    key = f"{rule}:{days}" + (f":{plan_index}" if plan_index else "")
+    items = result.get("rankings", {}).get(key)
+    if items is None:
+        raise HTTPException(404, detail="未回测该组合")
+    keys = ("code", "name", "count", "mean", "win_rate", "payoff")
+    return [dict(zip(keys, item)) for item in items]
+
 
 @router.get("/historical/options")
 def historical_options():
@@ -94,18 +230,7 @@ def _validate_historical_config(request, service):
         if _is_etf_code(code) != (request.asset == "etf"):
             raise HTTPException(422, detail=f"{code} 与所选标的类型不一致")
         codes.setdefault(service.observations.identity(code), code)
-    for group in request.entry_groups:
-        for condition in group.conditions:
-            if condition.kind == "rule":
-                if condition.key not in RULE_NAMES:
-                    name = PENDING_RULES.get(condition.key, condition.key)
-                    raise HTTPException(422, detail=f"战法 {name} 尚未支持回测")
-            elif condition.key not in INDICATORS or (
-                isinstance(condition.value, str) and condition.value not in INDICATORS
-            ):
-                raise HTTPException(422, detail="存在未知指标")
-            if condition.parameters and (condition.kind != "rule" or condition.key not in {"b1", "b1_loose", "b1_weekly"}):
-                raise HTTPException(422, detail="该条件不支持 B1 参数")
+    _validate_groups(request)
     return request.model_copy(update={"codes": list(codes.values())})
 
 
@@ -144,11 +269,19 @@ def list_historical_backtests(
     return HistoricalBacktestRepository(db).list(limit, offset)
 
 
+@router.delete("/historical/runs/{run_id}")
+def delete_backtest(run_id: int, db=Depends(get_database_manager)):
+    if not HistoricalBacktestRepository(db).delete(run_id):
+        raise HTTPException(404, detail="回测记录不存在")
+    return {"deleted": run_id}
+
+
 @router.get("/historical/runs/{run_id}")
 def get_historical_backtest(run_id: int, db: DatabaseManager = Depends(get_database_manager)):
     run = HistoricalBacktestRepository(db).get(run_id)
     if run is None:
         raise HTTPException(404, detail="历史回测记录不存在")
+    run["result"].pop("rankings", None)
     return run
 
 

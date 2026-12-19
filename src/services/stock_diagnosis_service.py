@@ -50,7 +50,7 @@ def _latest(series, offset=1):
     return value if isfinite(value) else None
 
 
-def _b1_inputs(bars, lines):
+def _b1_series(bars):
     frame = pd.DataFrame(bars, columns=["close", "high", "low"])
     close = frame["close"].astype(float)
     low = frame["low"].rolling(9).min()
@@ -59,16 +59,20 @@ def _b1_inputs(bars, lines):
     k = rsv.ewm(alpha=1 / 3, adjust=False).mean()
     d = k.ewm(alpha=1 / 3, adjust=False).mean()
     j_values = 3 * k - 2 * d
-    j, previous_j, earlier_j = (
-        _latest(j_values, offset) if len(bars) >= 8 + offset else None
-        for offset in (1, 2, 3)
-    )
-    dif = _latest(close.ewm(span=12, adjust=False).mean() - close.ewm(span=26, adjust=False).mean())
-    ma20 = close.rolling(20).mean()
+    dif = close.ewm(span=12, adjust=False).mean() - close.ewm(span=26, adjust=False).mean()
+    return j_values.to_numpy(), dif.to_numpy(), close.rolling(20).mean().to_numpy()
+
+
+def _b1_inputs(bars, lines, series=None):
+    if not bars:
+        return (None,) * 9
+    j, dif, ma = series if series is not None else _b1_series(bars)
+    i = len(bars) - 1
     line = lines[-1] if lines else {}
-    long = line.get("yellow")
-    return (j, dif if len(bars) >= 26 else None, line.get("white"), long,
-            _latest(close), _latest(ma20), _latest(ma20, 2), previous_j, earlier_j)
+    return (float(j[i]) if i >= 8 else None, float(dif[i]) if i >= 25 else None,
+            line.get("white"), line.get("yellow"), float(bars[i]["close"]),
+            float(ma[i]) if i >= 19 else None, float(ma[i-1]) if i >= 20 else None,
+            float(j[i-1]) if i >= 9 else None, float(j[i-2]) if i >= 10 else None)
 
 
 def _b1_volume_factor(bars, threshold=2.40):
@@ -452,11 +456,13 @@ def _weekly_b1(weekly, lines):
     return _b1(_b1_inputs(weekly, lines), _b1_volume_factor(weekly), "周线B1", 13, "weekly")
 
 
-def evaluate_historical_rule(name, bars, lines, *, j_threshold=None, volume_ratio=None, touch_lines=()):
+def evaluate_historical_rule(name, bars, lines, *, j_threshold=None, volume_ratio=None, touch_lines=(), b1_series=None):
     """Evaluate one rule on history truncated at its signal close."""
     if name == "规则B3":
         return _b3_rule(bars, lines)
     change = bars[-1].get("change_pct")
+    if name == "规则B2":
+        return _b2_rule(bars, _b1_inputs(bars, lines, b1_series), change)
     if name == "形态红砖":
         return _red_brick_rule(bars, lines, change)
     if name == "单针":
@@ -470,7 +476,7 @@ def evaluate_historical_rule(name, bars, lines, *, j_threshold=None, volume_rati
             lines = calculate_indicators(bars)
         default_j = 20 if name == "规则B1宽松版" else 13
         result = _b1(
-            _b1_inputs(bars, lines), _b1_volume_factor(bars, 2.4 if volume_ratio is None else volume_ratio),
+            _b1_inputs(bars, lines, b1_series), _b1_volume_factor(bars, 2.4 if volume_ratio is None else volume_ratio),
             name, default_j if j_threshold is None else j_threshold, period,
         )
         if not touch_lines:

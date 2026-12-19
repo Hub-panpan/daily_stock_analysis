@@ -301,6 +301,12 @@ const HomePage: React.FC = () => {
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [samplePreviewOpen, setSamplePreviewOpen] = useState(false);
+  // issue #1661（OR-COR-278fd558）：手机上点行会关闭并卸载历史抽屉，日期必须
+  // 寄存在本组件（不随抽屉卸载），重开抽屉才能回到所选日期。
+  // issue #2789：空串 = 默认不按日期筛选（全量历史倒序），日期变为可选过滤器。
+  const [dailyHistoryDate, setDailyHistoryDate] = useState('');
+  // 同理：各日期的滚动位置也寄存在这里，重开抽屉才能回到原位置（而非顶部）。
+  const dailyHistoryScrollMemory = useRef<Record<string, number>>({});
   const [isSubmittingMarketReview, setIsSubmittingMarketReview] = useState(false);
   const [marketReviewNotice, setMarketReviewNotice] = useState<MarketReviewNotice>(null);
   const [marketReviewError, setMarketReviewError] = useState<ParsedApiError | null>(null);
@@ -874,23 +880,8 @@ const HomePage: React.FC = () => {
     setWatchlistHistoryRetryVersion((version) => version + 1);
   }, [refreshStockBar, refreshWatchlist]);
 
-  const [isDeletingStock, setIsDeletingStock] = useState(false);
-  const handleDeleteStock = useCallback(async (stockCode: string) => {
-    if (isDeletingStock) return;
-    setIsDeletingStock(true);
-    try {
-      await historyApi.deleteByCode(stockCode);
-      await refreshStockBar();
-      await refreshHistory(true);
-      if (stockCode === 'MARKET') {
-        await refreshMarketReviewHistory(false);
-      }
-    } catch {
-      // error silently ignored
-    } finally {
-      setIsDeletingStock(false);
-    }
-  }, [isDeletingStock, refreshMarketReviewHistory, refreshStockBar, refreshHistory]);
+  // issue #1661（维护者 spec 2）：按日回看为只读视图，「删除该股票全部历史」
+  // 的批量删除入口不再挂在历史区列表上（后端 deleteByCode API 保持向后兼容）。
 
   const handleSubmitAnalysis = useCallback(
     (
@@ -1379,7 +1370,6 @@ const HomePage: React.FC = () => {
     pollMarketReviewStatus,
     scrollMarketReviewFeedbackIntoView,
     stopMarketReviewPolling,
-    t,
   ]);
 
   const todayDateKey = getTodayInShanghai();
@@ -1696,32 +1686,28 @@ const HomePage: React.FC = () => {
     watchlistState.watchlistCodes,
   ]);
 
-  const mergedStockBarItems = useMemo<StockBarItem[]>(() => {
+  // issue #1661（OR-COM-91cc3feb）：旧个股栏把最近一份大盘复盘注入历史区
+  // （MARKET 行），按日列表替换后由日期回看面板固定入口承接，入口不丢。
+  const marketReviewEntry = useMemo(() => {
     const latestMarketReview = marketReviewHistoryItems[0];
-    const stockItems = stockBarItems.filter((item) => item.stockCode !== 'MARKET');
     if (!latestMarketReview) {
-      return stockItems;
+      return null;
     }
-
-    const marketReviewItem: StockBarItem = {
+    return {
       id: latestMarketReview.id,
-      stockCode: 'MARKET',
-      stockName: latestMarketReview.stockName || t('home.marketReview'),
-      reportType: 'market_review',
-      sentimentScore: latestMarketReview.sentimentScore,
-      operationAdvice: latestMarketReview.operationAdvice,
-      analysisCount: Math.max(marketReviewHistoryItems.length, 1),
-      lastAnalysisTime: latestMarketReview.createdAt,
-      modelUsed: latestMarketReview.modelUsed,
-      marketPhaseSummary: latestMarketReview.marketPhaseSummary,
+      name: latestMarketReview.stockName || t('home.marketReview'),
+      createdAt: latestMarketReview.createdAt,
     };
+  }, [marketReviewHistoryItems, t]);
 
-    return [marketReviewItem, ...stockItems].sort((left, right) => {
-      const leftTime = left.lastAnalysisTime ? Date.parse(left.lastAnalysisTime) : 0;
-      const rightTime = right.lastAnalysisTime ? Date.parse(right.lastAnalysisTime) : 0;
-      return rightTime - leftTime;
-    });
-  }, [marketReviewHistoryItems, stockBarItems, t]);
+  // 合并保留（main #2578 × issue #1661）：#2578 的「快捷试用」以旧历史区为空为显示
+  // 条件（原判据 mergedStockBarItems.length === 0）。本分支已用按日回看替换该栏、
+  // mergedStockBarItems 不复存在，这里用同一判据的等价表达：非大盘个股栏为空，
+  // 且没有可进入的大盘复盘。显示条件本身不变。
+  const hasLegacyHistoryEntries = useMemo(
+    () => marketReviewEntry !== null || stockBarItems.some((item) => item.stockCode !== 'MARKET'),
+    [marketReviewEntry, stockBarItems],
+  );
 
   const sidebarContent = useMemo(
     () => (
@@ -1749,14 +1735,14 @@ const HomePage: React.FC = () => {
           isLoadingTodayItems={isLoadingTodayAnalysisItems}
           todayLoadError={todayAnalysisLoadFailed}
           watchlistAnalyzedTodayCount={watchlistAnalyzedTodayCount}
-          historyItems={mergedStockBarItems}
-          isLoadingHistory={isLoadingStockBar}
           selectedStockCode={selectedReport?.meta.stockCode}
           selectedAssetType={selectedReport?.meta.assetType ?? null}
           selectedRecordId={selectedReport?.meta.id}
           onHistoryItemClick={handleHistoryItemClick}
-          onDeleteStock={handleDeleteStock}
-          isDeleting={isDeletingStock}
+          dailyHistoryDate={dailyHistoryDate}
+          onDailyHistoryDateChange={setDailyHistoryDate}
+          dailyHistoryScrollMemory={dailyHistoryScrollMemory}
+          marketReviewEntry={marketReviewEntry}
           className="flex-1"
         />
       </div>
@@ -1764,19 +1750,18 @@ const HomePage: React.FC = () => {
     [
       activeTasks,
       batchAnalyzeStatus,
+      dailyHistoryDate,
+      dailyHistoryScrollMemory,
       handleAnalyzeWatchlist,
-      handleDeleteStock,
       handleHistoryItemClick,
       handleRefreshWatchlist,
       handleTaskPanelCollapsedChange,
       isBatchAnalyzingWatchlist,
-      isDeletingStock,
-      isLoadingStockBar,
       isLoadingTodayAnalysisItems,
       isStockIndexReady,
       isTaskPanelCollapsed,
+      marketReviewEntry,
       todayAnalysisLoadFailed,
-      mergedStockBarItems,
       openTaskRunFlow,
       selectedReport?.meta.id,
       selectedReport?.meta.assetType,
@@ -1798,8 +1783,8 @@ const HomePage: React.FC = () => {
       data-testid="home-dashboard"
       className="flex h-[calc(100vh-5rem)] w-full flex-col overflow-hidden md:flex-row sm:h-[calc(100vh-5.5rem)] lg:h-[calc(100vh-2rem)]"
     >
-      <div className="flex-1 flex flex-col min-h-0 min-w-0 w-full">
-        <header className="relative z-30 flex min-w-0 flex-shrink-0 items-center overflow-visible px-3 py-2.5 md:px-2">
+      <div className="flex-1 flex flex-col min-h-0 min-w-0 w-full px-3">
+        <header className="relative z-30 flex min-w-0 flex-shrink-0 items-center overflow-visible py-3 md:py-4">
           <div className="flex min-w-0 flex-1 flex-col gap-2.5 md:flex-row md:items-center">
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
               <button
@@ -1916,7 +1901,7 @@ const HomePage: React.FC = () => {
         </header>
 
         {localizedInputError || (localizedDuplicateError && duplicateBannerVisible) ? (
-          <div className="px-3 pb-2 md:px-2">
+          <div className="pb-2">
             {localizedInputError ? (
               <InlineAlert
                 variant="danger"
@@ -1947,7 +1932,7 @@ const HomePage: React.FC = () => {
         ) : null}
 
         {setupNeedsAction ? (
-          <div className="px-3 pb-2 md:px-2">
+          <div className="pb-2">
             <InlineAlert
               variant="warning"
               title={t('home.setupIncomplete')}
@@ -1972,7 +1957,7 @@ const HomePage: React.FC = () => {
         ) : null}
 
         <div className="flex-1 flex min-h-0 overflow-hidden">
-          <div className="hidden min-h-0 w-56 shrink-0 flex-col overflow-hidden pl-2 pb-4 md:flex xl:w-64">
+          <div className="hidden min-h-0 w-56 shrink-0 flex-col overflow-hidden pb-4 md:flex xl:w-64">
             {sidebarContent}
           </div>
 
@@ -1991,7 +1976,7 @@ const HomePage: React.FC = () => {
           <section
             ref={dashboardScrollRef}
             data-testid="home-dashboard-scroll"
-            className="flex-1 min-w-0 min-h-0 overflow-x-auto overflow-y-auto px-3 pb-4 md:px-2 touch-pan-y"
+            className="flex-1 min-w-0 min-h-0 overflow-x-auto overflow-y-auto pb-4 md:pl-2 touch-pan-y"
           >
             {marketReviewNotice ? (
               <div className="mb-3">
@@ -2200,7 +2185,7 @@ const HomePage: React.FC = () => {
                   </div>
                 ) : (
                   <div className="w-full max-w-2xl space-y-4">
-                    {mergedStockBarItems.length === 0 ? (
+                    {!hasLegacyHistoryEntries ? (
                       <div className="flex flex-wrap items-center justify-center gap-2">
                         <span className="inline-flex items-center gap-1 text-xs text-muted-text">
                           <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />

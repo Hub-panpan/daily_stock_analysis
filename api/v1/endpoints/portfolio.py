@@ -99,10 +99,11 @@ def create_trade_review_template(entry: ReviewTemplateEntry):
 
 
 @router.get("/reviews/{review_id}")
-def trade_review_detail(review_id: int, period: Literal["daily", "weekly", "monthly"] = "daily"):
+def trade_review_detail(review_id: int, period: Literal["daily", "weekly", "monthly", "quarterly"] = "daily",
+                        signals: bool = False):
     from src.services.portfolio_review_service import PortfolioReviewService
     try:
-        return PortfolioReviewService().detail(review_id, period)
+        return PortfolioReviewService().detail(review_id, period, signals=signals)
     except LookupError as exc:
         raise HTTPException(404, detail=str(exc)) from exc
 

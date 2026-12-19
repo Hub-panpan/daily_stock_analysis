@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTheme } from 'next-themes';
-import { CandlestickSeries, HistogramSeries, LineSeries, createChart, ColorType, CrosshairMode, LineStyle, createSeriesMarkers } from 'lightweight-charts';
+import { CandlestickSeries, HistogramSeries, LineType, LineSeries, createChart, ColorType, CrosshairMode, LineStyle, createSeriesMarkers } from 'lightweight-charts';
 import type { AutoscaleInfoProvider, SeriesMarker, Time } from 'lightweight-charts';
 import type { IndexBar, SeriesIndicator, SubIndicator } from '../../api/indexBoard';
 import { formatAmv } from '../../utils/amvOverlay';
@@ -13,10 +13,34 @@ export type ChartSignal = { date: string; label: string; detail: string; color?:
 export type ChartLevel = { price: number; color: string; title: string };
 export type ChartOverlay = { title: string; color: string; points: readonly { date: string; value: number | null | undefined }[] };
 type ReportChartOptions = { levels: ChartLevel[]; overlays: ChartOverlay[]; rsi?: ChartOverlay; locale: string; pricePrecision: number };
-type Props = { fitDesktopViewport?: boolean; report?: ReportChartOptions; changeLabel?: string; showExtrema?: boolean; showGaps?: boolean; signals?: readonly ChartSignal[]; initialWindowMonths?: number; rightOffset?: number; showCrossovers?: boolean; levels?: { target: number | null; stop: number | null }; bars: IndexBar[]; ma: boolean | readonly number[]; subs: SubIndicator[]; unit: string; indicators: SeriesIndicator[]; trend: boolean | 'white' | 'yellow'; regimes: boolean; brickVersion: 'original' | 'optimized'; focusSignal?: {date: string; label: string} | null; amvBars?: readonly IndexBar[] };
+type ReviewBar = IndexBar & { amount?: number | null; unit_cost?: number | null };
+type ReviewOptions = { cost: boolean; onPick: (date: string) => void; focus?: string };
+const compact = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 2 });
+function ReviewQuote({bar, previous, cost, signals}: {
+  bar: ReviewBar; previous?: IndexBar; cost: boolean; signals?: readonly ChartSignal[];
+}) {
+  const diff = previous ? bar.close - previous.close : 0;
+  const sign = diff > 0 ? '+' : '';
+  const details = signals?.filter(item => item.date === bar.date).map(item => item.detail).join(' · ');
+  return <div className="review-quote" aria-live="off">
+    <div className={diff > 0 ? 'text-red-500' : diff < 0 ? 'text-emerald-500' : ''}>
+      <strong>{bar.close.toFixed(3)}</strong>
+      {!!previous?.close && <span>{sign}{diff.toFixed(3)} · {sign}{(diff / previous.close * 100).toFixed(2)}%</span>}
+    </div>
+    <div className="text-secondary-text">
+      <span>{bar.date}{bar.period_end && bar.period_end !== bar.date ? ' — '+bar.period_end : ''}</span>
+      <span>开 {bar.open.toFixed(3)}</span><span>高 {bar.high.toFixed(3)}</span><span>低 {bar.low.toFixed(3)}</span>
+      <span>量 {bar.volume == null ? '—' : compact.format(bar.volume)}</span>
+      <span>额 {bar.amount == null ? '—' : compact.format(bar.amount)}</span>
+      {cost && bar.unit_cost != null && <span className="text-amber-500">成本 {bar.unit_cost.toFixed(3)}</span>}
+    </div>
+    {details && <div className="review-tooltip">{details}</div>}
+  </div>;
+}
+type Props = { review?: ReviewOptions; replayMode?: boolean; fitDesktopViewport?: boolean; report?: ReportChartOptions; changeLabel?: string; showExtrema?: boolean; showGaps?: boolean; signals?: readonly ChartSignal[]; initialWindowMonths?: number; rightOffset?: number; showCrossovers?: boolean; levels?: { target: number | null; stop: number | null }; bars: IndexBar[]; ma: boolean | readonly number[]; subs: SubIndicator[]; unit: string; indicators: SeriesIndicator[]; trend: boolean | 'white' | 'yellow'; regimes: boolean; brickVersion: 'original' | 'optimized'; focusSignal?: {date: string; label: string} | null; amvBars?: readonly IndexBar[] };
 const maStyles = [[5, '#d99b23'], [10, '#7c83f5'], [20, '#2b9ec4'], [60, '#cf6eaf']] as const;
 const up = '#ef4444'; const down = '#16a085';
-export default function IndexChart({ bars, ma, subs, unit, indicators, trend, regimes, brickVersion, focusSignal, levels, showCrossovers, initialWindowMonths, rightOffset = 5, signals, showExtrema, showGaps, changeLabel, amvBars, report, fitDesktopViewport }: Props) {
+export default function IndexChart({ review, replayMode, bars, ma, subs, unit, indicators, trend, regimes, brickVersion, focusSignal, levels, showCrossovers, initialWindowMonths, rightOffset = 5, signals, showExtrema, showGaps, changeLabel, amvBars, report, fitDesktopViewport }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const { resolvedTheme } = useTheme();
   const [hover, setHover] = useState<IndexBar | null>(null);
@@ -61,7 +85,7 @@ export default function IndexChart({ bars, ma, subs, unit, indicators, trend, re
       rightPriceScale: { borderVisible: false },
       localization: { locale: report?.locale ?? 'zh-CN' },
     });
-    const precision = report?.pricePrecision ?? 2;
+    const precision = report?.pricePrecision ?? (replayMode || review ? 3 : 2);
     const candles = chart.addSeries(CandlestickSeries, {
       upColor: up, downColor: down, borderVisible: false, wickUpColor: up, wickDownColor: down,
       priceLineVisible: !report, lastValueVisible: !report,
@@ -79,6 +103,18 @@ export default function IndexChart({ bars, ma, subs, unit, indicators, trend, re
       } : {}),
     });
     candles.setData(bars.map(b => ({ time: b.date as Time, open: b.open, high: b.high, low: b.low, close: b.close })));
+    if (review) {
+      chart.subscribeClick(event => { if (event.time) review.onPick(String(event.time)); });
+      if (review.cost) {
+        const line = chart.addSeries(LineSeries, {
+          color: '#e89c28', lineStyle: LineStyle.Dashed, lineType: LineType.WithSteps,
+          lineWidth: 2, priceLineVisible: false, lastValueVisible: false,
+          priceFormat: { type: 'price', precision: 3, minMove: 0.001 },
+        });
+        line.setData(bars.flatMap((bar: ReviewBar) => bar.unit_cost == null ? [] :
+          [{ time: bar.date as Time, value: bar.unit_cost }]));
+      }
+    }
     for (const level of report?.levels ?? []) {
       candles.createPriceLine({ ...level, lineStyle: LineStyle.Dashed });
     }
@@ -135,6 +171,22 @@ export default function IndexChart({ bars, ma, subs, unit, indicators, trend, re
         (['k', 'd', 'j'] as const).forEach((field, i) => {
           const line = chart.addSeries(LineSeries, { title: field.toUpperCase(), color: ['#d99b23', '#7c83f5', '#2b9ec4'][i], lineWidth: 1, priceLineVisible: false }, pane);
           line.setData(values.map(b => ({ time: b.time as Time, value: b[field] })));
+          if (review && field === 'j') {
+            const turns: { time: Time; value: number; color: string }[] = [];
+            for (let i = 2; i < values.length; i++) {
+              const previous = values[i - 1].j;
+              const rising = values[i].j > previous && previous < values[i - 2].j && previous < 20;
+              const falling = values[i].j < previous && previous > values[i - 2].j && previous > 80;
+              if (rising || falling) turns.push({ time: values[i].time as Time, value: values[i].j, color: rising ? up : down });
+            }
+            if (turns.length) {
+              const dots = chart.addSeries(LineSeries, {
+                lineVisible: false, pointMarkersVisible: true, pointMarkersRadius: 2,
+                priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+              }, pane);
+              dots.setData(turns);
+            }
+          }
         });
       } else if (sub === 'brick') {
         const bricks = chart.addSeries(CandlestickSeries, {
@@ -158,7 +210,7 @@ export default function IndexChart({ bars, ma, subs, unit, indicators, trend, re
         rsi.createPriceLine({ price, color: '#8895a8', lineStyle: LineStyle.Dashed, axisLabelVisible: false });
       }
     }
-    chart.panes()[0].setStretchFactor(4);
+    chart.panes()[0].setStretchFactor(review ? 3 : 4);
     chart.panes().slice(1).forEach(pane => pane.setStretchFactor(1));
     const lookup = new Map(bars.map(b => [b.date, b]));
     chart.subscribeCrosshairMove(param => setHover(lookup.get(String(param.time)) ?? null));
@@ -188,10 +240,17 @@ export default function IndexChart({ bars, ma, subs, unit, indicators, trend, re
       }
     }
     const focusIndex = focusSignal ? bars.findIndex(bar => bar.date === focusSignal.date) : -1;
-    if (focusSignal && focusIndex >= 0) {
+    const picked = review?.focus ? bars.findIndex(bar => bar.date === review.focus) : -1;
+    if (picked >= 0) {
+      const to = Math.min(bars.length - 1 + rightOffset, picked + 30);
+      chart.timeScale().setVisibleLogicalRange({ from: Math.max(-0.5, to - 65), to });
+      markers.push({time: bars[picked].date as Time, position: 'inBar', color: '#459aff', shape: 'circle', size: 1});
+    } else if (focusSignal && focusIndex >= 0) {
       markers.push({ time: focusSignal.date as Time, position: 'belowBar', color: '#38bdf8', shape: 'arrowUp', text: focusSignal.label });
       const lastIndex = bars.length - 1;
-      const to = focusIndex + 25 >= lastIndex ? lastIndex + rightOffset : focusIndex + 25;
+      const exitIndex = replayMode ? bars.findIndex(b => b.date === signals?.at(-1)?.date) : -1;
+      const endIndex = Math.max(focusIndex + 25, exitIndex + 5);
+      const to = endIndex >= lastIndex ? lastIndex + rightOffset : endIndex;
       chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, focusIndex - 25), to });
     } else if (initialWindowMonths) {
       const latest = bars[bars.length - 1];
@@ -209,7 +268,7 @@ export default function IndexChart({ bars, ma, subs, unit, indicators, trend, re
       createSeriesMarkers(candles, markers.sort((a, b) => String(a.time).localeCompare(String(b.time))));
     }
     return () => chart.remove();
-  }, [bars, ma, subs, resolvedTheme, indicators, trend, regimes, brickVersion, focusSignal, levels, showCrossovers, initialWindowMonths, rightOffset, signals, showExtrema, showGaps, amvBars, report]);
+  }, [review, replayMode, bars, ma, subs, resolvedTheme, indicators, trend, regimes, brickVersion, focusSignal, levels, showCrossovers, initialWindowMonths, rightOffset, signals, showExtrema, showGaps, amvBars, report]);
   const selectedIndex = selected ? bars.indexOf(selected) : -1;
   const previousBar = selectedIndex > 0 ? bars[selectedIndex - 1] : undefined;
   const selectedGap = showGaps && previousBar && selected ? priceGap(previousBar, selected) : null;
@@ -218,10 +277,11 @@ export default function IndexChart({ bars, ma, subs, unit, indicators, trend, re
     : NaN;
   const selectedIndicator = indicators.find(item => item.date === selected?.date);
   const selectedAmv = amvBars?.find(bar => bar.date === selected?.date)?.close ?? null;
-  const precision = report?.pricePrecision ?? 2;
+  const precision = report?.pricePrecision ?? (replayMode || review ? 3 : 2);
   const [openLabel, highLabel, lowLabel, closeLabel] = report?.locale === 'en-US'
     ? ['O', 'H', 'L', 'C'] : report?.locale === 'ko-KR' ? ['시', '고', '저', '종'] : ['开', '高', '低', '收'];
   return <>
+    {review && selected ? <ReviewQuote bar={selected} previous={previousBar} cost={review.cost} signals={signals}/> :
     <div className="flex min-h-9 flex-wrap items-center gap-x-5 gap-y-1 px-4 py-2 text-xs text-secondary-text tabular-nums" aria-live="off">
       <span>{selected?.date ?? '—'}</span>
       {selected && <><span>{openLabel} {selected.open.toFixed(precision)}</span><span>{highLabel} {selected.high.toFixed(precision)}</span><span>{lowLabel} {selected.low.toFixed(precision)}</span><span>{closeLabel} {selected.close.toFixed(precision)} {unit}</span>
@@ -243,7 +303,7 @@ export default function IndexChart({ bars, ma, subs, unit, indicators, trend, re
           <span key={period} style={{ color }}>MA{period}</span>
         )}
       </span>}
-    </div>
-    <div ref={container} className={report ? "h-[min(75vh,680px)] min-h-[420px] w-full" : fitDesktopViewport ? "h-[90vh] min-h-[720px] w-full xl:h-[var(--viewport-chart-height,90vh)] xl:min-h-[480px]" : "h-[90vh] min-h-[720px] w-full"} data-testid="index-chart" />
+    </div>}
+    <div ref={container} className={replayMode ? "h-[clamp(300px,44vh,520px)] w-full" : report ? "h-[min(75vh,680px)] min-h-[420px] w-full" : fitDesktopViewport ? "h-[90vh] min-h-[720px] w-full xl:h-[var(--viewport-chart-height,90vh)] xl:min-h-[480px]" : "h-[90vh] min-h-[720px] w-full"} data-testid="index-chart" />
   </>;
 }

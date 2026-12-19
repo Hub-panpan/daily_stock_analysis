@@ -293,6 +293,34 @@ class StrategyConsensusSummary(BaseModel):
     )
 
 
+class CandlestickPatternEvidence(BaseModel):
+    """Canonical confirmed candlestick pattern evidence (Issue #2783)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    pattern_id: str = Field(..., description="Allowlisted canonical pattern identifier")
+    direction: Literal["bullish", "bearish"] = Field(..., description="Pattern directional bias")
+    strength: Literal["medium", "strong"] = Field(..., description="Pattern confirmation strength")
+    confirmed_date: str = Field(..., description="Exchange trading date of confirmation (YYYY-MM-DD)")
+
+    @model_validator(mode="after")
+    def validate_catalog_and_date(self) -> "CandlestickPatternEvidence":
+        from src.core.candlestick_patterns import (
+            PATTERN_CATALOG,
+            REPORT_PATTERN_ID_SET,
+            parse_strict_iso_date,
+        )
+
+        if self.pattern_id not in REPORT_PATTERN_ID_SET:
+            raise ValueError(f"Unsupported candlestick pattern_id: {self.pattern_id!r}")
+        spec = PATTERN_CATALOG[self.pattern_id]
+        if self.direction != spec.direction or self.strength != spec.strength:
+            raise ValueError("Candlestick pattern direction/strength does not match catalog")
+        if parse_strict_iso_date(self.confirmed_date) is None:
+            raise ValueError(f"Invalid strict ISO confirmed_date: {self.confirmed_date!r}")
+        return self
+
+
 class ReportDetails(BaseModel):
     """报告详情区"""
 
@@ -317,6 +345,11 @@ class ReportDetails(BaseModel):
     sector_rankings: Optional[Any] = Field(None, description="板块涨跌榜（结构 {top, bottom}）")
     concept_rankings: Optional[Any] = Field(None, description="概念板块涨跌榜（结构 {top, bottom}）")
     market_structure: Optional[Any] = Field(None, description="市场结构上下文（题材层 + 个股位置层）")
+    candlestick_patterns: Optional[List[CandlestickPatternEvidence]] = Field(
+        default=None,
+        max_length=2,
+        description="近期已确认的确定性 K 线形态证据（最多 2 条）",
+    )
 
     @model_validator(mode="after")
     def populate_context_derived_details(self) -> "ReportDetails":
@@ -441,6 +474,51 @@ class StockBarResponse(BaseModel):
 
     total: int = Field(..., description="不重复个股数")
     items: List[StockBarItem] = Field(default_factory=list, description="个股列表")
+
+
+class DailyHistoryItem(BaseModel):
+    """首页历史列表条目，默认逐份展示，指定日期后按股票归组。
+
+    列表轻量化（维护者 spec 1）：价位字段（ideal_buy 等）一律放在按 ID
+    的报告详情里，有值再展示。
+    """
+
+    id: int = Field(..., description="分析记录 ID，用于打开报告详情")
+    code: str = Field(..., description="展示用股票代码（经 parser 规范化）")
+    name: str = Field("", description="股票名称")
+    report_type: str = Field("", description="报告类型")
+    sentiment_score: Optional[int] = Field(None, description="情绪评分（历史数据可能超出 0-100，读取时不约束）")
+    sentiment_label: Optional[str] = Field(
+        None,
+        description="本地化情绪标签（由 sentiment_score 阈值得出；score 缺失时为 null）",
+    )
+    operation_advice: Optional[str] = Field(None, description="操作建议")
+    action: Optional[DecisionAction] = Field(None, description="结构化建议动作 taxonomy")
+    action_label: Optional[str] = Field(None, description="建议动作展示标签")
+    trend_prediction: Optional[str] = Field(None, description="趋势预测")
+    is_latest: bool = Field(
+        ...,
+        description="是否为该股票（含全部代码变体）全局最新一条分析；False 表示已被更新分析取代（前端展示「已有更新」）",
+    )
+    analysis_count: int = Field(
+        1,
+        ge=1,
+        description="未指定日期时为 1，指定日期时为当日该股的报告份数",
+    )
+    created_at: str = Field("", description="创建时间（含时区偏移的 ISO 字符串）")
+
+
+class DailyHistoryListResponse(BaseModel):
+    """首页历史列表。未指定日期时按分析时间和记录 ID 倒序分页。
+
+    日期口径：北京时间（Asia/Shanghai）的分析生成日期；同股同日多份分析
+    时每只股票只出最新一行（analysis_count 标注份数）。
+    """
+
+    total: int = Field(..., description="未指定日期时为报告总数，指定日期时为归组后的股票数")
+    page: int = Field(..., description="当前页码")
+    limit: int = Field(..., description="每页数量")
+    items: List[DailyHistoryItem] = Field(default_factory=list, description="个股报告列表，指定日期后每股仅返回当日最新一份")
 
 
 class WatchlistRequest(BaseModel):
