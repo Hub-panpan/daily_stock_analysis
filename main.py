@@ -181,7 +181,6 @@ from src.core.analysis_run_marker import (
     record_analysis_run_marker,
     should_skip_startup_immediate_run,
 )
-from data_provider.base import canonical_stock_code
 from src.services.stock_list_parser import (
     AnalysisTarget,
     ParseStatus,
@@ -225,6 +224,22 @@ def _warn_if_public_webui_without_auth(host: str) -> None:
         "boundary or enable admin authentication before exposing it.",
         host,
     )
+
+
+def _ensure_web_file_capacity() -> None:
+    """Leave headroom for parallel market requests in long-running Web processes."""
+    try:
+        import resource
+    except ImportError:
+        return
+    try:
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        target = 1024 if hard == resource.RLIM_INFINITY else min(hard, 1024)
+        if soft != resource.RLIM_INFINITY and soft < target:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
+            logger.info("Web file descriptor soft limit raised from %d to %d", soft, target)
+    except (OSError, ValueError) as exc:
+        logger.warning("Could not raise Web file descriptor limit: %s", exc)
 
 
 def _resolve_web_service_bind(args: argparse.Namespace, config: Config) -> Tuple[str, int]:
@@ -1980,6 +1995,9 @@ def _probe_api_server_bind(host: str, port: int) -> list[socket.socket] | None:
                 except OSError:
                     pass
             try:
+                # Match Uvicorn on Unix when previous connections are in TIME_WAIT.
+                if os.name != "nt" and hasattr(probe, "setsockopt"):
+                    probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 probe.bind(sockaddr)
             except OSError as exc:
                 try:
@@ -2571,6 +2589,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     start_serve = (args.serve or args.serve_only) and os.getenv("GITHUB_ACTIONS") != "true"
 
     if start_serve:
+        _ensure_web_file_capacity()
         args.host, args.port = _resolve_web_service_bind(args, config)
         _warn_if_public_webui_without_auth(args.host)
 

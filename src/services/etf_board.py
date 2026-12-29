@@ -130,6 +130,10 @@ def fetch_sz_indices():
     write("sz_indices", items)
 
 
+def _adequate(snapshot, previous):
+    return bool(snapshot) and len(snapshot) >= .95 * len(previous)
+
+
 def refresh(day, n=2, force=False):
     days = sessions(day, n)
     errors = []
@@ -143,12 +147,17 @@ def refresh(day, n=2, force=False):
                     logger.warning("ETF update failed: %s", key, exc_info=True)
                     errors.append(key)
 
-        missing = [d for d in days if not _path("sz"+d).exists()]
-        if missing or force:
-            attempt("sz"+(missing or days)[0], lambda: fetch_sz(missing or days))
-        for d in reversed(days):
-            attempt("sh"+d, lambda: write("sh"+d, fetch_sh(d)))
-            attempt("nav"+d, lambda: write("nav"+d, fetch_nav(d)))
+        def pending(key, i):
+            return force or not _adequate(read(key+days[i]), read(key+days[i-1]) if i else {})
+
+        missing = [d for i, d in enumerate(days) if pending("sz", i)]
+        if missing:
+            attempt("update_sz"+missing[0], lambda: fetch_sz(missing))
+        for i in reversed(range(len(days))):
+            d = days[i]
+            for key, fetch in (("sh", fetch_sh), ("nav", fetch_nav)):
+                if pending(key, i):
+                    attempt("update_"+key+d, lambda: write(key+d, fetch(d)))
         for key, fetch in (("sh_indices", fetch_sh_indices), ("sz_indices", fetch_sz_indices)):
             if _path(key).exists() and date.fromtimestamp(_path(key).stat().st_mtime) < day:
                 attempt("update_"+key, fetch)
@@ -176,12 +185,6 @@ def auto_update():
             request = SimpleNamespace(scope="local_etf", rules=list(RULE_NAMES), match="any", as_of=day)
             RuleScreeningService(db).screen(request, [], uuid4().hex, lambda *_: None)
     refresh(day, 3)
-    for key, fetch in (("sh", fetch_sh), ("nav", fetch_nav)):
-        if len(read(key+now)) < len(read(key+sessions(day, 2)[0])) * .95:
-            try:
-                write(key+now, fetch(now))
-            except (ValueError, TypeError, KeyError, OSError):
-                logger.warning("Incomplete ETF snapshot %s", key)
 
 
 def category(name):
@@ -251,11 +254,37 @@ def trajectory(code, days, quotes, shares, navs):
     return rows
 
 
+def _fund_window(day, period, names):
+    """Use a single uninterrupted window for the entire ranking, never future shares."""
+    markets = {identity[:2] for identity in names}
+    if not markets:
+        return []
+    files = _path("").parent.glob(min(markets)+"????-??-??.json")
+    first = min((p.stem[2:] for p in files if p.stem[2:] <= day.isoformat()), default=None)
+    if not first:
+        return []
+    calendar = get_trading_dates("cn", date.fromisoformat(first), day)
+    if calendar is None:
+        return []
+    days = list(calendar.strftime("%Y-%m-%d"))
+    streak = 0
+    current = {m: read(m+days[-1]) for m in markets} if days else {}
+    for i in reversed(range(len(days))):
+        previous = {m: read(m+days[i-1]) if i else {} for m in markets}
+        valid = all(_adequate(current[m], previous[m]) for m in markets)
+        streak = streak+1 if valid else 0
+        if streak == period+1:
+            return days[i:i+period+1]
+        current = previous
+    return []
+
+
 def board(db, day, period):
     from src.services.rule_screening_service import RULE_NAMES
     days = sessions(day, period+1)
     names = {item["market"].lower()+item["code"]: item["name"] for item in load_etf_names()}
-    quotes, shares, navs = _inputs(db, days, names)
+    fund_days = _fund_window(day, period, names)
+    quotes, shares, navs = _inputs(db, sorted(set(days + fund_days)), names)
     run = screen(db, days[-1])
     hits = {row["code"]: row["rules"] for row in run["results"]} if run else {}
     indices = index_map()
@@ -265,16 +294,18 @@ def board(db, day, period):
         current = quotes.get((code, days[-1]))
         if not current:
             continue
-        history = trajectory(code, days, quotes, shares, navs)
-        complete = all(row["flow"] is not None for row in history)
+        history = trajectory(code, fund_days, quotes, shares, navs)
+        complete = bool(history) and all(row["flow"] is not None for row in history)
         net = sum(row["flow"] for row in history) if complete else None
         old = quotes.get((code, days[0]))
         change = current[1] if period == 1 else (100*(current[0]/old[0]-1) if old else None)
         key, index = indices.get(code, ("", ""))
         rows.append(dict(code=code, name=name, category=category(name), close=current[0], change=change,
-                         amount=current[2], scale=history[-1]["scale"], flow=net, index=key, benchmark=index,
+                         amount=current[2], scale=history[-1]["scale"] if history else None,
+                         flow=net, index=key, benchmark=index,
                          estimated=any(not r["nav"] for r in history), hits=hits.get(code, [])))
-    return dict(date=days[-1], latest=get_effective_trading_date("cn"), total=len(names), rows=rows,
+    return dict(date=days[-1], fund_date=fund_days[-1] if fund_days else None,
+                latest=get_effective_trading_date("cn"), total=len(names), rows=rows,
                 rules=RULE_NAMES, screened=bool(run), failed=run["failed"] if run else None,
                 insufficient=run["insufficient"] if run else None)
 

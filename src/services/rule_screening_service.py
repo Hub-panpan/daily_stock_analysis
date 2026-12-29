@@ -1,5 +1,8 @@
 """Batch evaluation of the same rules used by stock diagnosis."""
 import logging
+import hashlib
+from pathlib import Path
+from functools import lru_cache
 from math import isclose, isfinite
 
 from sqlalchemy import select
@@ -18,7 +21,7 @@ from src.services.screening.snapshot import (
 )
 from src.services.stock_diagnosis_service import StockDiagnosisService
 from src.services.watchlist_observation_service import WatchlistObservationService
-from src.storage import StockDaily
+from src.storage import RuleDaily, RuleMarketSnapshot, StockDaily
 
 logger = logging.getLogger(__name__)
 RULE_NAMES = {
@@ -51,10 +54,81 @@ def _same_session_snapshot(path, as_of):
     captured_day = get_market_now("cn", captured).date()
     if captured_day != as_of and is_market_open("cn", captured_day):
         return {}
-    return {str(row["code"]).strip(): row for row in frame.to_dict(orient="records")}
+    return {
+        str(row["code"]).strip(): row for row in frame.to_dict(orient="records")
+        if not row.get("最新交易日") or str(row["最新交易日"])[:10] == str(as_of)
+    }
 
 
-def _refresh_snapshot_for_session(path, as_of, progress=None):
+@lru_cache(maxsize=1)
+def _version():
+    files = ("stock_diagnosis_service.py", "market_series_indicators.py",
+             "index_board_service.py", "watchlist_observation_service.py")
+    return hashlib.sha256(b"".join(Path(__file__).with_name(f).read_bytes() for f in files)).hexdigest()
+
+
+def _complete(row):
+    return (all(_number(row.get(k)) for k in ("price", "total_mv", "circ_mv"))
+            and _number(row.get("turnover_rate")) is not None)
+
+
+def closing_universe(db, day):
+    service = RuleScreeningService(db)
+    codes = service._local_codes(day)
+    identities = {service.observations.identity(code) for code in codes}
+    with db.get_session() as session:
+        rows = session.execute(select(StockDaily.canonical_id, StockDaily.close).where(
+            StockDaily.date == day, StockDaily.close > 0).order_by(StockDaily.updated_at, StockDaily.id))
+        return {identity[2:]: price for identity, price in rows
+                if identity in identities and identity[:2] in {"sh", "sz", "bj"}}
+
+
+def quote_coverage(quotes, closes):
+    return sum(_complete(quotes.get(code, {})) and
+               isclose(float(quotes[code]["price"]), price, rel_tol=0, abs_tol=.005)
+               for code, price in closes.items())
+
+
+def market_snapshot(db, path, day, progress=None, refresh=False, closes=None):
+    with db.get_session() as session:
+        saved = session.get(RuleMarketSnapshot, day)
+        previous = saved.quotes if saved else {}
+    if not path:
+        return previous
+    rows = _same_session_snapshot(path, day)
+    if closes is None and (refresh or not previous or rows):
+        closes = closing_universe(db, day)
+    closes = closes or {}
+    if get_market_now("cn").date() == day and (refresh or not previous):
+        if not rows or (closes and quote_coverage(rows, closes) < len(closes) * .99):
+            _refresh_snapshot_for_session(path, day, progress, force=True)
+            fresh = _same_session_snapshot(path, day)
+            if quote_coverage(fresh, closes) >= quote_coverage(rows, closes):
+                rows = fresh
+    if not rows:
+        return previous
+    quotes = dict(previous)
+    for code, row in rows.items():
+        if _number(row.get("price")) is None:
+            continue
+        if code in closes and not isclose(float(row["price"]), closes[code], rel_tol=0, abs_tol=.005):
+            continue
+        fields = _result_market_fields(row, {"close": float(row["price"])})
+        if _complete(quotes.get(code, {})) and not _complete(row):
+            continue
+        old = quotes.get(code, {})
+        if old.get("price") == float(row["price"]):
+            for key in ("industry", "concepts"):
+                if not fields.get(key) and old.get(key):
+                    fields[key] = old[key]
+        quotes[code] = dict(fields, price=float(row["price"]))
+    if quotes != previous:
+        db._run_write_transaction("archive closing quotes", lambda session:
+                                  session.merge(RuleMarketSnapshot(day=day, quotes=quotes)))
+    return quotes
+
+
+def _refresh_snapshot_for_session(path, as_of, progress=None, *, force=False):
     """Ensure the last-good snapshot covers ``as_of`` before rule screening.
 
     Rule screening reads market fields from the shared last-good snapshot but
@@ -72,11 +146,8 @@ def _refresh_snapshot_for_session(path, as_of, progress=None):
     if as_of != get_effective_trading_date("cn"):
         return
 
-    current = _read_last_good_snapshot(path, required_columns=["code", "price"], source_errors=[])
-    if current is not None:
-        captured = _parse_created_at(current.attrs.get("last_good_created_at", ""))
-        if captured is not None and get_effective_trading_date("cn", captured) == as_of:
-            return
+    if not force and any(_complete(row) for row in _same_session_snapshot(path, as_of).values()):
+        return
 
     if progress:
         progress(2, "正在刷新当日行情快照")
@@ -89,7 +160,7 @@ def _refresh_snapshot_for_session(path, as_of, progress=None):
             ],
             fallback_snapshot_path=path,
             fallback_max_age_hours=config.snapshot_fallback_max_age_hours,
-            cache_ttl_seconds=config.snapshot_cache_ttl_seconds,
+            cache_ttl_seconds=0,
         )
         if frame.attrs.get("fallback_used") or frame.attrs.get("stale"):
             # All live sources failed and the loader returned the old cache.
@@ -149,13 +220,13 @@ class RuleScreeningService:
     def _local_codes(self, as_of, *, etf_only=False):
         with self.db.get_session() as session:
             rows = session.execute(
-                select(StockDaily.canonical_id, StockDaily.code)
+                select(StockDaily.code)
                 .where(StockDaily.date <= as_of).distinct()
                 .order_by(StockDaily.code)
             ).all()
         known_etfs = {f"{row['market'].lower()}{row['code']}" for row in load_etf_names()}
         selected = {}
-        for _, code in rows:
+        for (code,) in rows:
             target = parse_analysis_target(code)
             if target.asset_type != ParseStatus.STOCK or is_us_index_code(code):
                 continue
@@ -169,24 +240,67 @@ class RuleScreeningService:
             selected.setdefault(target.canonical_id, code)
         return list(selected.values())
 
-    def screen(self, request, watchlist, run_id, progress):
+    def screen(self, request, watchlist, run_id, progress, *, precompute=False):
         as_of = request.as_of
-        _refresh_snapshot_for_session(self.snapshot_path, as_of, progress)
+
         codes = (watchlist if request.scope == "watchlist" else
                  self._local_codes(as_of, etf_only=request.scope == "local_etf"))
         unique = {}
         for code in codes:
             unique.setdefault(self.observations.identity(code), code)
         codes = list(unique.values())
-        snapshot = _same_session_snapshot(self.snapshot_path, as_of) if self.snapshot_path else {}
+        snapshot = {} if request.scope == "local_etf" else market_snapshot(
+            self.db, self.snapshot_path, as_of, progress)
+        identities = {code: identity for identity, code in unique.items()}
+        with self.db.get_session() as session:
+            cached = dict(session.execute(select(RuleDaily.identity, RuleDaily.detail).where(
+                RuleDaily.day == as_of, RuleDaily.version == _version())).all())
+        pending = []
+
+        def flush():
+            def save(session):
+                for item in pending:
+                    session.merge(RuleDaily(**item))
+
+            if pending:
+                self.db._run_write_transaction("save daily rules", save)
+                pending.clear()
+
+        floor = getattr(request, "min_cap_yi", None) if request.scope == "local" else None
+        below = missing = 0
+        if floor:
+            eligible = []
+            for code in codes:
+                identity = self.observations.identity(code)
+                cap = _number(snapshot.get(identity[2:], {}).get("total_mv"))
+                if not cap:
+                    missing += 1
+                elif cap < floor * 1e8:
+                    below += 1
+                else:
+                    eligible.append(code)
+            codes = eligible
         results = []
         counts = {"evaluated": 0, "no_quote": 0, "insufficient": 0, "failed": 0}
         for index, code in enumerate(codes, 1):
             try:
-                detail = self.diagnosis.detail(code, "daily", as_of, include_signals=False)
+                identity = identities[code]
+                detail = cached.get(identity)
+                if detail is None:
+                    raw = self.diagnosis.detail(code, "daily", as_of, include_signals=False)
+                    detail = {key: raw.get(key) for key in ("close", "change", "amount")}
+                    detail["bars"] = [{"date": raw["bars"][-1]["date"]}] if raw["bars"] else []
+                    detail["rules"] = [{"name": r["name"], "status": r["status"]} for r in raw["rules"]]
+                    if detail["bars"] and detail["bars"][0]["date"] == str(as_of):
+                        pending.append(dict(identity=identity, day=as_of, version=_version(), detail=detail))
                 if not detail["bars"] or detail["bars"][-1]["date"] != as_of.isoformat():
                     counts["no_quote"] += 1
                 else:
+                    if floor:
+                        quote = snapshot[self.observations.identity(code)[2:]]
+                        if not _result_market_fields(quote, detail).get("total_mv"):
+                            missing += 1
+                            continue
                     by_name = {rule["name"]: rule["status"] for rule in detail["rules"]}
                     statuses = {key: by_name[RULE_NAMES[key]] for key in request.rules}
                     matched = [key for key, status in statuses.items() if status == "matched"]
@@ -205,14 +319,24 @@ class RuleScreeningService:
             except Exception:
                 counts["failed"] += 1
                 logger.exception("Rule screening data read failed code=%s", code)
+            if len(pending) >= 100:
+                flush()
             if index == len(codes) or index % 10 == 0:
                 progress(5 + int(index / len(codes) * 90), f"已检查 {index}/{len(codes)} 只")
+        flush()
         results.sort(key=lambda row: (-len(row["rules"]), row["code"]))
         payload = {
             "run_id": run_id, "strategy": "rule_screening", "market": "rule_local",
             "as_of": as_of.isoformat(), "scope": request.scope, "rules": request.rules,
-            "match": request.match, "total": len(codes), **counts,
+            "match": request.match, "total": len(unique) - below - missing, **counts,
+            "min_cap_yi": floor, "below_cap": below, "missing_cap": missing,
             "candidate_count": len(results), "results": results,
         }
+        if precompute:
+            existing = self.db.get_screening_run(run_id)
+            if existing and all(existing["result"].get(k) == v for k, v in payload.items()):
+                return {**payload, "saved": True}
+        if floor and missing and not payload["total"] and not below:
+            raise ValueError(f"{as_of} 缺少可核验的收盘市值，无法执行市值筛选。请清空最低总市值后重试。")
         saved = bool(self.db.save_screening_run(payload))
         return {**payload, "saved": saved}

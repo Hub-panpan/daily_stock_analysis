@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import api from '../../api';
 import type { IndexBar, Period, SeriesIndicator, SubIndicator } from '../../api/indexBoard';
 import IndexChart, { type ChartSignal } from '../index-board/IndexChart';
@@ -8,11 +8,11 @@ type Detail = { bars: IndexBar[]; indicators: SeriesIndicator[]; rules?: Diagnos
   signals?: { markers: { date: string; group: string; rules: string[] }[] } };
 const periods = { daily: '日K', weekly: '周K', monthly: '月K' } as const;
 
-const subs: SubIndicator[] = ['volume', 'macd', 'kdj'];
+const subs: SubIndicator[] = ['volume', 'macd', 'kdj', 'brick'];
 const cacheLimit = 6;
 
-export default function RuleCandidatePreview({ code, nextCode, date, hits }: {
-  code: string; nextCode?: string; date: string; hits: string[];
+export default function RuleCandidatePreview({ code, nextCode, date, hits, header }: {
+  code: string; nextCode?: string; date: string; hits: string[]; header?: ReactNode;
 }) {
   const chartPanel = useRef<HTMLElement>(null);
   const [period, setPeriod] = useState<Period>('daily');
@@ -80,8 +80,7 @@ export default function RuleCandidatePreview({ code, nextCode, date, hits }: {
     if (nextCode && nextKey && failed !== nextKey) load(nextCode, nextKey);
   }, [cache, code, date, detail, failed, key, nextCode, period]);
 
-  return <div className={`grid min-w-0 gap-2 ${diagnosis ? 'xl:grid-cols-[minmax(0,1fr)_250px]' : ''}`}>
-    <p className="px-1 text-xs text-secondary-text xl:hidden">筛选时命中 <strong className="text-cyan">{hits.join('、')}</strong></p>
+  return <div className="grid min-w-0 gap-2 xl:grid-cols-[minmax(0,1fr)_250px]">
     <section ref={chartPanel} className="min-w-0 overflow-hidden fullscreen:overflow-auto rounded-xl border border-border bg-card">
       <div className="flex flex-wrap items-center gap-2 border-b border-border p-2">
         {(Object.keys(periods) as Period[]).map(value => <button key={value} type="button"
@@ -98,13 +97,14 @@ export default function RuleCandidatePreview({ code, nextCode, date, hits }: {
         : <p role="status" className="p-6 text-secondary-text">{error ?? (detail ? '暂无本地 K 线。' : '正在读取 K 线…')}{error && <button type="button" className="ml-2 text-cyan" onClick={() => setFailed('')}>重试</button>}</p>}
       <p className="px-3 py-2 text-xs text-secondary-text"><a href="https://www.tradingview.com/">TradingView Lightweight Charts™</a> · Copyright © 2025 TradingView, Inc.</p>
     </section>
-    {diagnosis && <aside className="min-w-0 rounded-xl border border-border bg-card">
-      <div className="hidden border-b border-border p-3 xl:block">
+    <aside className="min-w-0 rounded-xl border border-border bg-card">
+      {header}
+      {diagnosis && <div className="border-b border-border p-3">
         <h3 className="font-semibold">筛选时命中</h3>
         <p className="mt-1 text-cyan">{hits.join('、')}</p>
-      </div>
-      <p className="px-3 pt-3 text-xs text-secondary-text">下方使用当前规则，按筛选日复算。</p>
-      <StrategyPanel key={code} rules={detail?.rules} date={detail?.date} error={error ?? ''} embedded />
-    </aside>}
+      </div>}
+      {diagnosis && <p className="px-3 pt-3 text-xs text-secondary-text">下方使用当前规则，按筛选日复算。</p>}
+      {diagnosis && <StrategyPanel key={code} rules={detail?.rules} date={detail?.date} error={error ?? ''} embedded />}
+    </aside>
   </div>;
 }

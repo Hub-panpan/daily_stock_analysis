@@ -52,6 +52,19 @@ describe('watchlist amv overlay', () => {
     vi.mocked(useStockIndex).mockReturnValue({ index: [] } as never);
   });
 
+  it('averages valid daily moves and since-added returns separately', async () => {
+    vi.mocked(api.get).mockResolvedValueOnce({ data: [
+      observation,
+      { ...observation, code: '600801', change: -2, performance: null, alerts: ['stop'] },
+      { ...observation, code: '600802', stale: true, change: 10, performance: 20 },
+    ] });
+    renderPage();
+    const values = await screen.findByTitle('今日平均涨跌幅（2只） / 加入后平均收益率（1只）');
+    expect(values).toHaveTextContent('-0.40%');
+    expect(values).toHaveTextContent('+2.50%');
+    expect(screen.getByTitle('提醒 1 只')).toBeInTheDocument();
+  });
+
   it('joins the in-flight prefetch when switching to the next stock', async () => {
     const next = { ...observation, code: '600000', name: '浦发银行' };
     let resolveNext!: (value: { data: typeof detail }) => void;

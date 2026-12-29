@@ -5,7 +5,7 @@ import pandas as pd
 
 from src.services.stock_diagnosis_service import StockDiagnosisService, _b1_volume_factor, _factor
 from src.services.watchlist_observation_service import WatchlistObservationService
-from src.storage import DatabaseManager
+from src.storage import DatabaseManager, RuleMarketSnapshot
 
 
 def test_diagnosis_reads_local_history_as_of_and_preserves_unknown_factors(tmp_path):
@@ -20,8 +20,15 @@ def test_diagnosis_reads_local_history_as_of_and_preserves_unknown_factors(tmp_p
     ])
     db.save_daily_data(frame, "601668", data_source="test")
     as_of = first + timedelta(days=144)
+    with db.get_session() as session:
+        session.add(RuleMarketSnapshot(day=as_of, quotes={"601668": {
+            "price": 11.44, "total_mv": 123, "circ_mv": 100, "turnover_rate": 1.76,
+        }}))
+        session.commit()
     with patch.object(observations, "_target", return_value=first + timedelta(days=149)):
-        result = service.detail("601668", "weekly", as_of)
+        result = service.detail("601668", "weekly", as_of, include_market=True)
+        assert (result["total_mv"], result["circ_mv"], result["turnover_rate"]) == (123, 100, 1.76)
+        assert service.detail("601668", "daily", include_market=True)["total_mv"] is None
         missing = service.detail("01810", "daily")
 
     assert result["date"] == as_of

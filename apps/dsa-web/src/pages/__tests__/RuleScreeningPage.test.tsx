@@ -35,8 +35,8 @@ vi.mock('../../components/common', () => ({
 }));
 
 const runs = [
-  { run_id: 'run-1', created_at: '2026-11-29T07:49:00', candidate_count: 0 },
-  { run_id: 'run-2', created_at: '2026-11-28T13:24:00', candidate_count: 237 },
+  { run_id: 'run-1', created_at: '2026-11-29T16:49:00Z', candidate_count: 0 },
+  { run_id: 'run-2', created_at: '2026-11-28T13:24:00', as_of: '2026-11-25', candidate_count: 237 },
 ];
 
 function resultFor(runId: string) {
@@ -74,13 +74,18 @@ describe('RuleScreeningPage', () => {
     await screen.findByRole('checkbox', { name: '全选历史' });
   }
 
+  it('shows the run time and the saved screening date separately', async () => {
+    await openHistorySection();
+    expect(screen.getByRole('button', { name: '运行 2026-11-28 21:24 · 筛选日 2026-11-25 · 命中 237 只' })).toBeInTheDocument();
+  });
+
   it('saves the currently filtered rows in the displayed order', async () => {
     apiGet.mockImplementation((url: string) => {
       if (url.includes('/stocks/diagnosis/')) return Promise.resolve({ data: { bars: [], rules: [] } });
       if (url.endsWith('/history/run-2')) {
         return Promise.resolve({ data: { ...resultFor('run-2'), results: [
           { code: '600519', close: 10, rules: ['b1'], total_mv: 100e8, turnover_rate: 1 },
-          { code: '000001', close: 10, rules: ['b1'], total_mv: 300e8, turnover_rate: 4 },
+          { code: '000001', close: 10, rules: ['b1', 'b2'], total_mv: 300e8, turnover_rate: 4 },
           { code: '000002', close: 10, rules: ['b1'], total_mv: 200e8, turnover_rate: 5 },
           { code: '000003', close: 10, rules: ['b1'], total_mv: 50e8, turnover_rate: 7 },
         ] } });
@@ -89,13 +94,17 @@ describe('RuleScreeningPage', () => {
     });
     apiPost.mockResolvedValueOnce({ data: { added: [], grouped: [], preserved_groups: [] } });
     await openHistorySection();
-    fireEvent.click(screen.getByRole('button', { name: /2026-11-28 13:24/ }));
+    fireEvent.click(screen.getByRole('button', { name: /2026-11-28 21:24/ }));
     const filters = await screen.findByRole('button', { name: '过滤' });
     expect(filters).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByLabelText('最低总市值（亿）')).toBeNull();
+    expect(screen.queryByLabelText('结果下限（亿）')).toBeNull();
     fireEvent.click(filters);
-    fireEvent.change(screen.getByLabelText('最低总市值（亿）'), { target: { value: '100' } });
+    fireEvent.change(screen.getByLabelText('结果下限（亿）'), { target: { value: '100' } });
     fireEvent.change(screen.getByLabelText('最低换手率（%）'), { target: { value: '2' } });
+    fireEvent.change(screen.getByLabelText('战法筛选'), { target: { value: 'b2' } });
+    expect(screen.getByText('候选 · 1/4')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('战法筛选'), { target: { value: '' } });
+    expect(screen.getByText('候选 · 2/4')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('排序指标'), { target: { value: 'turnover_rate' } });
     const candidates = within(screen.getByRole('complementary', { name: '候选名单' }));
     fireEvent.click(candidates.getByRole('button', { name: /000001/ }));
@@ -111,20 +120,23 @@ describe('RuleScreeningPage', () => {
     await screen.findByText(/^已保存到/);
   });
 
-  it('adds a candidate only when the watchlist action is clicked', async () => {
+  it('adds and removes a candidate from the watchlist on explicit clicks', async () => {
     apiPost.mockResolvedValueOnce({ data: { stock_codes: ['600519'] } });
+    apiPost.mockResolvedValueOnce({ data: { stock_codes: [] } });
     await openHistorySection();
-    fireEvent.click(screen.getByRole('button', { name: /2026-11-28 13:24/ }));
+    fireEvent.click(screen.getByRole('button', { name: /2026-11-28 21:24/ }));
     fireEvent.click(await screen.findByRole('button', { name: '加入自选' }));
 
     expect(apiPost).toHaveBeenCalledExactlyOnceWith('/api/v1/stocks/watchlist/add', { stock_code: '600519' });
-    expect(await screen.findByRole('button', { name: '已在自选' })).toBeDisabled();
+    fireEvent.click(await screen.findByRole('button', { name: '移出自选' }));
+    expect(apiPost).toHaveBeenLastCalledWith('/api/v1/stocks/watchlist/remove', { stock_code: '600519' });
+    expect(await screen.findByRole('button', { name: '加入自选' })).toBeEnabled();
   });
 
   it('selects runs and deletes them with confirmation, then refreshes the list', async () => {
     await openHistorySection();
 
-    fireEvent.click(screen.getByRole('checkbox', { name: '选择 2026-11-28 13:24' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择 2026-11-28 21:24' }));
     const deleteButton = screen.getByRole('button', { name: '删除选中（1）' });
     expect(deleteButton).toBeEnabled();
     fireEvent.click(deleteButton);
@@ -158,12 +170,12 @@ describe('RuleScreeningPage', () => {
   it('clears the currently viewed result when its run is deleted', async () => {
     await openHistorySection();
 
-    fireEvent.click(screen.getByRole('button', { name: /2026-11-28 13:24/ }));
+    fireEvent.click(screen.getByRole('button', { name: /2026-11-28 21:24/ }));
     await screen.findByText('筛选结果');
     expect(sessionStorage.getItem('dsa-rule-screening-result')).toBe('run-2');
 
     fireEvent.click(screen.getByRole('button', { name: '战法筛选历史' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: '选择 2026-11-28 13:24' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择 2026-11-28 21:24' }));
     fireEvent.click(screen.getByRole('button', { name: '删除选中（1）' }));
     apiDelete.mockResolvedValueOnce({ data: { deleted: 1 } });
     fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
@@ -177,7 +189,7 @@ describe('RuleScreeningPage', () => {
   it('shows an error and keeps the dialog open when deletion fails', async () => {
     await openHistorySection();
 
-    fireEvent.click(screen.getByRole('checkbox', { name: '选择 2026-11-29 07:49' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择 2026-11-30 00:49' }));
     fireEvent.click(screen.getByRole('button', { name: '删除选中（1）' }));
     apiDelete.mockRejectedValueOnce(new Error('network'));
     fireEvent.click(screen.getByRole('button', { name: '确认删除' }));

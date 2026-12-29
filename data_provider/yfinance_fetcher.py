@@ -14,12 +14,14 @@ YfinanceFetcher - 兜底数据源 (Priority 4)
 3. 失败后指数退避重试
 """
 
+import atexit
 import csv
 import inspect
 import logging
 import math
 from datetime import date, datetime, timedelta
 from io import StringIO
+from threading import Lock
 from typing import Optional, List, Dict, Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -64,6 +66,27 @@ except (ImportError, ModuleNotFoundError):
 import os
 
 logger = logging.getLogger(__name__)
+
+
+_session_lock = Lock()
+_daily_session = None
+
+
+def _daily_download_options():
+    """Reuse one transport across symbols, including cached Yahoo responses."""
+    global _daily_session
+    with _session_lock:
+        if _daily_session is None:
+            try:
+                from yfinance._http import new_session
+            except ModuleNotFoundError as exc:
+                if exc.name != "yfinance._http":
+                    raise
+                # Older yfinance releases provide their own compatible transport.
+                return {"threads": False}
+            _daily_session = new_session()
+            atexit.register(_daily_session.close)
+        return {"threads": False, "session": _daily_session}
 
 
 class YfinanceFetcher(BaseFetcher):
@@ -263,6 +286,7 @@ class YfinanceFetcher(BaseFetcher):
                 "auto_adjust": True,  # 自动调整价格（复权）
                 "keepna": True,
                 "multi_level_index": True,
+                **_daily_download_options(),
             }
             try:
                 params = inspect.signature(yf.download).parameters

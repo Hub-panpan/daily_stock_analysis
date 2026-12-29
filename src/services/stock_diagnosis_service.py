@@ -494,8 +494,22 @@ class StockDiagnosisService:
     def __init__(self, observations=None):
         self.observations = observations or WatchlistObservationService()
 
-    def detail(self, code, period, as_of=None, *, include_signals=True):
+    def detail(self, code, period, as_of=None, *, include_signals=True, include_market=False):
         detail = self.observations.detail(code, "daily", as_of=as_of)
+        if include_market and detail.get("date") and detail.get("close") is not None:
+            from src.services.rule_screening_service import market_snapshot, _result_market_fields
+
+            identity = self.observations.identity(code)
+            if identity[:2] in {"sh", "sz", "bj"}:
+                quotes = market_snapshot(self.observations.db, None, detail["date"])
+                fields = _result_market_fields(quotes.get(identity[2:], {}), detail)
+                for key in ("amount", "total_mv", "circ_mv", "turnover_rate"):
+                    detail[key] = fields.get(key)
+        return self.diagnose_bars(detail, period, include_signals=include_signals)
+
+    @staticmethod
+    def diagnose_bars(detail, period, *, include_signals=True):
+        detail = dict(detail)
         daily = detail["bars"]
         lines = detail["indicators"]
         weekly = aggregate_bars(daily, "weekly")

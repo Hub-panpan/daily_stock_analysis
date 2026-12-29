@@ -116,6 +116,19 @@ def test_disabled_worker_never_calls_network():
         update.assert_not_called()
 
 
+def test_etf_update_runs_when_full_market_has_pending_symbols():
+    config = SimpleNamespace(index_board_auto_update_enabled=False,
+                             full_market_daily_auto_update_enabled=True,
+                             full_market_daily_notify_enabled=False)
+    with patch('src.services.full_market_daily_updates.ensure_full_market_daily_current',
+               return_value={'status': 'retry_later'}) as market, \
+         patch('src.services.etf_board.auto_update') as etf:
+        result = IndexBoardUpdateWorker(lambda: config).run_once()
+    assert result['full_market_daily']['status'] == 'retry_later'
+    market.assert_called_once_with()
+    etf.assert_called_once_with()
+
+
 def test_full_market_completion_sends_one_feishu_notice_per_target(db):
     from src.notification import NotificationChannel
 
@@ -182,3 +195,30 @@ def test_static_api_routes_not_shadowed_and_reject_path_escape(db, tmp_path):
         assert client.get('/index-board/signals?signal_type=invalid').status_code == 422
         response = client.post('/index-board/imports/apply', json={'file': '../secret.json', 'sha256': 'a' * 64, 'db_revision': 'b' * 64})
         assert response.status_code == 409
+
+
+def test_rule_close_stage_notifications_are_deduplicated(db):
+    from src.notification import NotificationChannel
+    from src.services.rule_close import run_close
+
+    day = date(2026, 11, 20)
+    messages = []
+    notifier = SimpleNamespace(
+        get_available_channels=lambda: [NotificationChannel.FEISHU],
+        send_to_feishu=lambda message: messages.append(message) or True,
+    )
+    with patch("src.notification.NotificationService", return_value=notifier), \
+         patch("src.services.rule_close.get_market_now", return_value=datetime(2026, 11, 20, 16)), \
+         patch("src.services.rule_close.SystemConfigService.get_watchlist_snapshot",
+               return_value=(["600519"], "rev")), \
+         patch("src.services.rule_close.market_snapshot", return_value={}), \
+         patch("src.services.rule_close.RuleScreeningService.screen", return_value=dict(
+             total=10, evaluated=9, insufficient=1, failed=0, no_quote=0, candidate_count=2)) as scan:
+        for _ in range(2):
+            run_close(day, SimpleNamespace(full_market_daily_notify_enabled=True), db)
+    assert len(messages) == 2
+    assert "快照缺失" in messages[0]
+    assert "股票 入库覆盖 10/10" in messages[1] and "ETF 入库覆盖 10/10" in messages[1]
+    assert "我的自选 入库覆盖" in messages[1]
+    assert [call.args[0].scope for call in scan.call_args_list] == ["watchlist", "local_etf", "local"] * 2
+    assert scan.call_args_list[0].args[1] == ["600519"]

@@ -109,12 +109,41 @@ class StockService:
             logger.error(f"Failed to get realtime quote: {e}", exc_info=True)
             return None
     
+    def _local_report_frame(self, code: str, days: int, as_of: Optional[date]):
+        import pandas as pd
+        from data_provider.base import normalize_stock_code
+        from src.core.trading_calendar import get_effective_trading_date, get_trading_dates
+
+        bare = normalize_stock_code(code)
+        if not (len(bare) == 6 and bare.isdigit()):
+            return None
+        end = get_effective_trading_date("cn")
+        if as_of:
+            end = min(end, as_of)
+        sessions = get_trading_dates("cn", end - timedelta(days=days * 2 + 30), end)
+        if sessions is None or len(sessions) < days:
+            return None
+        dates = list(sessions[-days:].date)
+        for key in dict.fromkeys((code.upper(), bare)):
+            rows = self.repo.get_range(key, dates[0], dates[-1])
+            if [row.date for row in rows] != dates:
+                continue
+            if any(not all(_positive_finite_float(v) for v in (r.open, r.high, r.low, r.close))
+                   or not (r.low <= min(r.open, r.close) <= max(r.open, r.close) <= r.high)
+                   for r in rows):
+                continue
+            frame = pd.DataFrame([row.to_dict() for row in rows])
+            frame.attrs["price_adjustment"] = "unknown"
+            return frame
+        return None
+
     def get_history_data(
         self,
         stock_code: str,
         period: str = "daily",
         days: int = 30,
         as_of: Optional[date] = None,
+        prefer_local: bool = False,
     ) -> Dict[str, Any]:
         """
         获取股票历史行情
@@ -138,25 +167,29 @@ class StockService:
             )
         
         try:
-            # 调用数据获取器获取历史数据
-            from data_provider.base import DataFetcherManager
-            
-            manager = DataFetcherManager()
-            date_range = {}
-            if as_of is not None:
-                # Include enough calendar days to cover the requested trading bars.
-                date_range = {
-                    "start_date": (as_of - timedelta(days=days * 2)).isoformat(),
-                    "end_date": as_of.isoformat(),
-                }
-            df, source = manager.get_daily_data(stock_code, days=days, **date_range)
-            
-            if df is None or df.empty:
-                logger.warning(f"Failed to get historical data for {stock_code}")
-                return {"stock_code": stock_code, "period": period, "data": []}
-            
-            # 获取股票名称
-            stock_name = manager.get_stock_name(stock_code)
+            df = self._local_report_frame(stock_code, days, as_of) if prefer_local else None
+            if df is not None:
+                source, stock_name = "StockDaily", None
+            else:
+                # 调用数据获取器获取历史数据
+                from data_provider.base import DataFetcherManager
+
+                manager = DataFetcherManager()
+                date_range = {}
+                if as_of is not None:
+                    # Include enough calendar days to cover the requested trading bars.
+                    date_range = {
+                        "start_date": (as_of - timedelta(days=days * 2)).isoformat(),
+                        "end_date": as_of.isoformat(),
+                    }
+                df, source = manager.get_daily_data(stock_code, days=days, **date_range)
+
+                if df is None or df.empty:
+                    logger.warning(f"Failed to get historical data for {stock_code}")
+                    return {"stock_code": stock_code, "period": period, "data": []}
+
+                # 获取股票名称
+                stock_name = manager.get_stock_name(stock_code)
 
             attrs = getattr(df, "attrs", {}) or {}
             ohlc_synthesized = bool(attrs.get("ohlc_synthesized", False))

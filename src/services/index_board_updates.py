@@ -45,9 +45,14 @@ def _notify_full_market_daily_completion(result, *, config, db=None):
         return False
 
     target = datetime.fromisoformat(str(result["target"])).date()
+    return _notify_stage(FULL_MARKET_NOTIFICATION_STATE_KEY, target,
+                         _format_full_market_daily_message(result), db)
+
+
+def _notify_stage(key, target, message, db):
     db = db or DatabaseManager.get_instance()
     with db.get_session() as session:
-        state = session.get(IndexBoardUpdateState, FULL_MARKET_NOTIFICATION_STATE_KEY)
+        state = session.get(IndexBoardUpdateState, key)
         if state and state.completed_target and state.completed_target >= target:
             return False
 
@@ -57,13 +62,13 @@ def _notify_full_market_daily_completion(result, *, config, db=None):
     if NotificationChannel.FEISHU not in notifier.get_available_channels():
         logger.warning("Full-market daily completion notice skipped: Feishu channel unavailable")
         return False
-    if not notifier.send_to_feishu(_format_full_market_daily_message(result)):
+    if not notifier.send_to_feishu(message):
         logger.warning("Full-market daily completion notice failed target=%s", target)
         return False
 
     def mark_sent(session):
-        state = session.get(IndexBoardUpdateState, FULL_MARKET_NOTIFICATION_STATE_KEY)
-        state = state or IndexBoardUpdateState(key=FULL_MARKET_NOTIFICATION_STATE_KEY)
+        state = session.get(IndexBoardUpdateState, key)
+        state = state or IndexBoardUpdateState(key=key)
         state.completed_target = target
         state.last_attempt = datetime.now(timezone.utc).replace(tzinfo=None)
         state.error = None
@@ -127,6 +132,7 @@ class IndexBoardUpdateWorker:
         self.config_provider = config_provider
         self.stopped = threading.Event()
         self.thread = None
+        self.last_rules = None
 
     def run_once(self):
         config = self.config_provider()
@@ -137,13 +143,29 @@ class IndexBoardUpdateWorker:
             from src.services.full_market_daily_updates import ensure_full_market_daily_current
 
             outcomes['full_market_daily'] = ensure_full_market_daily_current()
-            _notify_full_market_daily_completion(
-                outcomes['full_market_daily'], config=config,
-            )
+            result = outcomes["full_market_daily"]
+            try:
+                if result["status"] == "failed" and getattr(config, "full_market_daily_notify_enabled", False):
+                    target = datetime.fromisoformat(result["target"]).date()
+                    _notify_stage("daily_error", target, f"{target} 全市场日线更新失败，请检查行情任务", None)
+                else:
+                    _notify_full_market_daily_completion(result, config=config)
+            except Exception:
+                logger.exception("Daily notification failed")
+            if result.get("target") and result["status"] in {"current", "completed"}:
+                from time import monotonic
+                day = datetime.fromisoformat(str(result["target"])).date()
+                if (result.get("inserted") or not self.last_rules or self.last_rules[0] != day
+                        or monotonic() - self.last_rules[1] >= 1800):
+                    try:
+                        from src.services.rule_close import run_close
+                        run_close(day, config, DatabaseManager.get_instance())
+                    except Exception:
+                        logger.exception("Rule close failed")
+                    self.last_rules = (day, monotonic())
             try:
                 from src.services.etf_board import auto_update
-                if outcomes["full_market_daily"].get("status") in {"current", "completed"}:
-                    auto_update()
+                auto_update()
             except Exception:
                 logger.warning("ETF snapshots unavailable", exc_info=True)
         return outcomes

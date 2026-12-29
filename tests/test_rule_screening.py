@@ -35,7 +35,9 @@ def test_rule_screen_matches_modes_deduplicates_and_saves_separate_history(tmp_p
     assert any_result["results"][0]["rules"] == ["b1"]
     assert all_result["insufficient"] == 1 and all_result["results"] == []
     assert not db.list_screening_runs()
-    assert len(db.list_screening_runs(market="rule_local")) == 2
+    runs = db.list_screening_runs(market="rule_local")
+    assert len(runs) == 2
+    assert all(run["as_of"] == "2026-11-20" for run in runs)
     assert db.get_screening_run("any")["result"]["as_of"] == "2026-11-20"
 
 
@@ -108,3 +110,77 @@ def test_missing_etf_catalogue_does_not_guess_fund_identity(tmp_path, monkeypatc
     service = RuleScreeningService(db)
     assert service._local_codes(date(2026, 11, 26), etf_only=True) == []
     assert service._local_codes(date(2026, 11, 26)) == []
+
+
+def test_daily_cache_reuses_rules_and_invalidates_corrections(tmp_path, monkeypatch):
+    import pandas as pd
+    from unittest.mock import Mock
+    from src.storage import StockDaily
+
+    db = DatabaseManager(db_url=f"sqlite:///{tmp_path / 'daily.db'}")
+    service = RuleScreeningService(db)
+    day = date(2026, 11, 26)
+    frame = pd.DataFrame(dict(date=pd.bdate_range(end=day, periods=130).date,
+                              open=10., high=11., low=9., close=10., volume=100.))
+    db.save_daily_data(frame, "603338")
+    spy = Mock(wraps=service.diagnosis.detail)
+    monkeypatch.setattr(service.diagnosis, "detail", spy)
+    request = SimpleNamespace(scope="local", as_of=day, rules=["b1"], match="any")
+    for rule in ("b1", "b2"):
+        request.rules = [rule]
+        assert service.screen(request, [], "close-2026-11-26-local", lambda *_: None, precompute=True)["failed"] == 0
+    history = db.list_screening_runs(market="rule_local")
+    assert len(history) == 1 and history[0]["scope"] == "local"
+    assert db.get_screening_run(history[0]["run_id"])["result"]["rules"] == ["b2"]
+    assert spy.call_count == 1
+    with db.get_session() as session:
+        session.query(StockDaily).filter_by(date=frame.date.iloc[1]).update({"close": 10.1})
+        session.commit()
+    service.screen(request, [], "again", lambda *_: None, precompute=True)
+    assert spy.call_count == 2
+
+
+def test_archive_survives_next_intraday_snapshot(tmp_path):
+    import json
+    import pandas as pd
+    from src.services.rule_screening_service import market_snapshot
+    from src.services.screening.snapshot import _write_last_good_snapshot
+
+    db = DatabaseManager(db_url=f"sqlite:///{tmp_path / 'archive.db'}")
+    path = tmp_path / "snapshot.json"
+    day = date(2026, 11, 20)
+    _write_last_good_snapshot(path, pd.DataFrame([dict(code="000001", price=10.,
+                              total_mv=200000000, circ_mv=100000000, turnover_rate=2.)]))
+    raw = json.loads(path.read_text())
+    raw["created_at"] = "2026-11-20T08:00:00+00:00"
+    path.write_text(json.dumps(raw))
+    assert market_snapshot(db, path, day)["000001"]["turnover_rate"] == 2
+    path.unlink()
+    assert market_snapshot(db, path, day)["000001"]["circ_mv"] == 100000000
+
+
+def test_partial_quote_archive_recovers_from_larger_same_day_snapshot(tmp_path, monkeypatch):
+    import pandas as pd
+    from datetime import datetime
+    from src.services import rule_screening_service as rules
+    from src.services.screening.snapshot import _write_last_good_snapshot
+
+    db = DatabaseManager(db_url=f"sqlite:///{tmp_path / 'partial.db'}")
+    path = tmp_path / "snapshot.json"
+    day = date(2026, 11, 20)
+    closes = {"000001": 10, "000002": 11}
+    monkeypatch.setattr(rules, "get_market_now", lambda *args: datetime(2026, 11, 20, 16))
+    monkeypatch.setattr(rules, "get_effective_trading_date", lambda *args: day)
+
+    def publish(prices):
+        _write_last_good_snapshot(path, pd.DataFrame([
+            dict(code=k, price=v, total_mv=2e9, circ_mv=1e9, turnover_rate=0)
+            for k, v in prices.items()]))
+
+    publish({"000001": 10})
+    monkeypatch.setattr(rules, "_refresh_snapshot_for_session", lambda *args, **kw: None)
+    partial = rules.market_snapshot(db, path, day, closes=closes)
+    assert rules.quote_coverage(partial, closes) == 1
+    publish({"000001": 12, "000002": 11})
+    recovered = rules.market_snapshot(db, path, day, closes=closes)
+    assert rules.quote_coverage(recovered, closes) == 2

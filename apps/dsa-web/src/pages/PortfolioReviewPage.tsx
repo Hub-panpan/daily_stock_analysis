@@ -71,6 +71,9 @@ export default function PortfolioReviewPage() {
   const active = visible.find(row => row.id === selected) ?? visible[0];
   const id = active?.id;
   const current = detail?.id === id ? detail : undefined;
+  const cyclePnl = current && (current.closed || current.unrealized != null)
+    ? current.realized + current.dividends + (current.closed ? 0 : current.unrealized ?? 0)
+    : null;
   const chartReady = current?.period === period;
   const currentIndex = visible.findIndex(item => item.id === id);
   const followed = draft.checklist.filter(item => item.status === 'followed').length;
@@ -379,13 +382,19 @@ export default function PortfolioReviewPage() {
           {item.currency} · 已清仓 {item.count} 轮<br />胜率 {item.winRate == null ? '—' : `${number(item.winRate)}%`} · 盈亏比 {number(item.ratio)}<br />已清仓盈亏（含分红） {number(item.pnl)}
         </li>)}</ul> : current && <>
           {tab === '流水' && <>
+            <div className="mb-2 flex items-center justify-between" title="已实现盈亏 + 剩余持仓浮动盈亏 + 分红，已扣费税">
+              <strong>本轮总盈亏（含分红）</strong>
+              <strong className={cyclePnl ? cyclePnl > 0 ? 'text-red-500' : 'text-emerald-500' : ''}>
+                {current.currency} {number(cyclePnl)}
+              </strong>
+            </div>
             <dl className="review-summary">
               <div><dt>卖出净回收</dt><dd>{number(current.sell_amount)}</dd></div>
               <div><dt>已实现盈亏</dt><dd>{number(current.realized)}</dd></div>
               <div><dt>分红</dt><dd>{number(current.dividends)}</dd></div>
               <div><dt>剩余数量</dt><dd>{number(current.quantity)}</dd></div>
               <div><dt>剩余成本</dt><dd>{number(current.cost)}</dd></div>
-              <div><dt>浮动盈亏</dt><dd className={current.unrealized ? current.unrealized > 0 ? 'text-red-500' : 'text-emerald-500' : ''}>{number(current.unrealized)}</dd></div>
+              <div><dt>剩余持仓浮盈亏</dt><dd className={current.unrealized ? current.unrealized > 0 ? 'text-red-500' : 'text-emerald-500' : ''}>{number(current.unrealized)}</dd></div>
             </dl>
             <div className="mb-2 text-xs text-secondary-text">
               {!current.closed && current.quote_date && <p>估值行情 {current.quote_date}（本地收盘）</p>}

@@ -74,3 +74,27 @@ def test_join_performance_uses_local_join_close_for_existing_observation(tmp_pat
         assert service.detail(code, "daily", joined - timedelta(days=1))["performance"] is None
         save_bar(latest, 12., "other")
         assert service.list([code])[0]["performance"] is None
+
+
+def test_watchlist_performance_checks_each_source_transition(tmp_path):
+    db = DatabaseManager(db_url=f"sqlite:///{tmp_path / 'switch.db'}")
+    service = WatchlistObservationService(db)
+    code = "600801"
+    with patch("src.services.watchlist_observation_service.datetime") as clock:
+        clock.now.return_value = datetime(2026, 10, 26, 19)
+        service.assign_group_if_empty([code], "测试")
+
+    def save(day, close, change, source):
+        db.save_daily_data(pd.DataFrame([dict(date=day, close=close, open=close, high=close, low=close,
+                                               volume=100, pct_chg=change)]), code, data_source=source)
+
+    latest = date(2026, 12, 2)
+    save(date(2026, 10, 26), 24.94, 0, "AkshareFetcher")
+    save(date(2026, 10, 27), 25.55, 2.45, "EfinanceFetcher")
+    save(latest, 27.14, 6.22, "SinaClose")
+    with patch.object(service, "_target", return_value=latest):
+        expected = (27.14 / 24.94 - 1) * 100
+        assert service.list([code])[0]["performance"] == pytest.approx(expected)
+        assert service.detail(code, "daily")["performance"] == pytest.approx(expected)
+        save(date(2026, 10, 27), 25.55, -2, "EfinanceFetcher")
+        assert service.list([code])[0]["performance"] is None

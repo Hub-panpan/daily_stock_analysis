@@ -35,7 +35,7 @@ from src.services.run_diagnostics import (
     record_history_run,
     record_notification_run,
 )
-from src.schemas.market_light import MARKET_LIGHT_REGIONS
+from src.schemas.market_light import MARKET_LIGHT_REGIONS, market_review_history_score
 from src.utils.market_review_region import (
     MARKET_REVIEW_REGION_ORDER,
     normalize_market_review_region_lenient,
@@ -1280,6 +1280,16 @@ def _persist_market_review_history(
     try:
         from src.storage import DatabaseManager
 
+        diagnostic_snapshot = current_diagnostic_snapshot()
+        successful_models = {
+            str(run.get("model") or "").strip()
+            for run in (diagnostic_snapshot or {}).get("llm_runs", [])
+            if isinstance(run, dict)
+            and run.get("call_type") == "market_review"
+            and run.get("success") is True
+            and str(run.get("model") or "").strip()
+        }
+        model_used = next(iter(successful_models)) if len(successful_models) == 1 else None
         report_language = normalize_report_language(getattr(config, "report_language", "zh"))
         summary = _summarize_market_review(review_report, report_language)
         if report_language == "en":
@@ -1298,7 +1308,8 @@ def _persist_market_review_history(
         result = AnalysisResult(
             code=MARKET_REVIEW_HISTORY_CODE,
             name=stock_name,
-            sentiment_score=50,
+            sentiment_score=market_review_history_score(region, market_light_snapshots),
+            model_used=model_used,
             trend_prediction=trend_prediction,
             operation_advice=operation_advice,
             analysis_summary=summary,
@@ -1318,7 +1329,6 @@ def _persist_market_review_history(
             context_snapshot["market_light_snapshots"] = market_light_snapshots
         if market_review_payload:
             context_snapshot["market_review_payload"] = market_review_payload
-        diagnostic_snapshot = current_diagnostic_snapshot()
         if diagnostic_snapshot is not None:
             context_snapshot["diagnostics"] = diagnostic_snapshot
         context_snapshot["analysis_context_pack_overview"] = _build_market_review_context_overview(

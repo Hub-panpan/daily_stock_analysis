@@ -1,3 +1,4 @@
+import StockQuoteSummary from '../components/stock-diagnosis/StockQuoteSummary';
 import { Bell, ChevronDown, ChevronLeft, ChevronRight, ListFilter } from 'lucide-react';
 import { Drawer } from '../components/common/Drawer';
 import { formatClosePrice } from '../utils/formatClosePrice';
@@ -31,6 +32,7 @@ type SignalHistory = {
 };
 type Detail = Observation & {
   bars: IndexBar[]; indicators: SeriesIndicator[]; rules?: DiagnosisRule[];
+  turnover_rate?: number | null; total_mv?: number | null; circ_mv?: number | null;
   amount?: number | null; signals?: SignalHistory | null;
 };
 function readDiagnosis(code: string, period: Period, asOf: string, signal: AbortSignal) {
@@ -247,6 +249,10 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
   const latestVolume = period === 'daily' && latestBar?.date === current?.date ? latestBar?.volume : null;
   const firstSelected = visible.find(row => selected.includes(row.code))?.code ?? selected[0];
   const fresh = rows.filter(row => !row.stale && row.change != null);
+  const returns = rows.filter(row => !row.stale && row.performance != null);
+  const dailyMean = fresh.length ? fresh.reduce((sum, row) => sum + row.change!, 0) / fresh.length : null;
+  const sinceMean = returns.length ? returns.reduce((sum, row) => sum + row.performance!, 0) / returns.length : null;
+  const meanLabel = `今日平均涨跌幅（${fresh.length}只） / 加入后平均收益率（${returns.length}只）`;
   const alertCount = rows.filter(row => row.alerts.length).length;
   const refreshOne = (symbol: string) => api.post(`${endpoint}/${encodeURIComponent(symbol)}/refresh`, null, { timeout: 240000 });
 
@@ -254,10 +260,15 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
   const watchlistContent = <>
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
           <h2 className="whitespace-nowrap font-semibold">自选池 · {rows.length}</h2>
-          <div aria-label="最新有效行情" className="flex items-center gap-2 whitespace-nowrap text-xs tabular-nums">
-            <span className="font-medium text-price-up">{fresh.filter(row => row.change! > 0).length} 涨</span>
-            <span className="font-medium text-price-down">{fresh.filter(row => row.change! < 0).length} 跌</span>
-            <span className="text-secondary-text">均 <strong className="text-foreground">{pct(fresh.length ? fresh.reduce((sum, row) => sum + row.change!, 0) / fresh.length : null)}</strong></span>
+          <div role="group" aria-label="最新有效行情" className="flex w-full items-center justify-between gap-0.5 whitespace-nowrap text-xs tabular-nums">
+            <span title="上涨家数" className="font-medium text-price-up">↑{fresh.filter(row => row.change! > 0).length}</span>
+            <span title="下跌家数" className="font-medium text-price-down">↓{fresh.filter(row => row.change! < 0).length}</span>
+            <span title={meanLabel} className="text-secondary-text">
+              <span className="sr-only">今日平均涨跌幅</span>
+              <span style={{ color: changeColor(dailyMean) }}>{pct(dailyMean)}</span>/
+              <span className="sr-only">加入后平均收益率</span>
+              <span style={{ color: changeColor(sinceMean) }}>{pct(sinceMean)}</span>
+            </span>
             <span title={`提醒 ${alertCount} 只`} className={`inline-flex items-center gap-0.5 ${alertCount ? 'text-danger' : 'text-muted-text'}`}>
               <Bell size={12} aria-hidden="true" /><span className="sr-only">提醒 </span>{alertCount}
             </span>
@@ -334,21 +345,23 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
       </aside>
       <section className={`${fullscreen ? 'fixed inset-0 z-50 overflow-auto' : 'min-w-0'} rounded-xl border border-border bg-card`}>
         <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border px-3 py-1 text-sm">
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 tabular-nums">
+          <div className={`flex flex-wrap ${fullscreen ? '' : 'xl:hidden'} items-baseline gap-x-2 gap-y-1 tabular-nums`}>
             <strong>{code ? nameOf(code) : '个股走势'}</strong>
             {code && <span className="text-xs text-secondary-text">{code}</span>}
             {current?.close != null && <>
               <span className="font-semibold">{formatClosePrice(current.close)}</span>
               <span style={{ color: changeColor(current.change) }}>{pct(current.change)}</span>
               <span className="text-xs text-secondary-text">{current.date}{current.stale ? ' · 行情过期' : ''}</span>
-              {current.amount != null && <span className="text-xs text-secondary-text">额 {compactNumber.format(current.amount)}</span>}
-              {latestVolume != null && <span className="text-xs text-secondary-text">量 {compactNumber.format(latestVolume)}</span>}
             </>}
           </div>
-          <div className="flex items-center gap-2 text-xs">
+          <div className="flex w-full flex-wrap items-center gap-2 text-xs">
+            <span className={fullscreen ? 'contents' : 'contents xl:hidden'}>
             <button className="hidden disabled:opacity-40 lg:inline-block" disabled={busy || index < 1} onClick={() => setCode(visible[index - 1].code)}>上一只</button>
             {index >= 0 && <span className="hidden tabular-nums text-secondary-text lg:inline">{index + 1}/{visible.length}</span>}
             <button className="hidden disabled:opacity-40 lg:inline-block" disabled={busy || index < 0 || index >= visible.length - 1} onClick={() => setCode(visible[index + 1].code)}>下一只</button>
+            </span>
+            {!fullscreen && current?.date && <span className="hidden text-secondary-text xl:inline">{current.date}{current.stale ? ' · 行情过期' : ''}</span>}
+            {latestVolume != null && <span className="hidden text-secondary-text xl:inline">量 {compactNumber.format(latestVolume)}</span>}
             <div role="group" aria-label="K 线周期" className="inline-flex items-center gap-0.5 rounded-md border border-border p-0.5">
               {([['daily', '日K'], ['weekly', '周K'], ['monthly', '月K']] as const).map(([value, label]) =>
                 <button key={value} type="button" aria-pressed={period === value} onClick={() => setPeriod(value)}
@@ -420,6 +433,17 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
         <p className="px-3 py-2 text-xs text-secondary-text"><a href="https://www.tradingview.com/">TradingView Lightweight Charts™</a> · Copyright © 2025 TradingView, Inc.</p>
       </section>
       <aside className="min-w-0 overflow-hidden rounded-xl border border-border bg-card">
+        {code && <div className="flex flex-wrap items-center gap-2 border-b border-border p-3 text-sm">
+          <StockQuoteSummary name={nameOf(code)} candidate={current ?? { code }} date={current?.date ?? '暂无行情'} />
+          <div className="flex w-full items-center gap-1 whitespace-nowrap text-xs">
+            <div className="hidden items-center gap-1 xl:flex">
+            <button className="rounded-lg border border-border p-1 disabled:opacity-40" disabled={busy || index < 1} onClick={() => setCode(visible[index - 1].code)} aria-label="上一只"><ChevronLeft size={16} /></button>
+            {index >= 0 && <span className="tabular-nums text-secondary-text">{index + 1} / {visible.length}</span>}
+            <button className="rounded-lg border border-border p-1 disabled:opacity-40" disabled={busy || index < 0 || index >= visible.length - 1} onClick={() => setCode(visible[index + 1].code)} aria-label="下一只"><ChevronRight size={16} /></button>
+            </div>
+            <Link className="ml-auto rounded-lg border border-border px-2 py-1 text-cyan hover:bg-hover" to="/" state={{ stockCode: code, stockName: nameOf(code) }}>去首页分析</Link>
+          </div>
+        </div>}
         <div role="tablist" aria-label="个股侧栏" className="flex border-b border-border px-3">
           {([['diagnosis', '战法诊断'], ['observation', '止盈止损']] as const).map(([id, label]) => (
             <button key={id} type="button" role="tab" aria-selected={rightPanel === id}
@@ -452,7 +476,6 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
           <p className="text-xs text-secondary-text">从设置后的下一交易日开始，更新行情时按已完成日线收盘价检查触达。</p>
           <div className="flex flex-wrap gap-3">
             <button type="button" className="text-cyan underline" disabled={busy} onClick={() => void act(() => refreshOne(code), '行情已更新。')}>更新此股</button>
-            <Link className="text-cyan underline" to="/" state={{ stockCode: code, stockName: nameOf(code) }}>去首页分析</Link>
           </div>
         </form>}</div>}
       </aside>

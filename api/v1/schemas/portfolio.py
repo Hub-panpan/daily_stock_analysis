@@ -158,6 +158,9 @@ class PortfolioPositionItem(BaseModel):
     market: str
     currency: str
     quantity: float
+    cycle_unit_cost: Optional[float] = None
+    cycle_pnl_base: Optional[float] = None
+    cycle_return_pct: Optional[float] = None
     avg_cost: float
     total_cost: float
     last_price: float

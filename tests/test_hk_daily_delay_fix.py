@@ -36,7 +36,8 @@ def test_yfinance_passes_exclusive_end_plus_one_and_retains_requested_hk_bar() -
     """Issue #2608: yf.download excludes *end*, so fetching through end_date requires end+1."""
     captured: dict = {}
 
-    def fake_download(*, tickers, start, end, progress, auto_adjust, multi_level_index, keepna):
+    def fake_download(*, tickers, start, end, progress, auto_adjust, multi_level_index, threads, keepna, session=None):
+        assert threads is False
         assert keepna is True
         captured["tickers"] = tickers
         captured["start"] = start

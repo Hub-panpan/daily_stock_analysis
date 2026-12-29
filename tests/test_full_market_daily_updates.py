@@ -289,3 +289,12 @@ def test_provider_order_and_repeated_shenzhen_open(env, monkeypatch):
     item = daily.DailyUpdateItem("sz000001", "000001.SZ", previous, TODAY)
     assert daily._fetch_symbol(item, interval=.2)[3] == "unconfirmed_yahoo_open"
     assert calls == order
+
+
+def test_new_close_bypasses_previous_session_retry_delay(env):
+    db, _ = env
+    yesterday = TODAY - timedelta(days=1)
+    daily.ensure_full_market_daily_current(db, target=yesterday)
+    result = daily.ensure_full_market_daily_current(db, target=TODAY)
+    assert result["status"] in {"completed", "current"}
+    assert result["target"] == str(TODAY)

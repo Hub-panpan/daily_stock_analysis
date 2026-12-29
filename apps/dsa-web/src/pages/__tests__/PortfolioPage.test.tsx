@@ -1598,10 +1598,10 @@ describe('PortfolioPage FX refresh', () => {
 
   it('renders backend-provided position valuation fields and stale missing-price hint', async () => {
     getSnapshot.mockResolvedValueOnce(makeSnapshot({ fxStale: true, positions: [
-      { symbol: 'HK00700', market: 'hk', currency: 'HKD', quantity: 10, avgCost: 400, totalCost: 4000, lastPrice: 420, marketValueBase: 4200, unrealizedPnlBase: 200, unrealizedPnlPct: 5, valuationCurrency: 'HKD', priceSource: 'history_close', priceDate: '2026-03-18', priceStale: true, priceAvailable: true },
-      { symbol: '600519', market: 'cn', currency: 'CNY', quantity: 10, avgCost: 1500, totalCost: 15000, lastPrice: 1450, marketValueBase: 14500, unrealizedPnlBase: -500, unrealizedPnlPct: -3.33, valuationCurrency: 'CNY', priceSource: 'history_close', priceDate: '2026-03-18', priceStale: false, priceAvailable: true },
-      { symbol: 'MSFT', market: 'us', currency: 'USD', quantity: 2, avgCost: 400, totalCost: 800, lastPrice: 400, marketValueBase: 800, unrealizedPnlBase: 0, unrealizedPnlPct: 0, valuationCurrency: 'USD', priceSource: 'history_close', priceDate: '2026-03-18', priceStale: false, priceAvailable: true },
-      { symbol: 'AAPL', market: 'us', currency: 'USD', quantity: 5, avgCost: 100, totalCost: 500, lastPrice: 0, marketValueBase: 0, unrealizedPnlBase: 0, unrealizedPnlPct: null, valuationCurrency: 'USD', priceSource: 'missing', priceDate: null, priceStale: true, priceAvailable: false },
+      { symbol: 'HK00700', market: 'hk', currency: 'HKD', quantity: 10, cycleUnitCost: 400, cyclePnlBase: 200, cycleReturnPct: 5, avgCost: 400, totalCost: 4000, lastPrice: 420, marketValueBase: 4200, unrealizedPnlBase: 200, unrealizedPnlPct: 5, valuationCurrency: 'HKD', priceSource: 'history_close', priceDate: '2026-03-18', priceStale: true, priceAvailable: true },
+      { symbol: '600519', market: 'cn', currency: 'CNY', quantity: 10, cycleUnitCost: 1600, cyclePnlBase: -1500, cycleReturnPct: -9.375, avgCost: 1500, totalCost: 15000, lastPrice: 1450, marketValueBase: 14500, unrealizedPnlBase: -500, unrealizedPnlPct: -3.33, valuationCurrency: 'CNY', priceSource: 'history_close', priceDate: '2026-03-18', priceStale: false, priceAvailable: true },
+      { symbol: 'MSFT', market: 'us', currency: 'USD', quantity: 2, cycleUnitCost: 400, cyclePnlBase: 0, cycleReturnPct: 0, avgCost: 400, totalCost: 800, lastPrice: 400, marketValueBase: 800, unrealizedPnlBase: 0, unrealizedPnlPct: 0, valuationCurrency: 'USD', priceSource: 'history_close', priceDate: '2026-03-18', priceStale: false, priceAvailable: true },
+      { symbol: 'AAPL', market: 'us', currency: 'USD', quantity: 5, cycleUnitCost: 100, cyclePnlBase: null, cycleReturnPct: null, avgCost: 100, totalCost: 500, lastPrice: 0, marketValueBase: 0, unrealizedPnlBase: 0, unrealizedPnlPct: null, valuationCurrency: 'USD', priceSource: 'missing', priceDate: null, priceStale: true, priceAvailable: false },
     ] }));
 
     render(<PortfolioPage />);
@@ -1612,6 +1612,8 @@ describe('PortfolioPage FX refresh', () => {
     expect(screen.getByText('420.0000')).toBeInTheDocument();
     expect(screen.getByText('HKD 4,200.00')).toBeInTheDocument();
     expect(screen.getByText('+5.00%')).toBeInTheDocument();
+    expect(screen.getByText('1600.0000')).toBeInTheDocument();
+    expect(screen.getByText('本轮累计盈亏')).toBeInTheDocument();
     expect(screen.getByText('收盘价 · 2026-03-18')).toBeInTheDocument();
     expect(screen.getByText('缺价')).toBeInTheDocument();
     expect(screen.getAllByText('--').length).toBeGreaterThanOrEqual(2);
@@ -1844,7 +1846,7 @@ describe('PortfolioPage FX refresh', () => {
     });
     const aaplRow = screen.getByText('AAPL').closest('tr');
     expect(aaplRow).not.toBeNull();
-    expect(within(aaplRow as HTMLTableRowElement).getByText('—')).toBeInTheDocument();
+    expect(within(aaplRow as HTMLTableRowElement).getAllByRole('cell').at(-2)).toHaveTextContent('—');
   });
 
   it('shows a visible partial warning when one latest holding signal lookup fails', async () => {

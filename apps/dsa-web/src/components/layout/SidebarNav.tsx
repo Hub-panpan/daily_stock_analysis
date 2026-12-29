@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Layers, Activity, BarChart3, Bell, CalendarDays, ExternalLink, BriefcaseBusiness, Database, Gauge, Home, LogOut, MessageSquareQuote, PanelLeftClose, PanelLeftOpen, Search, Settings2 } from 'lucide-react';
+import { Gem, Layers, Activity, BarChart3, Bell, CalendarDays, ExternalLink, BriefcaseBusiness, Database, Gauge, Home, LogOut, MessageSquareQuote, PanelLeftClose, PanelLeftOpen, Search, Settings2 } from 'lucide-react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { useAgentChatStore } from '../../stores/agentChatStore';
@@ -46,7 +46,9 @@ const NAV_GROUPS: NavGroup[] = [
       { key: 'watchlist', labelKey: 'layout.nav.watchlist', to: '/watchlist', icon: Activity },
       { key: 'indices', labelKey: 'layout.nav.indices', to: '/indices', icon: BarChart3 },
       { key: 'etf', labelKey: 'layout.nav.etf', to: '/etf', icon: Layers },
-      { key: 'screening', labelKey: 'layout.nav.screening', to: '/screening', icon: Search },
+      { key: 'eth', labelKey: 'layout.nav.eth', to: '/eth', icon: Gem },
+      { key: 'rule-screening', labelKey: 'layout.nav.ruleScreening', to: '/screening', icon: Search, exact: true },
+      { key: 'strategy-screening', labelKey: 'layout.nav.strategyScreening', to: '/screening/strategy', icon: Search },
       { key: 'chat', labelKey: 'layout.nav.chat', to: '/chat', icon: MessageSquareQuote, badge: 'completion' },
     ],
   },

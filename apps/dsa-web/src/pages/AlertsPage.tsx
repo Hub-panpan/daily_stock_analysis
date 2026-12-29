@@ -1,3 +1,4 @@
+import EthAlerts from '../components/alerts/EthAlerts';
 import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BellRing } from 'lucide-react';
@@ -228,6 +229,7 @@ function formatNotificationStatus(notification: AlertNotificationItem): string {
 }
 
 const AlertsPage: React.FC = () => {
+  const [tab, setTab] = useState(new URLSearchParams(window.location.search).get('tab') === 'eth' ? '加密货币' : '股票告警');
   useEffect(() => {
     document.title = '告警中心 - DSA';
   }, []);
@@ -509,6 +511,18 @@ const AlertsPage: React.FC = () => {
         description="管理事件告警、日线技术指标、自选股、持仓/账户联动和大盘红绿灯规则，执行一次性测试，并查看后台评估任务记录的触发历史。"
       />
 
+      <nav className="flex flex-wrap gap-1 border-b border-border" aria-label="告警分类">
+        {['股票告警','加密货币','触发记录','通知记录'].map(name =>
+          <button key={name} aria-pressed={tab===name}
+            className="border-b-2 border-transparent px-4 py-2 text-sm aria-pressed:border-primary aria-pressed:text-primary"
+            onClick={() => {
+              setTab(name);
+              if (name === '触发记录') void loadTriggers();
+              if (name === '通知记录') void loadNotifications();
+            }}>{name}</button>)}
+      </nav>
+      {tab === '加密货币' && <EthAlerts />}
+      {tab === '股票告警' && <>
       {createError ? <ApiErrorAlert error={createError} onDismiss={() => setCreateError(null)} /> : null}
       {createSuccess ? (
         <InlineAlert
@@ -600,9 +614,13 @@ const AlertsPage: React.FC = () => {
         </div>
       </div>
 
+      </>}
+      {(tab === '股票告警' || tab === '触发记录') && <>
       {triggersError ? <ApiErrorAlert error={triggersError} onDismiss={() => setTriggersError(null)} /> : null}
       <AlertTriggerHistory triggers={triggers} isLoading={triggersLoading} />
 
+      </>}
+      {(tab === '股票告警' || tab === '通知记录') && <>
       {notificationsError ? <ApiErrorAlert error={notificationsError} onDismiss={() => setNotificationsError(null)} /> : null}
       <Card title="通知尝试记录" subtitle="通知结果" variant="bordered" padding="md">
         {notificationsLoading ? <Loading label="正在加载通知尝试记录" /> : null}
@@ -642,6 +660,7 @@ const AlertsPage: React.FC = () => {
           </div>
         ) : null}
       </Card>
+      </>}
     </AppPage>
   );
 };

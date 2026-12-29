@@ -12,7 +12,7 @@ import './etfBoard.css';
 
 type Row = {code:string; name:string; category:string; close:number; change:number|null; amount:number|null;
   scale:number|null; flow:number|null; estimated:boolean; index:string; benchmark:string; hits:string[]};
-type Board = {rows:Row[]; latest:string; date:string; total:number; rules:Record<string,string>; screened:boolean;
+type Board = {fund_date:string|null; rows:Row[]; latest:string; date:string; total:number; rules:Record<string,string>; screened:boolean;
   failed:number|null; insufficient:number|null};
 type Flow = {date:string; shares:number|null; delta:number|null; nav:number|null; flow:number|null; scale:number|null};
 type Holdings = {date?:string;source:string;items:{code:string;name:string;weight?:number|null}[]};
@@ -142,11 +142,13 @@ function DetailPane({row,next,board,select,watch,toggle,changing}:{row:Row;next?
         </div>
       </div>
     </header>
-    {data?.bars.length?<IndexChart key={'chart-'+id} replayMode initialWindowMonths={12} rightOffset={16} signals={signals} bars={data.bars} indicators={data.indicators} ma={false} trend={trend} subs={subs} unit="" regimes={false} brickVersion="original"/>:
+    {data?.bars.length?<IndexChart key={'chart-'+id} replayMode initialWindowMonths={6} rightOffset={16} signals={signals} bars={data.bars} indicators={data.indicators} ma={false} trend={trend} subs={subs} unit="" regimes={false} brickVersion="original"/>:
       <div className="grid h-72 place-items-center">{detail?.id===id?detail.error||'暂无日线':'正在加载行情…'}</div>}
     <div className="et-row border-y border-border p-2">{tabs.map(x=><button key={x} aria-pressed={x===tab} onClick={()=>setTab(x)}>{x}</button>)}</div>
     {tab===tabs[0] && <StrategyPanel key={'diagnosis-'+id} embedded rules={data?.rules} date={data?.date} error={detail?.id===id?detail.error??'':''}/>}
-    {tab===tabs[1] && <Trend key={'flow-'+id+'-'+row.flow} day={board.date} code={row.code}/>}
+    {tab===tabs[1] && (board.fund_date
+      ? <Trend key={'flow-'+id+'-'+board.fund_date+'-'+row.flow} day={board.fund_date} code={row.code}/>
+      : <p className="p-3">暂无完整资金区间</p>)}
     {tab===tabs[2] && <Constituents key={'holdings-'+row.code} code={row.code}/>}
     {tab===tabs[3] && <div className="p-3">{!peers.length?'暂无同指数标的':peers.map(x=>
       <button className="mb-1 flex w-full justify-between" key={x.code} onClick={()=>select(x.code)}><span>{x.name} · {x.code}</span>
@@ -177,15 +179,30 @@ export default function EtfBoardPage(){
   const [task,setTask]=useState(()=>sessionStorage.getItem('etf-scan')??'');
   const [message,setMessage]=useState('');
   const [page,setPage]=useState(0);
-  const [width,setWidth]=useState(41);
+  const [width,setWidth]=useState(100 / 3);
   const term=query.trim().toUpperCase();
   const params=useMemo(()=>({day:day||undefined,period}),[day,period]);
   useEffect(()=>{
     const c=new AbortController();
-    api.get<Board>(url,{params,signal:c.signal}).then(r=>{
-      if(!c.signal.aborted){setBoard(r.data);setError('');}
-    }).catch(e=>{if(!c.signal.aborted){setBoard(undefined);setError(getParsedApiError(e).message);}});
-    return ()=>c.abort();
+    let loading=false;
+    let pending=false;
+    const load=(background=false)=>{
+      if(loading)return;
+      loading=true;
+      api.get<Board>(url,{params,signal:c.signal}).then(r=>{
+        pending=r.data.fund_date!==r.data.date;
+        if(c.signal.aborted)return;
+        setBoard(old=>background && old?.date===r.data.date && old?.fund_date===r.data.fund_date ? old : r.data);
+        setError('');
+      }).catch(e=>{
+        if(!c.signal.aborted && !background){setBoard(undefined);setError(getParsedApiError(e).message);}
+      }).finally(()=>{loading=false;});
+    };
+    load();
+    const check=()=>{if(pending && !document.hidden)load(true);};
+    const timer=setInterval(check,60000);
+    document.addEventListener('visibilitychange',check);
+    return ()=>{c.abort();clearInterval(timer);document.removeEventListener('visibilitychange',check);};
   },[params,revision]);
   useEffect(()=>{
     systemConfigApi.getWatchlist().then(setWatch).catch(()=>setMessage('读取自选失败'));
@@ -283,7 +300,9 @@ export default function EtfBoardPage(){
   const lock=busy||!!task;
   return <main className="et-board">
     <header className="et-row">
-      <h1>ETF 专区</h1><span>交易日 {board?.date??'—'}</span><span>名单 {board?.total??'—'}</span>
+      <h1>ETF 专区</h1><span>行情日期 {board?.date??'—'}</span>
+      <span title="净申赎和规模按资金日期计算">资金日期 {board?.fund_date??'—'}</span>
+      {board && board.fund_date!==board.date && <span className="text-amber-400">份额待更新</span>}<span>名单 {board?.total??'—'}</span>
       <span>有行情 {rows.length}</span><span>可估算 {rows.filter(r=>r.flow!=null).length}</span>
       <span className="ml-auto text-cyan" role="status">{message}</span>
       <button disabled={lock||!board} onClick={()=>update(true)}>计算战法</button>
@@ -324,10 +343,10 @@ export default function EtfBoardPage(){
       </div>
       <div className="et-row">{categories.map(x=><button key={x} aria-pressed={category===x}
         onClick={()=>{setCategory(x);setPage(0);setCode('');}}>{x} {x==='全部'?scope.length:scope.filter(r=>r.category===x).length}</button>)}
-        <input type="range" className="ml-auto hidden w-20 xl:block" min={34} max={58} aria-label="列表宽度" value={width} onChange={e=>setWidth(Number(e.target.value))}/>
+        <input type="range" className="ml-auto hidden w-20 min-[1101px]:block" min={25} max={58} step="any" aria-label="列表宽度" value={width} onChange={e=>setWidth(Number(e.target.value))}/>
       </div>
-      {known.length===0 && pool.length>0 && <p className="text-secondary-text">该区间暂无完整份额数据，可尝试刷新份额。</p>}
-      <div className="et-grid" style={{'--et-width':width+'%'} as React.CSSProperties}>
+      {known.length===0 && pool.length>0 && <p className="text-secondary-text">{board.fund_date?'所选 ETF 暂无完整区间数据。':'暂无连续的沪深份额数据，更新后将自动显示。'}</p>}
+      <div className="et-grid" style={{'--et-width':width+'fr', '--et-chart-width':(100-width)+'fr'} as React.CSSProperties}>
         <section className="et-panel min-w-0 self-start xl:sticky xl:top-2">
           <div className="et-row p-2"><strong>资金榜 · {list.length}</strong>
             <button className="ml-auto" disabled={!offset} onClick={()=>setPage(offset/size-1)}>上一页</button>

@@ -48,6 +48,34 @@ class WatchlistObservationService:
             .limit(1)
         )
 
+    def _continuous_prices(self, session, code, rows, start, reference, source):
+        """Check provider changes against reported daily returns before comparing closes."""
+        if not source or not rows[-1].data_source:
+            return False
+        if rows[0].date > start:
+            history = session.scalars(
+                self._daily_query(code, rows[-1].date).where(StockDaily.date >= start)
+                .order_by(StockDaily.date, StockDaily.updated_at, StockDaily.id)
+            )
+            rows = list({row.date: row for row in history}.values())
+        previous = reference
+        for row in rows:
+            if row.date < start:
+                continue
+            if not row.data_source or not row.close or row.close <= 0 or not isfinite(row.close):
+                return False
+            if row.date == start:
+                if abs(row.close - reference) > 0.00001:
+                    return False
+            elif row.data_source != source:
+                # Daily returns are commonly rounded to two decimal places in percentage points.
+                if row.pct_chg is None or not isfinite(row.pct_chg):
+                    return False
+                if abs((row.close / previous - 1) * 100 - row.pct_chg) > 0.00501:
+                    return False
+            previous, source = row.close, row.data_source
+        return True
+
     def _rules(self, session, code):
         return {json.loads(r.parameters)["level"]: r for r in session.scalars(
             select(AlertRuleRecord).where(AlertRuleRecord.source == SOURCE,
@@ -73,8 +101,8 @@ class WatchlistObservationService:
                 ref, reference_date, reference_source = baseline.close, baseline.date, baseline.data_source
         performance = None
         if (obs and last and ref and reference_date and last.date >= reference_date
-                and reference_source and last.data_source == reference_source
-                and (not obs.added_at or obs.added_at.date() <= target)):
+                and ref > 0 and isfinite(ref) and (not obs.added_at or obs.added_at.date() <= target)
+                and self._continuous_prices(session, code, rows, reference_date, ref, reference_source)):
             performance = (last.close / ref - 1) * 100
         return {
             "code": code, "name": get_index_stock_name(code), "group": obs.group_name if obs else "", "note": obs.note if obs else "",

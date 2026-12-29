@@ -231,6 +231,7 @@ class RuleScreenRequest(BaseModel):
     as_of: date
     scope: Literal["watchlist", "local", "local_etf"] = "watchlist"
     match: Literal["any", "all"] = "any"
+    min_cap_yi: float | None = Field(None, ge=0, allow_inf_nan=False, description="本地股票最低总市值（亿元）")
     rules: list[Literal["bottom_violent_k", "b1", "b1_loose", "b1_weekly", "b2", "b3", "red_brick", "single_needle"]] = Field(
         min_length=1, max_length=len(RULE_NAMES),
     )

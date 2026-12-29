@@ -6,7 +6,7 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 
 from api.v1.schemas.alerts import (
     AlertDeleteResponse,
@@ -19,7 +19,12 @@ from api.v1.schemas.alerts import (
     AlertTriggerListResponse,
 )
 from api.v1.schemas.common import ErrorResponse
+from datetime import datetime, timezone
+
 from src.config import get_config
+from src.services import eth_monitor
+from src.services.eth_market import QuoteUnavailable
+from src.storage import get_db
 from src.services.alert_worker import AlertWorker
 from src.services.alert_service import (
     AlertNotFoundError,
@@ -263,3 +268,39 @@ def list_notifications(
         )
     except Exception as exc:
         raise _internal_error("List alert notifications failed", exc)
+
+
+@router.get("/eth")
+def eth_status(request: Request):
+    scheduler = getattr(request.app.state, "runtime_scheduler_service", None)
+    return {**eth_monitor.status(get_db()),
+            "active": bool(scheduler and scheduler.is_background_task_active("eth_monitor"))}
+
+
+@router.put("/eth")
+def eth_settings(payload: eth_monitor.Settings, request: Request):
+    try:
+        eth_monitor.configure(get_db(), payload, datetime.now(timezone.utc))
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+    return eth_status(request)
+
+
+@router.post("/eth/preview")
+def eth_preview(payload: eth_monitor.Settings):
+    db = get_db()
+    now = datetime.now(timezone.utc)
+    try:
+        bars, quote = eth_monitor.market(db, "1d", now)
+        four, _ = eth_monitor.market(db, "4h", now)
+    except QuoteUnavailable as exc:
+        raise HTTPException(status_code=503, detail="ETH market unavailable") from exc
+    text = eth_monitor.summary(payload, eth_monitor.status(db)["state"], bars, quote["close"])
+    hits = eth_monitor.daily_rules(bars)[0]
+    checks = eth_monitor.confirmations(four)
+    for name, plan in payload.plans.items():
+        if plan.enabled:
+            text += f"\n{name} · {plan.rule} · " + ("日线命中" if plan.rule in hits else "未命中")
+    text += "\n最近已收盘 4H · " + " · ".join(
+        f"{label} {'命中' if checks[key] else '未命中'}" for key, label in (("kdj", "KDJ"), ("brick", "砖形图")))
+    return {"text": text}

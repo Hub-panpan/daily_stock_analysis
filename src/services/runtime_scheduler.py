@@ -1435,7 +1435,9 @@ class RuntimeSchedulerService:
     def _current_background_tasks(self, config: Config) -> List[Dict[str, Any]]:
         if self._background_tasks_provider is not None:
             return self._background_tasks_provider(config)
-        return self._current_agent_event_monitor_background_tasks(config)
+        from src.services.eth_monitor import tick
+        return [*self._current_agent_event_monitor_background_tasks(config),
+                {"name": "eth_monitor", "task": tick, "interval_seconds": 30}]
 
     def _current_agent_event_monitor_background_tasks(self, config: Config) -> List[Dict[str, Any]]:
         name = "agent_event_monitor"

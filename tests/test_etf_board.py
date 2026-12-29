@@ -53,5 +53,20 @@ def test_board_real_ledger_no_lookahead(tmp_path, monkeypatch):
             assert client.get("/etf?day=2026-12-19").status_code == 422
             assert client.get("/etf?period=2").json()["rows"][0]["flow"] == 3500
             assert client.get("/etf/600519/components").status_code == 404
+            monkeypatch.setattr(service, "load_etf_names", lambda: [
+                dict(market="SH", code="510300", name="沪深300ETF"),
+                dict(market="SZ", code="159915", name="创业板ETF")])
+            for i in (16, 17):
+                service.write(f"sz2026-12-{i}", {"159915": 200, "159916": 300})
+            pending = client.get("/etf").json()
+            assert (pending["date"], pending["fund_date"]) == ("2026-12-18", "2026-12-17")
+            row = pending["rows"][0]
+            assert (row["close"], row["flow"], row["scale"]) == (18, 1700, 1700*17)
+            assert client.get("/etf?period=2").json()["rows"][0]["flow"] is None
+            service.write("sz2026-12-18", {"159915": 200})
+            assert client.get("/etf").json()["fund_date"] == "2026-12-17"
+            service.write("sz2026-12-18", {"159915": 200, "159916": 300})
+            assert client.get("/etf").json()["fund_date"] == "2026-12-18"
+            assert client.get("/etf?day=2026-12-17").json()["fund_date"] == "2026-12-17"
     finally:
         DatabaseManager.reset_instance()

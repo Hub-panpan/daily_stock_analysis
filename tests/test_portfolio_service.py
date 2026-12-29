@@ -955,6 +955,11 @@ class PortfolioServiceTestCase(unittest.TestCase):
         avg_acc = avg["accounts"][0]
         self.assertAlmostEqual(fifo_acc["total_equity"], avg_acc["total_equity"], places=6)
 
+        for account_snapshot in (fifo_acc, avg_acc):
+            position = account_snapshot["positions"][0]
+            self.assertAlmostEqual(position["cycle_unit_cost"], -29.3)
+            self.assertAlmostEqual(position["cycle_pnl_base"], 2715)
+            self.assertIsNone(position["cycle_return_pct"])
         self.assertAlmostEqual(fifo_acc["realized_pnl"], 2470.0, places=6)
         self.assertAlmostEqual(avg_acc["realized_pnl"], 2220.0, places=6)
         self.assertAlmostEqual(fifo_acc["unrealized_pnl"], 245.0, places=6)
@@ -1052,6 +1057,32 @@ class PortfolioServiceTestCase(unittest.TestCase):
                 "sector_and_risk_metrics_limited",
             ],
         )
+
+    def test_close_freshness_uses_completed_market_sessions(self) -> None:
+        self._save_close("600519", date(2026, 9, 30), 110)
+        for instant, stale in [
+            (datetime(2026, 10, 1, 16), False),
+            (datetime(2026, 10, 4, 16), False),
+            (datetime(2026, 10, 8, 9), False),
+            (datetime(2026, 10, 8, 14, 59), False),
+            (datetime(2026, 10, 8, 15), True),
+            (datetime(2026, 10, 10, 12), True),
+        ]:
+            with self.subTest(instant=instant):
+                lookup = make_close_lookup(
+                    self.service.repo, instant.date(),
+                    current_time=instant.replace(tzinfo=timezone(timedelta(hours=8))).astimezone(timezone.utc),
+                    server_day=instant.date(),
+                )
+                quote = lookup("cn", "600519")
+                self.assertEqual(quote.is_stale, stale)
+        for day, stale in [(4, False), (8, True)]:
+            lookup = make_close_lookup(
+                self.service.repo, date(2026, 10, day),
+                current_time=datetime(2026, 10, 12, 1, tzinfo=timezone.utc),
+                server_day=date(2026, 10, 12),
+            )
+            self.assertEqual(lookup("cn", "600519").is_stale, stale)
 
     def test_snapshot_marks_stale_close_and_missing_price(self) -> None:
         aid = self._create_account_with_position(

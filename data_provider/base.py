@@ -3852,6 +3852,10 @@ class DataFetcherManager:
         pending_failure: Optional[Dict[str, Any]] = None
         # Preserve direct source priority. Estimating from daily bars is always opt-in and last.
         providers = sorted(self._get_fetchers_snapshot(), key=lambda f: f.name == "BaostockFetcher")
+        from .miaoxiang_mcp import preferred
+        mcp = preferred(stock_code, config)
+        if mcp:
+            providers.insert(0, mcp)
         mx_key = getattr(config, "mx_apikey", None)
         mx_missing = (
             (not isinstance(mx_key, str) or not mx_key.strip())
@@ -5417,8 +5421,32 @@ class DataFetcherManager:
             [valuation_err] if valuation_err else [],
         )
 
-        # growth / earnings / institution (one AkShare call)
-        if remaining_seconds <= 0:
+        from .miaoxiang_mcp import preferred
+        mcp = preferred(stock_code, config, min(fetch_timeout, remaining_seconds))
+        primary = {}
+        primary_flow = {}
+        if mcp and min(fetch_timeout, remaining_seconds) > 0:
+            from concurrent.futures import ThreadPoolExecutor, wait
+            started = time.monotonic()
+            pool = ThreadPoolExecutor(max_workers=2)
+            try:
+                finance = pool.submit(mcp.financials, stock_code)
+                flow = pool.submit(mcp.flow, stock_code)
+                done, _ = wait([finance, flow], timeout=min(fetch_timeout, remaining_seconds))
+                for future, target in ((finance, primary), (flow, primary_flow)):
+                    if future in done:
+                        if future.exception() is None:
+                            target.update(future.result())
+                        else:
+                            logger.warning("MCP query failed: %s", type(future.exception()).__name__)
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)
+            primary_ms = int((time.monotonic() - started) * 1000)
+            _consume_budget(primary_ms)
+        if len(primary) == 3:
+            bundle_payload = {"status": "ok", **primary, "source_chain": ["EastmoneyMCP"]}
+            bundle_status, bundle_errors, bundle_ms = "ok", [], primary_ms
+        elif remaining_seconds <= 0:
             bundle_status = "failed"
             bundle_payload: Dict[str, Any] = {}
             bundle_errors = ["fundamental stage timeout"]
@@ -5533,6 +5561,10 @@ class DataFetcherManager:
             institution_errors,
         )
 
+        for key, values in primary.items():
+            result_ctx[key] = self._build_fundamental_block(
+                "ok", values, [{"provider": "EastmoneyMCP", "result": "ok", "duration_ms": primary_ms}], [])
+
         # capital flow
         if is_etf:
             result_ctx["capital_flow"] = self._build_fundamental_block(
@@ -5557,10 +5589,12 @@ class DataFetcherManager:
         else:
             capital_flow_budget = min(fetch_timeout, remaining_seconds)
             capital_flow_start = time.time()
-            result_ctx["capital_flow"] = self.get_capital_flow_context(
-                stock_code,
-                budget_seconds=capital_flow_budget,
-            )
+            if primary_flow:
+                result_ctx["capital_flow"] = self._mcp_flow_block(primary_flow, primary_ms)
+            else:
+                result_ctx["capital_flow"] = self.get_capital_flow_context(
+                    stock_code, budget_seconds=capital_flow_budget,
+                )
             _consume_budget(int((time.time() - capital_flow_start) * 1000))
 
             dragon_tiger_budget = min(fetch_timeout, remaining_seconds)
@@ -5673,6 +5707,11 @@ class DataFetcherManager:
                     payload["errors"].append(f"{fetcher.name}: {sup_err}")
                 logger.warning("[capital flow] %s failed to fetch %s: %s", fetcher.name, stock_code, sup_err)
 
+    def _mcp_flow_block(self, flow, elapsed):
+        return self._build_fundamental_block(
+            "ok", {"stock_flow": flow, "sector_rankings": {"top": [], "bottom": []}},
+            [{"provider": "EastmoneyMCP", "result": "ok", "duration_ms": elapsed}], [])
+
     def get_capital_flow_context(self, stock_code: str, budget_seconds: Optional[float] = None) -> Dict[str, Any]:
         """资金流向块（fail-open）。"""
         from src.config import get_config
@@ -5696,6 +5735,17 @@ class DataFetcherManager:
                 [{"provider": "fundamental_pipeline", "result": "failed", "duration_ms": 0}],
                 ["fundamental stage timeout"],
             )
+        if budget_seconds is None:
+            from .miaoxiang_mcp import preferred
+            mcp = preferred(stock_code, config, timeout)
+            if mcp:
+                started = time.monotonic()
+                try:
+                    flow = mcp.flow(stock_code)
+                    if flow:
+                        return self._mcp_flow_block(flow, int((time.monotonic() - started) * 1000))
+                except Exception as exc:
+                    logger.warning("MCP flow unavailable: %s", type(exc).__name__)
         # 主适配器（akshare/东财）在存在补充数据源时只分配部分预算；东财被限流时重试会耗尽
         # 全部预算，预留余量给实现了 get_capital_flow 的补充数据源（如妙想）。
         # 无补充数据源时保持原有全额预算，不影响未配置 MX_APIKEY 的部署。

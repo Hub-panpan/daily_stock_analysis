@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal, Mapping
 
 from pydantic import BaseModel, Field
 
@@ -12,6 +12,26 @@ MarketRegion = Literal["cn", "hk", "us", "jp", "kr"]
 MarketLightStatus = Literal["green", "yellow", "red"]
 MarketLightDataQuality = Literal["ok", "partial", "unavailable"]
 MARKET_LIGHT_REGIONS = frozenset(("cn", "hk", "us"))
+
+
+def market_review_history_score(
+    region: str, snapshots: Mapping[str, Any] | None
+) -> int | None:
+    """Return a complete, single-market score saved with the review."""
+    if region not in MARKET_LIGHT_REGIONS or not isinstance(snapshots, Mapping):
+        return None
+    snapshot = snapshots.get(region)
+    if not isinstance(snapshot, Mapping) or snapshot.get("data_quality") != "ok":
+        return None
+    dimensions = snapshot.get("dimensions")
+    if not isinstance(dimensions, Mapping) or not all(
+        isinstance(dimensions.get(name), Mapping)
+        and dimensions[name].get("available") is True
+        for name in ("breadth", "index", "limit")
+    ):
+        return None
+    score = snapshot.get("score")
+    return score if isinstance(score, int) and not isinstance(score, bool) and 0 <= score <= 100 else None
 
 
 class MarketLightDimension(BaseModel):

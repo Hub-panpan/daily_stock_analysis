@@ -27,6 +27,7 @@ from typing import Optional, List, Dict, Any, TYPE_CHECKING, Tuple, Callable, Ty
 
 import pandas as pd
 from sqlalchemy import (
+    JSON,
     create_engine,
     Column,
     String,
@@ -126,6 +127,21 @@ class MarketSeriesSignal(Base):
     source_sha256 = Column(String(64), nullable=False)
     origin = Column(String(24), nullable=False)
     created_at = Column(DateTime, default=datetime.now, nullable=False)
+
+
+class RuleDaily(Base):
+    """Reusable completed-session diagnoses, independent of user search history."""
+    __tablename__ = "rule_daily"
+    identity = Column(String(32), primary_key=True)
+    day = Column(Date, primary_key=True, index=True)
+    version = Column(String(64), nullable=False)
+    detail = Column(JSON, nullable=False)
+
+
+class RuleMarketSnapshot(Base):
+    __tablename__ = "rule_market_snapshot"
+    day = Column(Date, primary_key=True)
+    quotes = Column(JSON, nullable=False)
 
 
 class IndexBoardUpdateState(Base):
@@ -1170,6 +1186,34 @@ class WatchlistObservation(Base):
     reference_source = Column(String(64))
 
 
+class EthMonitor(Base):
+    """One versioned cursor for the ETH spot paper account."""
+    __tablename__ = "eth_monitor"
+    id = Column(Integer, primary_key=True)
+    version = Column(Integer, nullable=False)
+    settings = Column(JSON, nullable=False)
+    state = Column(JSON, nullable=False)
+    __mapper_args__ = {"version_id_col": version}
+
+
+class CryptoKline(Base):
+    __tablename__ = "crypto_klines"
+    symbol = Column(String(20), primary_key=True)
+    period = Column(String(4), primary_key=True)
+    opened = Column(Integer, primary_key=True)
+    bar = Column(JSON, nullable=False)
+
+
+class CryptoPaperTrade(Base):
+    __tablename__ = "crypto_paper_trades"
+    id = Column(Integer, primary_key=True)
+    strategy = Column(String(1), nullable=False)
+    entered = Column(Integer, nullable=False)
+    closed = Column(Integer)
+    data = Column(JSON, nullable=False)
+    __table_args__ = (UniqueConstraint("strategy", "entered"),)
+
+
 class AlertRuleRecord(Base):
     """Persisted alert rule managed through the Alert API."""
 
@@ -1675,6 +1719,19 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             self._ensure_decision_signal_profile_schema()
             self._ensure_stock_daily_canonical_id()
             self._ensure_stock_daily_provenance_columns()
+            if self._is_sqlite_engine:
+                # Late bars and historical corrections invalidate dependent sessions.
+                with self._engine.begin() as conn:
+                    for event, refs in (("INSERT", ["NEW"]), ("DELETE", ["OLD"]), ("UPDATE", ["OLD", "NEW"])):
+                        invalidate = " ".join(
+                            f"DELETE FROM rule_daily WHERE identity IN ({ref}.canonical_id, "
+                            f"'sh'||{ref}.code, 'sz'||{ref}.code, 'bj'||{ref}.code) AND day >= {ref}.date;"
+                            for ref in refs
+                        )
+                        conn.exec_driver_sql(
+                            f"CREATE TRIGGER IF NOT EXISTS rule_dirty_{event} AFTER {event} "
+                            f"ON stock_daily BEGIN {invalidate} END"
+                        )
             self._ensure_portfolio_cash_source_uid()
             self._ensure_intelligence_item_scope_values()
             self._ensure_schema_migration_record()
@@ -3759,6 +3816,13 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             "warnings": cls._screening_json_list(row.warnings_json),
             "created_at": row.created_at.isoformat() if row.created_at else None,
         }
+        if row.market == "rule_local":
+            try:
+                saved_result = json.loads(row.result_json or "{}")
+            except (TypeError, ValueError):
+                saved_result = {}
+            payload["scope"] = saved_result.get("scope") if isinstance(saved_result, dict) else None
+            payload["as_of"] = saved_result.get("as_of") if isinstance(saved_result, dict) else None
         if include_result:
             try:
                 result = json.loads(row.result_json or "{}")

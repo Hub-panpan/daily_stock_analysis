@@ -40,6 +40,26 @@ def _create_stocks_client() -> TestClient:
 
 
 class TestStockHistoryMetadata(unittest.TestCase):
+    def test_local_report_uses_complete_sessions_and_falls_back_on_gap(self) -> None:
+        from datetime import date
+        from src.storage import StockDaily
+
+        rows = [StockDaily(code="000425.SZ", date=date(2026, 11, day),
+                           open=10, high=11, low=9, close=10) for day in (12, 13)]
+        client = _create_stocks_client()
+        url = "/api/v1/stocks/000425.SZ/history?days=2&as_of=2026-11-15&prefer_local=true"
+        with patch("src.core.trading_calendar.get_effective_trading_date", return_value=date(2026, 11, 16)), \
+                patch("src.repositories.stock_repo.StockRepository.get_range", return_value=rows) as lookup, \
+                patch("data_provider.base.DataFetcherManager") as manager:
+            result = client.get(url).json()
+            self.assertEqual([r["date"] for r in result["data"]], ["2026-11-12", "2026-11-13"])
+            self.assertEqual(result["price_adjustment"], "unknown")
+            manager.assert_not_called()
+            lookup.return_value = rows[1:]
+            manager.return_value.get_daily_data.return_value = (pd.DataFrame(), "empty")
+            self.assertEqual(client.get(url).json()["data"], [])
+            manager.return_value.get_daily_data.assert_called_once()
+
     def test_as_of_limits_history_to_requested_trading_bars(self) -> None:
         dates = pd.bdate_range("2026-11-02", periods=20)
         frame = pd.DataFrame({"date": dates, "close": 10.0})

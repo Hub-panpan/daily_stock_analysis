@@ -2369,7 +2369,7 @@ const PortfolioPage: React.FC = () => {
                       <td className="py-2 pr-2 text-secondary">{row.accountName}</td>
                       <td className="py-2 pr-2 font-mono text-foreground">{row.symbol}</td>
                       <td className="py-2 pr-2 text-right">{row.quantity.toFixed(2)}</td>
-                      <td className="py-2 pr-2 text-right">{row.avgCost.toFixed(4)}</td>
+                      <td className="py-2 pr-2 text-right">{row.cycleUnitCost?.toFixed(4) ?? '—'}</td>
                       <td className="py-2 pr-2 text-right">
                         <div>{formatPositionPrice(row)}</div>
                         <div className={`text-[11px] ${hasPositionPrice(row) ? 'text-secondary' : 'text-warning'}`}>
@@ -2380,20 +2380,20 @@ const PortfolioPage: React.FC = () => {
                       <td
                         className={`py-2 pr-3 text-right ${
                           hasPositionPrice(row)
-                            ? getPnlToneClass(row.unrealizedPnlBase)
+                            ? getPnlToneClass(row.cyclePnlBase ?? 0)
                             : 'text-secondary'
                         }`}
                       >
-                        {formatPositionMoney(row.unrealizedPnlBase, row)}
+                        {row.cyclePnlBase == null ? '—' : formatPositionMoney(row.cyclePnlBase, row)}
                       </td>
                       <td
                         className={`py-2 pr-3 text-right ${
-                          hasPositionPrice(row) && row.unrealizedPnlPct !== null && row.unrealizedPnlPct !== undefined
-                            ? getPnlToneClass(row.unrealizedPnlPct)
+                          hasPositionPrice(row) && row.cycleReturnPct !== null && row.cycleReturnPct !== undefined
+                            ? getPnlToneClass(row.cycleReturnPct)
                             : 'text-secondary'
                         }`}
                       >
-                        {formatSignedPct(row.unrealizedPnlPct)}
+                        {formatSignedPct(row.cycleReturnPct)}
                       </td>
                       <td className="py-2 pr-3 text-right align-top">
                         <PortfolioSignalSummary item={signal} loading={portfolioSignalsLoading} />

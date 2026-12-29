@@ -36,6 +36,9 @@ export interface PortfolioPositionItem {
   market: string;
   currency: string;
   quantity: number;
+  cycleUnitCost?: number | null;
+  cyclePnlBase?: number | null;
+  cycleReturnPct?: number | null;
   avgCost: number;
   totalCost: number;
   lastPrice: number;

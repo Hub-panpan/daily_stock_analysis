@@ -138,13 +138,16 @@ def _handle_search_stock_news(stock_code: str, stock_name: str) -> dict:
     canonical_code = _canonical_search_code(stock_code)
     asset_type = _resolve_search_asset_type(stock_code)
 
-    if not service.is_available:
-        return {"error": "No search engine available (no API keys configured)"}
-
     if _stock_run_cancelled():
         return {"error": "Stock analysis timed out before searching news"}
     try:
-        response = service.search_stock_news(query_code, query_name, max_results=10)
+        from data_provider.miaoxiang_mcp import news_response
+        days = service._effective_news_window_days() if hasattr(service, "_effective_news_window_days") else 3
+        response = news_response(query_code, query_name, days, 10)
+        if response is None:
+            if not service.is_available:
+                return {"error": "No search engine available (no API keys configured)"}
+            response = service.search_stock_news(query_code, query_name, max_results=10)
     except CancelledError:
         raise
     except Exception as exc:

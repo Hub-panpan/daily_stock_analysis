@@ -27,17 +27,25 @@ vi.mock('../../theme/ThemeToggle', () => ({
 }));
 
 describe('SidebarNav', () => {
-  it('keeps screening directly before chat without requiring configuration', () => {
+  it('shows separate screening links before chat without requiring configuration', () => {
     render(<MemoryRouter initialEntries={['/']}><SidebarNav /></MemoryRouter>);
 
-    expect(screen.getByRole('link', { name: '智能选股' })).toHaveAttribute('href', '/screening');
+    expect(screen.getByRole('link', { name: '战法选股' })).toHaveAttribute('href', '/screening');
+    expect(screen.getByRole('link', { name: '策略选股' })).toHaveAttribute('href', '/screening/strategy');
     const hrefs = within(screen.getByRole('navigation', { name: '主导航' }))
       .getAllByRole('link')
       .map((link) => link.getAttribute('href'));
-    expect(hrefs.slice(0, 10)).toEqual(['/', '/daily-review/local', '/daily-review', '/watchlist', '/indices', '/etf', '/screening', '/chat', '/portfolio', '/decision-signals']);
+    expect(hrefs.slice(0, 12)).toEqual(['/', '/daily-review/local', '/daily-review', '/watchlist', '/indices', '/etf', '/eth', '/screening', '/screening/strategy', '/chat', '/portfolio', '/decision-signals']);
     expect(screen.getByText('投研分析')).toBeInTheDocument();
     expect(screen.getByText('组合与验证')).toBeInTheDocument();
     expect(screen.getByText('系统')).toBeInTheDocument();
+  });
+
+  it('highlights only the selected screening route', () => {
+    render(<MemoryRouter initialEntries={['/screening/strategy']}><SidebarNav /></MemoryRouter>);
+
+    expect(screen.getByRole('link', { name: '策略选股' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: '战法选股' })).not.toHaveAttribute('aria-current');
   });
 
   it('uses the panda logo as an accessible home link', () => {

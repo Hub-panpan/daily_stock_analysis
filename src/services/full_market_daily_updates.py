@@ -392,11 +392,16 @@ def ensure_full_market_daily_current(db=None, *, target: date | None = None, for
 
     def claim(session):
         state = session.get(IndexBoardUpdateState, STATE_KEY)
+        attempt = session.get(IndexBoardUpdateState, "daily_attempt")
         if not force and state:
             if state.completed_target and state.completed_target >= target and not items and not state.error:
                 return {"status": "current", "target": str(target), "error": state.error}
-            if state.last_attempt and now - state.last_attempt < timedelta(minutes=30):
+            if (attempt and attempt.completed_target == target and state.last_attempt
+                    and now - state.last_attempt < timedelta(minutes=30)):
                 return {"status": "retry_later", "target": str(target), "error": state.error}
+        attempt = attempt or IndexBoardUpdateState(key="daily_attempt")
+        attempt.completed_target = target
+        session.add(attempt)
         state = state or IndexBoardUpdateState(key=STATE_KEY)
         state.last_attempt = now
         session.add(state)

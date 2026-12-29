@@ -10,7 +10,7 @@
  background:var(--bg-card);white-space:nowrap;min-height:29px}
 .et-board .et-row>button:is(:hover,[aria-pressed=true]) {background:var(--et-active);border-color:#3886e4;color:#4798fa}
 .et-row>button:disabled {opacity:.48;cursor:default}
-.et-grid {display:grid;grid-template-columns:minmax(0,var(--et-width)) minmax(0,1fr);gap:10px}
+.et-grid {display:grid;grid-template-columns:minmax(0,var(--et-width)) minmax(0,var(--et-chart-width));gap:10px}
 .et-list {height:clamp(420px,calc(100vh - 297px),1024px);overflow:auto}
 .et-board table {width:100%;white-space:nowrap;text-align:right;font-size:12px}
 .et-board :is(th,td) {padding:6px;border-bottom:1px solid var(--et-line)}
@@ -23,3 +23,14 @@
 .et-board .et-up {color:#ef5350}
 .et-board .et-down {color:#10b88a}
 @media(max-width:1100px){.et-grid{grid-template-columns:minmax(0,1fr)}.et-list{height:320px}.et-board{padding:8px}.et-row{gap:5px}}
+.et-list {container-type:inline-size}
+@container (max-width:520px) {
+  .et-board .et-list :is(th,td) {padding:6px 3px}
+  .et-board .et-list :is(th,td):first-child {padding-left:6px;width:30%;white-space:normal;overflow-wrap:anywhere}
+  .et-board .et-list td:first-child button {display:block;white-space:normal;text-align:left;overflow-wrap:anywhere}
+  .et-board .et-list th button {gap:1px}
+}
+@container (max-width:380px) {
+  .et-list table {font-size:11px;letter-spacing:-.2px}
+  .et-board .et-list :is(th,td) {padding-inline:2px}
+}

@@ -3,11 +3,12 @@ import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import EtfBoardPage from '../EtfBoardPage';
 
+const funds=vi.hoisted(()=>({date:'2026-12-18'}));
 vi.mock('../../api/systemConfig',()=>({systemConfigApi:{getWatchlist:async()=>['159915.SZ']}}));
 vi.mock('../../components/index-board/IndexChart',()=>({default:({initialWindowMonths}:{initialWindowMonths:number})=><div data-testid="chart" data-months={initialWindowMonths}/>}));
 vi.mock('../../components/stock-diagnosis/StrategyPanel',()=>({default:()=>null}));
 vi.mock('../../api',()=>({default:{get:async (path:string)=>({data:path==='/api/v1/etf'?{
-  total:3,screened:true,date:'2026-12-18',latest:'2026-12-18',rules:{b1:'低吸',b2:'突破'},
+  total:3,fund_date:funds.date,screened:true,date:'2026-12-18',latest:'2026-12-18',rules:{b1:'低吸',b2:'突破'},
   rows:[200,-100,null].map((flow,i)=>({code:['510300','159915','510500'][i],name:'ETF'+i,
     flow,category:'宽基',hits:['b1','b2'],close:1,change:1,scale:1e9,amount:100,index:'000300',benchmark:'沪深300'})),
  }:{bars:[{close:1}]}})}}));
@@ -21,6 +22,7 @@ it('separates dual confirmation, divergence and missing flow, and respects watch
   fireEvent.click(screen.getByRole('button',{name:'砖形图'}));
   expect(screen.getByRole('button',{name:'砖形图'})).toHaveAttribute('aria-pressed','false');
   expect(screen.getByRole('button',{name:'KDJ'})).toHaveAttribute('aria-pressed','true');
+  expect(Number((screen.getByLabelText('列表宽度') as HTMLInputElement).value)).toBeCloseTo(100 / 3);
   const list=within(screen.getByLabelText('ETF 排行列表'));
   expect(list.getByText('低吸、突破')).toBeInTheDocument();
   expect(list.queryByText(/命中\s*2/)).toBeNull();
@@ -36,11 +38,23 @@ it('separates dual confirmation, divergence and missing flow, and respects watch
 
 it('keeps a single chart when switching between prefetched ETFs',async()=>{
   render(<MemoryRouter><EtfBoardPage/></MemoryRouter>);
-  expect(await screen.findByTestId('chart')).toHaveAttribute("data-months","12");
+  expect(await screen.findByTestId('chart')).toHaveAttribute("data-months","6");
   const list=within(screen.getByLabelText('ETF 排行列表'));
   for(const code of ['159915','510500','510300','159915']){
     fireEvent.click(list.getByText(code));
-    expect(await screen.findByTestId('chart')).toHaveAttribute("data-months","12");
+    expect(await screen.findByTestId('chart')).toHaveAttribute("data-months","6");
     expect(screen.getAllByTestId('chart')).toHaveLength(1);
   }
+});
+
+it('updates pending funds on return while retaining the quote date',async()=>{
+  funds.date='2026-12-17';
+  render(<MemoryRouter><EtfBoardPage/></MemoryRouter>);
+  expect(await screen.findByText('资金日期 2026-12-17')).toBeInTheDocument();
+  expect(screen.getByText('份额待更新')).toBeInTheDocument();
+  funds.date='2026-12-18';
+  fireEvent(document,new Event('visibilitychange'));
+  expect(await screen.findByText('资金日期 2026-12-18')).toBeInTheDocument();
+  expect(screen.getByText('行情日期 2026-12-18')).toBeInTheDocument();
+  expect(screen.queryByText('份额待更新')).toBeNull();
 });

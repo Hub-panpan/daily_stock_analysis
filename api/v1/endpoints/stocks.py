@@ -351,6 +351,17 @@ def bulk_remove_observations(request: ObservationSelection,
     return {"stock_codes": remaining}
 
 
+@router.get("/crypto/{asset}")
+def crypto_market(asset: Literal["eth", "btc", "doge", "bnb"], period: Literal["1d", "4h"] = "1d"):
+    from src.services.eth_market import eth_snapshot, four_hour_snapshot, QuoteUnavailable
+
+    try:
+        symbol = asset.upper() + "USDT"
+        return four_hour_snapshot(symbol) if period == "4h" else eth_snapshot(symbol)
+    except QuoteUnavailable as exc:
+        raise api_error(503, "eth_unavailable", f"{asset.upper()}/USDT market data unavailable") from exc
+
+
 @router.get("/diagnosis/{code}")
 def stock_diagnosis(code: str, period: Literal["daily", "weekly", "monthly"] = "daily",
                     as_of: date | None = None, service: SystemConfigService = Depends(get_system_config_service)):
@@ -360,7 +371,7 @@ def stock_diagnosis(code: str, period: Literal["daily", "weekly", "monthly"] = "
     key = _watchlist_match_key(normalized)
     member = next((item for item in _read_watchlist_codes(service)
                    if _watchlist_match_key(item) == key), normalized)
-    return StockDiagnosisService().detail(member, period, as_of)
+    return StockDiagnosisService().detail(member, period, as_of, include_market=True)
 
 
 @router.get("/watchlist/observations/{code}")
@@ -595,7 +606,8 @@ def get_stock_history(
     stock_code: str,
     period: str = Query("daily", description="K 线周期", pattern="^(daily|weekly|monthly)$"),
     days: int = Query(30, ge=1, le=365, description="获取天数"),
-    as_of: date | None = Query(None, description="历史行情截止日期")
+    as_of: date | None = Query(None, description="历史行情截止日期"),
+    prefer_local: bool = False,
 ) -> StockHistoryResponse:
     """
     获取股票历史行情
@@ -619,6 +631,7 @@ def get_stock_history(
             period=period,
             days=days,
             **({"as_of": as_of} if as_of is not None else {}),
+            **({"prefer_local": True} if prefer_local else {}),
         )
         
         # 转换为响应模型

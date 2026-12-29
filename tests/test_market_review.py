@@ -40,9 +40,29 @@ import src.core.market_review as market_review_module
 from src.config import Config
 from src.llm.generation_backend import GenerationError, GenerationErrorCode
 from src.services.run_diagnostics import activate_run_diagnostic_context, reset_run_diagnostic_context
+from src.schemas.market_light import market_review_history_score
 from src.storage import AnalysisHistory, DatabaseManager
 
 run_market_review = market_review_module.run_market_review
+
+
+def test_market_review_history_score_requires_complete_single_market_snapshot() -> None:
+    complete = {
+        "cn": {
+            "score": 0,
+            "data_quality": "ok",
+            "dimensions": {
+                name: {"score": 0, "available": True}
+                for name in ("breadth", "index", "limit")
+            },
+        }
+    }
+    assert market_review_history_score("cn", complete) == 0
+    assert market_review_history_score("cn,us", complete) is None
+    assert market_review_history_score("jp", complete) is None
+    assert market_review_history_score("cn", None) is None
+    incomplete = {"cn": {**complete["cn"], "data_quality": "partial"}}
+    assert market_review_history_score("cn", incomplete) is None
 
 
 class MarketReviewLocalizationTestCase(unittest.TestCase):
@@ -798,7 +818,13 @@ class MarketReviewLocalizationTestCase(unittest.TestCase):
         self.assertNotIn("+3.25% |## HK Market", markdown)
         self.assertNotIn("+2.18% |---", markdown)
 
-    def test_persist_market_review_history_saves_markdown_report(self) -> None:
+    @patch.object(market_review_module, "current_diagnostic_snapshot", return_value={
+        "llm_runs": [
+            {"call_type": "market_review", "success": False, "model": "failed_model"},
+            {"call_type": "market_review", "success": True, "model": "codex_cli"},
+        ],
+    })
+    def test_persist_market_review_history_saves_markdown_report(self, _snapshot) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             old_db_path = os.environ.get("DATABASE_PATH")
             os.environ["DATABASE_PATH"] = os.path.join(temp_dir, "market_review_history.db")
@@ -848,6 +874,8 @@ class MarketReviewLocalizationTestCase(unittest.TestCase):
                     self.assertEqual(row.code, market_review_module.MARKET_REVIEW_HISTORY_CODE)
                     self.assertEqual(row.name, "大盘复盘")
                     self.assertEqual(row.report_type, market_review_module.MARKET_REVIEW_REPORT_TYPE)
+                    self.assertEqual(row.sentiment_score, 30)
+                    self.assertEqual(json.loads(row.raw_result)["model_used"], "codex_cli")
                     self.assertEqual(row.news_content, "## 今日大盘\n\n复盘正文")
                     self.assertIn("# 🎯 大盘复盘", row.raw_result)
                     self.assertIn('"market_light_snapshots"', row.context_snapshot)

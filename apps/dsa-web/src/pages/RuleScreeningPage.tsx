@@ -1,12 +1,27 @@
+import StockQuoteSummary from '../components/stock-diagnosis/StockQuoteSummary';
+import { money, percent, priceChange, priceColor } from '../utils/quoteFormat';
 import { formatClosePrice } from '../utils/formatClosePrice';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import api from '../api';
 import { systemConfigApi } from '../api/systemConfig';
 import RuleCandidatePreview from '../components/screening/RuleCandidatePreview';
 import { ConfirmDialog } from '../components/common';
 import { useStockIndex } from '../hooks/useStockIndex';
 import { normalizeStockCode } from '../utils/stockCode';
+
+const runClock = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+function runTime(value: string | null) {
+  if (!value) return null;
+  // Screening timestamps without a timezone are stored in UTC.
+  const date = new Date(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value) ? value : value + 'Z');
+  return Number.isNaN(date.getTime()) ? null : runClock.format(date);
+}
 
 type Options = { latest_session: string; rules: Record<string, string> };
 type Scope = 'watchlist' | 'local' | 'local_etf';
@@ -23,11 +38,12 @@ type SortKey = keyof typeof sortOptions;
 type Result = {
   run_id: string; as_of: string; scope: Scope; rules: string[]; match: Match;
   total: number; evaluated: number; no_quote: number; insufficient: number; failed: number;
+  min_cap_yi?: number | null; below_cap?: number; missing_cap?: number;
   candidate_count: number; saved?: boolean;
   results: ResultRow[];
 };
 type Task = { status: string; progress: number; message?: string; error?: string; result?: Result };
-type HistoryRow = { run_id: string; created_at: string | null; candidate_count: number };
+type HistoryRow = { scope?: Scope; run_id: string; created_at: string | null; as_of?: string | null; candidate_count: number };
 type PromoteResult = {
   added: string[]; already_present: string[]; grouped: string[];
   preserved_groups: { code: string; group: string }[];
@@ -37,11 +53,6 @@ const sessionKey = 'dsa-rule-screening-task';
 const resultKey = 'dsa-rule-screening-result';
 const input = 'rounded-md border border-border bg-card px-2 py-1.5';
 const compactButton = 'rounded-md border border-border px-2 py-1 text-xs hover:bg-hover disabled:opacity-50';
-const priceChange = (value?: number | null) => value == null ? '—' : `${value > 0 ? '+' : ''}${value.toFixed(2)}%`;
-const priceColor = (value?: number | null) => value == null || value === 0
-  ? 'var(--text-secondary-text)' : value > 0 ? 'var(--home-price-up)' : 'var(--home-price-down)';
-const money = (value?: number | null) => value == null ? '—' : `${(value / 1e8).toFixed(2)} 亿`;
-const percent = (value?: number | null) => value == null ? '—' : `${value.toFixed(2)}%`;
 
 export default function RuleScreeningPage() {
   const [candidateTools, setCandidateTools] = useState<'filter' | 'save'>();
@@ -57,7 +68,8 @@ export default function RuleScreeningPage() {
   const [addError, setAddError] = useState('');
   const [options, setOptions] = useState<Options>();
   const [date, setDate] = useState('');
-  const [scope, setScope] = useState<Scope>('watchlist');
+  const [scope, setScope] = useState<Scope>('local');
+  const [capFloor, setCapFloor] = useState('50');
   const [match, setMatch] = useState<Match>('any');
   const [rules, setRules] = useState<string[]>(['b1']);
   const [result, setResult] = useState<Result>();
@@ -67,6 +79,7 @@ export default function RuleScreeningPage() {
   const [error, setError] = useState('');
   const [history, setHistory] = useState<HistoryRow[]>([]);
   const [historyError, setHistoryError] = useState('');
+  const [ruleFilter, setRuleFilter] = useState({ run: '', key: '' });
   const [industry, setIndustry] = useState('');
   const [minCap, setMinCap] = useState('');
   const [maxCap, setMaxCap] = useState('');
@@ -107,6 +120,7 @@ export default function RuleScreeningPage() {
       setScope(data.scope);
       setRules(data.rules);
       setMatch(data.match);
+      if (data.scope === "local") setCapFloor(String(data.min_cap_yi ?? 50));
     }).catch(() => { if (!controller.signal.aborted) sessionStorage.removeItem(resultKey); });
     return () => controller.abort();
   }, []);
@@ -122,7 +136,7 @@ export default function RuleScreeningPage() {
       }
     }).catch(() => { if (!controller.signal.aborted) setHistoryError('历史记录读取失败。'); });
     return () => controller.abort();
-  }, [running, lastRun]);
+  }, [running, lastRun, historyOpen]);
 
   useEffect(() => {
     if (!running) return;
@@ -144,6 +158,7 @@ export default function RuleScreeningPage() {
           setScope(data.result.scope);
           setRules(data.result.rules);
           setMatch(data.result.match);
+          if (data.result.scope === "local") setCapFloor(String(data.result.min_cap_yi ?? 50));
         }
         else setError(data.error || '筛选任务未完成。');
       } catch {
@@ -158,6 +173,7 @@ export default function RuleScreeningPage() {
           setScope(data.scope);
           setRules(data.rules);
           setMatch(data.match);
+          if (data.scope === "local") setCapFloor(String(data.min_cap_yi ?? 50));
         } catch {
           if (controller.signal.aborted) return;
           setError('未能读取筛选任务，可从历史记录恢复已完成的结果，或重新检索。');
@@ -178,7 +194,7 @@ export default function RuleScreeningPage() {
     setSubmitting(true);
     sessionStorage.removeItem(resultKey);
     try {
-      const { data } = await api.post<{ task_id: string }>(`${endpoint}/tasks`, { as_of: date, scope, match, rules });
+      const { data } = await api.post<{ task_id: string }>(`${endpoint}/tasks`, { as_of: date, scope, match, rules, ...(scope === 'local' ? { min_cap_yi: Number(capFloor) } : {}) });
       sessionStorage.setItem(sessionKey, data.task_id);
       setRunning(data.task_id);
     } catch {
@@ -197,6 +213,7 @@ export default function RuleScreeningPage() {
       setScope(data.scope);
       setRules(data.rules);
       setMatch(data.match);
+      if (data.scope === "local") setCapFloor(String(data.min_cap_yi ?? 50));
       setHistoryOpen(false);
       setPreviewMobileRun(undefined);
       setCandidateTools(undefined);
@@ -263,8 +280,11 @@ export default function RuleScreeningPage() {
   const turnoverMax = hasTurnover && maxTurnover.trim() ? Number(maxTurnover) : null;
   const invalidTurnoverRange = turnoverMin != null && turnoverMax != null && turnoverMin > turnoverMax;
   const activeIndustry = industries.includes(industry) ? industry : '';
-  const hasFilters = Boolean(activeIndustry) || [minimum, maximum, turnoverMin, turnoverMax].some(value => value != null);
+  const hitRules = [...new Set(rows.flatMap(row => row.rules))];
+  const activeRule = ruleFilter.run === result?.run_id ? ruleFilter.key : '';
+  const hasFilters = Boolean(activeRule || activeIndustry) || [minimum, maximum, turnoverMin, turnoverMax].some(value => value != null);
   const filtered = rows.filter(row => {
+    if (activeRule && !row.rules.includes(activeRule)) return false;
     if (activeIndustry && row.industry !== activeIndustry && !row.concepts?.includes(activeIndustry)) return false;
     if (minimum != null && (row.total_mv == null || row.total_mv < minimum)) return false;
     if (maximum != null && (row.total_mv == null || row.total_mv > maximum)) return false;
@@ -287,6 +307,7 @@ export default function RuleScreeningPage() {
 
   const selectedIndex = Math.max(0, filtered.findIndex(row => selection?.run === result?.run_id && row.code === selection?.code));
   const candidate = filtered[selectedIndex];
+  const selectedCode = candidate?.code;
   const mobilePreview = previewMobileRun === result?.run_id;
   const candidateSaved = candidate && watchlist.some(code => normalizeStockCode(code) === normalizeStockCode(candidate.code));
 
@@ -298,6 +319,17 @@ export default function RuleScreeningPage() {
     if (mobilePreview || !listRef.current) return;
     listRef.current.scrollTop = savedListScroll.current.list;
   }, [mobilePreview]);
+
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (mobilePreview || !list || !selectedCode) return;
+    const item = list.children[selectedIndex] as HTMLElement | undefined;
+    if (!item) return;
+    const listBounds = list.getBoundingClientRect();
+    const itemBounds = item.getBoundingClientRect();
+    if (itemBounds.top < listBounds.top) list.scrollTop += itemBounds.top - listBounds.top;
+    else if (itemBounds.bottom > listBounds.bottom) list.scrollTop += itemBounds.bottom - listBounds.bottom;
+  }, [mobilePreview, result?.run_id, selectedCode, selectedIndex]);
 
   function selectCandidate(row: ResultRow, showPreview = false) {
     if (!result) return;
@@ -315,13 +347,13 @@ export default function RuleScreeningPage() {
     window.requestAnimationFrame(() => window.scrollTo(0, savedListScroll.current.page));
   }
 
-  async function addCandidate(code: string) {
+  async function toggleCandidateWatchlist(code: string, saved: boolean) {
     setAdding(true);
     setAddError('');
     try {
-      setWatchlist(await systemConfigApi.addToWatchlist(code));
+      setWatchlist(await (saved ? systemConfigApi.removeFromWatchlist(code) : systemConfigApi.addToWatchlist(code)));
     } catch {
-      setAddError('加入自选失败，请重试。');
+      setAddError(saved ? '移出自选失败，请重试。' : '加入自选失败，请重试。');
     } finally {
       setAdding(false);
     }
@@ -348,11 +380,12 @@ export default function RuleScreeningPage() {
       </div>}
       {deleteError && <p role="alert" className="mt-2 text-danger">{deleteError}</p>}
       <ul className="mt-2 space-y-1">{history.map(row => <li key={row.run_id} className="flex items-center gap-2">
-        <input type="checkbox" aria-label={`选择 ${row.created_at?.replace('T', ' ').slice(0, 16) ?? row.run_id}`}
+        <input type="checkbox" aria-label={`选择 ${runTime(row.created_at) ?? row.run_id}`}
           checked={selectedRuns.includes(row.run_id)}
           onChange={event => setSelectedRuns(items => event.target.checked ? [...items, row.run_id] : items.filter(item => item !== row.run_id))} />
         <button className="text-cyan underline disabled:opacity-50" disabled={busy} onClick={() => void openHistory(row.run_id)}>
-          {row.created_at?.replace('T', ' ').slice(0, 16)} · 命中 {row.candidate_count} 只
+          {row.run_id.startsWith('close-') && '自动 · '}{row.scope && ({ watchlist: '我的自选', local_etf: '本地 ETF', local: '本地股票' }[row.scope] + ' · ')}
+          运行 {runTime(row.created_at) ?? '—'} · 筛选日 {row.as_of ?? '—'} · 命中 {row.candidate_count} 只
         </button>
       </li>)}</ul>
   </section>;
@@ -370,6 +403,10 @@ export default function RuleScreeningPage() {
             <option value="local_etf">本地有行情的 ETF</option>
           </select>
         </label>
+        {scope === 'local' && <label className="grid gap-1">最低总市值（亿）
+          <input type="number" className={`${input} w-32`} min="0" step="any" placeholder="不限"
+            disabled={busy} value={capFloor} onChange={event => setCapFloor(event.target.value)} />
+        </label>}
         <label className="grid gap-1">匹配方式
           <select className={input} value={match} disabled={busy} onChange={event => setMatch(event.target.value as Match)}>
             <option value="any">命中任一</option><option value="all">全部命中</option>
@@ -397,6 +434,8 @@ export default function RuleScreeningPage() {
       <header className={`${mobilePreview && candidate ? 'hidden lg:flex' : 'flex'} flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-2 py-1.5`}>
         <h2 className="font-semibold">筛选结果</h2>
         <span className="text-secondary-text">{result.as_of} · {result.rules.map(rule => options?.rules[rule] ?? rule).join('、')}</span>
+        {Boolean(result.min_cap_yi) && <span className="text-secondary-text">总市值 ≥ {result.min_cap_yi} 亿 · 低于门槛 {result.below_cap} · 市值缺失或价格不符 {result.missing_cap}</span>}
+        {Boolean(result.min_cap_yi) && result.total === 0 && !!result.missing_cap && <span className="text-amber-400">无可评估股票，可清空市值条件后重试</span>}
         <strong className="text-cyan">命中 {result.candidate_count} 只</strong>
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
           <button type="button" className={compactButton} aria-expanded={coverageOpen}
@@ -410,7 +449,7 @@ export default function RuleScreeningPage() {
       </header>
       {historyPanel}
       {rows.length > 0 && <div className="grid min-w-0 gap-2 p-2 lg:grid-cols-[210px_minmax(0,1fr)]">
-        <aside aria-label="候选名单" className={`min-w-0 rounded-xl border border-border ${mobilePreview && candidate ? 'hidden lg:block' : ''}`}>
+        <aside aria-label="候选名单" className={`min-w-0 rounded-xl border border-border lg:flex lg:min-h-0 lg:flex-col ${mobilePreview && candidate ? 'hidden lg:flex' : ''}`}>
           <div className="flex flex-wrap items-center justify-between gap-1 border-b border-border p-2">
             <h3 className="text-xs font-semibold">候选 · {filtered.length}{hasFilters ? `/${rows.length}` : ''}</h3>
             <button type="button" className={compactButton} aria-expanded={candidateTools === 'filter'}
@@ -420,6 +459,13 @@ export default function RuleScreeningPage() {
           </div>
           {candidateTools === 'filter' && (
             <div className="grid grid-cols-2 items-end gap-2 border-b border-border p-2 text-xs">
+              <label className="col-span-2 grid gap-1">战法筛选
+                <select className={`${input} min-w-0`} value={activeRule}
+                  onChange={event => setRuleFilter({ run: result.run_id, key: event.target.value })}>
+                  <option value="">全部战法</option>
+                  {hitRules.map(key => <option key={key} value={key}>{options?.rules[key] ?? key}</option>)}
+                </select>
+              </label>
               <label className="col-span-2 grid gap-1">板块筛选
                 <select className={`${input} min-w-0`} value={industries.includes(industry) ? industry : ''} disabled={!industries.length}
                   onChange={event => setIndustry(event.target.value)}>
@@ -427,7 +473,7 @@ export default function RuleScreeningPage() {
                   {industries.map(value => <option key={value}>{value}</option>)}
                 </select>
               </label>
-              <label className="grid gap-1">最低总市值（亿）
+              <label className="grid gap-1">结果下限（亿）
                 <input type="number" min="0" step="any" className={`${input} min-w-0 w-full`} disabled={!hasCap} value={minCap}
                   onChange={event => setMinCap(event.target.value)} />
               </label>
@@ -475,7 +521,7 @@ export default function RuleScreeningPage() {
             </div>
           )}
           {saveMessage && <p role="status" className="px-2 py-1 text-xs text-secondary-text">{saveMessage}</p>}
-          <ul ref={listRef} className="max-h-[70dvh] space-y-1 overflow-auto p-1">
+          <ul ref={listRef} className="max-h-[70dvh] space-y-1 overflow-auto p-1 lg:h-0 lg:min-h-0 lg:flex-1 lg:max-h-[calc(100dvh-8rem)]">
             {filtered.map(row => <li key={row.code}><button type="button" aria-pressed={candidate?.code === row.code}
               onClick={() => selectCandidate(row, true)}
               className={`w-full rounded-lg border px-2 py-2 text-left ${candidate?.code === row.code ? 'selection-surface' : 'border-transparent hover:bg-hover'}`}>
@@ -488,22 +534,21 @@ export default function RuleScreeningPage() {
           </ul>
         </aside>
         {candidate && <div className={`min-w-0 space-y-2 ${mobilePreview ? '' : 'hidden lg:block'}`}>
-          <div className="sticky top-16 z-20 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md bg-card py-1 lg:static">
-            <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto">
-              <strong>{names.get(normalizeStockCode(candidate.code)) ?? candidate.code}</strong>
-              <span className="text-secondary-text">{candidate.code}</span>
-              <span className="tabular-nums">{formatClosePrice(candidate.close)}</span>
-              <span className="tabular-nums" style={{ color: priceColor(candidate.change) }}>{priceChange(candidate.change)}</span>
+          <RuleCandidatePreview header={<div className="border-b border-border p-2">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <StockQuoteSummary name={names.get(normalizeStockCode(candidate.code)) ?? candidate.code}
+                candidate={candidate} date={`筛选日 ${result.as_of}`} />
+              <button type="button" className={`${compactButton} text-cyan lg:hidden`} onClick={returnToCandidates}>返回名单</button>
+              <div className="flex w-full min-w-0 items-center gap-1 whitespace-nowrap">
+                <button type="button" className={`${compactButton} inline-flex size-7 shrink-0 items-center justify-center p-0`} aria-label="上一只" title="上一只" disabled={selectedIndex === 0} onClick={() => selectCandidate(filtered[selectedIndex - 1])}><ChevronLeft size={16} /></button>
+                <span className="tabular-nums text-secondary-text">{selectedIndex + 1} / {filtered.length}</span>
+                <button type="button" className={`${compactButton} inline-flex size-7 shrink-0 items-center justify-center p-0`} aria-label="下一只" title="下一只" disabled={selectedIndex === filtered.length - 1} onClick={() => selectCandidate(filtered[selectedIndex + 1])}><ChevronRight size={16} /></button>
+                <button type="button" className={`${compactButton} ml-auto shrink-0 text-cyan`} disabled={adding}
+                  onClick={() => void toggleCandidateWatchlist(candidate.code, Boolean(candidateSaved))}>{adding ? '处理中…' : candidateSaved ? '移出自选' : '加入自选'}</button>
+              </div>
             </div>
-            <button type="button" className={`${compactButton} text-cyan lg:hidden`} onClick={returnToCandidates}>返回名单</button>
-            <button type="button" className={compactButton} disabled={selectedIndex === 0} onClick={() => selectCandidate(filtered[selectedIndex - 1])}>上一只</button>
-            <span className="tabular-nums text-secondary-text">{selectedIndex + 1} / {filtered.length}</span>
-            <button type="button" className={compactButton} disabled={selectedIndex === filtered.length - 1} onClick={() => selectCandidate(filtered[selectedIndex + 1])}>下一只</button>
-            <button type="button" className={`${compactButton} ml-auto text-cyan`} disabled={adding || candidateSaved}
-              onClick={() => void addCandidate(candidate.code)}>{candidateSaved ? '已在自选' : adding ? '加入中…' : '加入自选'}</button>
-          </div>
-          {addError && <p role="alert" className="text-danger">{addError}</p>}
-          <RuleCandidatePreview key={result.run_id} code={candidate.code} nextCode={filtered[selectedIndex + 1]?.code} date={result.as_of} hits={candidate.rules.map(rule => options?.rules[rule] ?? rule)} />
+            {addError && <p role="alert" className="text-danger">{addError}</p>}
+          </div>} key={result.run_id} code={candidate.code} nextCode={filtered[selectedIndex + 1]?.code} date={result.as_of} hits={candidate.rules.map(rule => options?.rules[rule] ?? rule)} />
         </div>}
         {!candidate && <p className="p-4 text-secondary-text">没有符合当前过滤条件的证券。</p>}
       </div>}

@@ -43,7 +43,7 @@ export function gapOverlay(chart: IChartApi, candles: ISeriesApi<'Candlestick'>,
   return { paneViews: () => views };
 }
 
-export function extremaOverlay(chart: IChartApi, candles: ISeriesApi<'Candlestick'>, bars: IndexBar[], dark: boolean): ISeriesPrimitive {
+export function extremaOverlay(chart: IChartApi, candles: ISeriesApi<'Candlestick'>, bars: IndexBar[], dark: boolean, toTime: (date: string) => import('lightweight-charts').Time = date => date, precision = 2): ISeriesPrimitive {
   const renderer: IPrimitivePaneRenderer = {
     draw(target) {
       target.useMediaCoordinateSpace(({ context, mediaSize }) => {
@@ -61,11 +61,11 @@ export function extremaOverlay(chart: IChartApi, candles: ISeriesApi<'Candlestic
           [extrema.high, extrema.high.high, '高'],
           [extrema.low, extrema.low.low, '低'],
         ] as const) {
-          const x = scale.timeToCoordinate(bar.date);
+          const x = scale.timeToCoordinate(toTime(bar.date));
           const y = candles.priceToCoordinate(price);
           if (x == null || y == null) continue;
 
-          const label = `${title} ${price.toFixed(2)}`;
+          const label = `${title} ${price.toFixed(precision)}`;
           const textWidth = context.measureText(label).width;
           const lineLength = 22;
           const labelGap = 4;

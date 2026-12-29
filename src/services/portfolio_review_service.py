@@ -3,6 +3,7 @@ import json
 from collections import defaultdict
 
 from datetime import timedelta
+from fractions import Fraction
 
 from dateutil.relativedelta import relativedelta
 from sqlalchemy import select
@@ -38,9 +39,7 @@ class PortfolioReviewService:
                     continue
                 if row.action_type == "split_adjustment":
                     active[key]["last_event"] = day
-                    for lot in position:
-                        lot["remaining_quantity"] *= row.split_ratio
-                        lot["unit_cost"] /= row.split_ratio
+                    self.portfolio._split_fifo_lots(position, row.split_ratio)
                     active[key]["cost_history"][day] = (
                         sum(lot["remaining_quantity"] * lot["unit_cost"] for lot in position)
                         / sum(lot["remaining_quantity"] for lot in position)
@@ -63,7 +62,10 @@ class PortfolioReviewService:
                     cycles.append(active[key])
                 cycle = active[key]
                 cycle["buy_amount"] += gross + fees
-                position.append({"remaining_quantity": quantity, "unit_cost": (gross + fees) / quantity})
+                bought = Fraction(str(quantity))
+                purchase = bought * Fraction(str(price)) + Fraction(str(row.fee or 0)) + Fraction(str(row.tax or 0))
+                position.append({"remaining_quantity": bought, "legacy_quantity": quantity,
+                                 "unit_cost": purchase / bought})
             else:
                 cost = self.portfolio._consume_fifo_lots(position, quantity, symbol, day)
                 cycle = active[key]
@@ -85,6 +87,10 @@ class PortfolioReviewService:
             cycle["quantity"] = sum(lot["remaining_quantity"] for lot in lots[key])
             cycle["cost"] = sum(lot["remaining_quantity"] * lot["unit_cost"] for lot in lots[key])
         for cycle in cycles:
+            cycle["quantity"] = float(cycle["quantity"])
+            cycle["cost"] = float(cycle["cost"])
+            cycle["cost_history"] = {d: float(v) if v is not None else None
+                                     for d, v in cycle["cost_history"].items()}
             cycle["days"] = max(1, ((cycle["closed"] or today) - cycle["opened"]).days + 1)
             cycle["buy_count"] = sum(trade["side"] == "buy" for trade in cycle["trades"])
             cycle["sell_count"] = len(cycle["trades"]) - cycle["buy_count"]
@@ -94,6 +100,15 @@ class PortfolioReviewService:
         accounts = self.portfolio.repo.list_accounts()
         cycles = [cycle for account in accounts if account_id in (None, account.id)
                   for cycle in self._cycles(account)]
+        with self.db.get_session() as session:
+            hidden = set()
+            for annotation in session.scalars(select(PortfolioTradeReview)):
+                payload = json.loads(annotation.payload)
+                if payload.get("_hidden") is True:
+                    hidden.add((annotation.opening_trade_id, annotation.account_id,
+                                annotation.symbol, payload.get("_anchor")))
+        cycles = [c for c in cycles if not c["closed"] or
+                  (c["id"], c["account_id"], c["code"], c["_anchor"]) not in hidden]
         cycles.sort(key=lambda cycle: (cycle["opened"], cycle["id"]), reverse=True)
         return [{key: value for key, value in row.items() if key not in {"trades", "_anchor", "cost_history"}} for row in cycles]
 

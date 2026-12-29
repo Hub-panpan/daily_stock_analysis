@@ -37,10 +37,10 @@ function ReviewQuote({bar, previous, cost, signals}: {
     {details && <div className="review-tooltip">{details}</div>}
   </div>;
 }
-type Props = { review?: ReviewOptions; replayMode?: boolean; fitDesktopViewport?: boolean; report?: ReportChartOptions; changeLabel?: string; showExtrema?: boolean; showGaps?: boolean; signals?: readonly ChartSignal[]; initialWindowMonths?: number; rightOffset?: number; showCrossovers?: boolean; levels?: { target: number | null; stop: number | null }; bars: IndexBar[]; ma: boolean | readonly number[]; subs: SubIndicator[]; unit: string; indicators: SeriesIndicator[]; trend: boolean | 'white' | 'yellow'; regimes: boolean; brickVersion: 'original' | 'optimized'; focusSignal?: {date: string; label: string} | null; amvBars?: readonly IndexBar[] };
+type Props = { pricePrecision?: number; review?: ReviewOptions; replayMode?: boolean; fitDesktopViewport?: boolean | 'all'; report?: ReportChartOptions; changeLabel?: string; showExtrema?: boolean; showGaps?: boolean; signals?: readonly ChartSignal[]; initialWindowMonths?: number; rightOffset?: number; showCrossovers?: boolean; levels?: { entry?: number; target: number | null; stop: number | null }; bars: IndexBar[]; ma: boolean | readonly number[]; subs: SubIndicator[]; unit: string; indicators: SeriesIndicator[]; trend: boolean | 'white' | 'yellow'; regimes: boolean; brickVersion: 'original' | 'optimized'; focusSignal?: {date: string; label: string} | null; amvBars?: readonly IndexBar[] };
 const maStyles = [[5, '#d99b23'], [10, '#7c83f5'], [20, '#2b9ec4'], [60, '#cf6eaf']] as const;
 const up = '#ef4444'; const down = '#16a085';
-export default function IndexChart({ review, replayMode, bars, ma, subs, unit, indicators, trend, regimes, brickVersion, focusSignal, levels, showCrossovers, initialWindowMonths, rightOffset = 5, signals, showExtrema, showGaps, changeLabel, amvBars, report, fitDesktopViewport }: Props) {
+export default function IndexChart({ pricePrecision, review, replayMode, bars, ma, subs, unit, indicators, trend, regimes, brickVersion, focusSignal, levels, showCrossovers, initialWindowMonths, rightOffset = 5, signals, showExtrema, showGaps, changeLabel, amvBars, report, fitDesktopViewport }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const { resolvedTheme } = useTheme();
   const [hover, setHover] = useState<IndexBar | null>(null);
@@ -76,16 +76,20 @@ export default function IndexChart({ review, replayMode, bars, ma, subs, unit, i
   useEffect(() => {
     if (!container.current || !bars.length) return;
     const dark = resolvedTheme === 'dark';
+    const intraday = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(bars[0].date);
+    // The axis uses UTC ticks. Keep the supplied exchange wall time in every pane.
+    const chartTime = (date: string): Time => intraday
+      ? (Date.parse(date.replace(' ', 'T') + ':00Z') / 1000) as Time : date as Time;
     const chart = createChart(container.current, {
       autoSize: true,
       layout: { background: { type: ColorType.Solid, color: dark ? '#111827' : '#ffffff' }, textColor: dark ? '#aebbd0' : '#526176', attributionLogo: false, panes: { separatorColor: dark ? '#28364a' : '#e2e8f0', enableResize: true } },
       grid: { vertLines: { visible: false }, horzLines: { color: dark ? '#1f2937' : '#edf1f6' } },
       crosshair: { mode: CrosshairMode.Normal },
-      timeScale: { borderVisible: false, rightOffset },
+      timeScale: { borderVisible: false, rightOffset, timeVisible: intraday, secondsVisible: false },
       rightPriceScale: { borderVisible: false },
       localization: { locale: report?.locale ?? 'zh-CN' },
     });
-    const precision = report?.pricePrecision ?? (replayMode || review ? 3 : 2);
+    const precision = pricePrecision ?? report?.pricePrecision ?? (replayMode || review ? 3 : 2);
     const candles = chart.addSeries(CandlestickSeries, {
       upColor: up, downColor: down, borderVisible: false, wickUpColor: up, wickDownColor: down,
       priceLineVisible: !report, lastValueVisible: !report,
@@ -102,7 +106,7 @@ export default function IndexChart({ review, replayMode, bars, ma, subs, unit, i
         },
       } : {}),
     });
-    candles.setData(bars.map(b => ({ time: b.date as Time, open: b.open, high: b.high, low: b.low, close: b.close })));
+    candles.setData(bars.map(b => ({ time: chartTime(b.date), open: b.open, high: b.high, low: b.low, close: b.close })));
     if (review) {
       chart.subscribeClick(event => { if (event.time) review.onPick(String(event.time)); });
       if (review.cost) {
@@ -112,7 +116,7 @@ export default function IndexChart({ review, replayMode, bars, ma, subs, unit, i
           priceFormat: { type: 'price', precision: 3, minMove: 0.001 },
         });
         line.setData(bars.flatMap((bar: ReviewBar) => bar.unit_cost == null ? [] :
-          [{ time: bar.date as Time, value: bar.unit_cost }]));
+          [{ time: chartTime(bar.date), value: bar.unit_cost }]));
       }
     }
     for (const level of report?.levels ?? []) {
@@ -121,11 +125,12 @@ export default function IndexChart({ review, replayMode, bars, ma, subs, unit, i
     for (const overlay of report?.overlays ?? []) {
       const series = chart.addSeries(LineSeries, { title: overlay.title, color: overlay.color,
         lineWidth: 1, priceLineVisible: false, lastValueVisible: false });
-      series.setData(overlay.points.flatMap(point => point.value == null ? [] : [{ time: point.date as Time, value: point.value }]));
+      series.setData(overlay.points.flatMap(point => point.value == null ? [] : [{ time: chartTime(point.date), value: point.value }]));
     }
+    if (levels?.entry != null) candles.createPriceLine({ price: levels.entry, color: '#438aff', title: '模拟成本' });
     if (levels?.target != null) candles.createPriceLine({ price: levels.target, color: up, title: '目标价' });
     if (levels?.stop != null) candles.createPriceLine({ price: levels.stop, color: down, title: '止损价' });
-    if (showExtrema) candles.attachPrimitive(extremaOverlay(chart, candles, bars, dark));
+    if (showExtrema) candles.attachPrimitive(extremaOverlay(chart, candles, bars, dark, chartTime, pricePrecision));
     if (showGaps) candles.attachPrimitive(gapOverlay(chart, candles, bars));
     if (regimes) candles.attachPrimitive(regimeBackground(chart, bars, dark));
     if (amvBars?.length) {
@@ -135,49 +140,52 @@ export default function IndexChart({ review, replayMode, bars, ma, subs, unit, i
         priceLineVisible: false, lastValueVisible: true,
         priceFormat: { type: 'custom', formatter: formatAmv },
       });
-      amv.setData(amvBars.filter(bar => bar.close != null).map(bar => ({ time: bar.date as Time, value: bar.close })));
+      amv.setData(amvBars.filter(bar => bar.close != null).map(bar => ({ time: chartTime(bar.date), value: bar.close })));
       chart.priceScale('left').applyOptions({ scaleMargins: { top: 0.08, bottom: 0.08 } });
     }
     if (trend) {
       (['white', 'yellow'] as const).filter(field => trend === true || trend === field).forEach(field => {
         const line = chart.addSeries(LineSeries, {
+          ...(pricePrecision ? {priceFormat: {type: 'price' as const, precision, minMove: 10 ** -precision}} : {}),
           title: field === 'white' ? '白线' : '黄线',
           color: field === 'white' ? (dark ? '#f8fafc' : '#53667c') : (dark ? '#facc15' : '#b18100'),
           lineWidth: 2, priceLineVisible: false, lastValueVisible: true,
         });
-        line.setData(indicators.filter(item => item[field] !== null).map(item => ({ time: item.date as Time, value: item[field]! })));
+        line.setData(indicators.filter(item => item[field] !== null).map(item => ({ time: chartTime(item.date), value: item[field]! })));
       });
     }
     maStyles.forEach(([period, color]) => {
       if (ma !== true && (!ma || !ma.includes(period))) return;
       const line = chart.addSeries(LineSeries, { color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, title: `MA${period}` });
-      line.setData(movingAverage(bars, period).map(b => ({ ...b, time: b.time as Time })));
+      line.setData(movingAverage(bars, period).map(b => ({ ...b, time: chartTime(b.time) })));
     });
     subs.forEach((sub, index) => {
       const pane = index + 1;
       if (sub === 'volume') {
         const volume = chart.addSeries(HistogramSeries, { title: 'VOL', priceFormat: { type: 'volume' }, priceLineVisible: false }, pane);
-        volume.setData(bars.filter(b => b.volume !== null).map(b => ({ time: b.date as Time, value: b.volume!, color: b.close >= b.open ? '#ef444499' : '#16a08599' })));
+        volume.setData(bars.filter(b => b.volume !== null).map(b => ({ time: chartTime(b.date), value: b.volume!, color: b.close >= b.open ? '#ef444499' : '#16a08599' })));
       } else if (sub === 'macd') {
         const values = macd(bars);
-        const hist = chart.addSeries(HistogramSeries, { title: 'MACD', priceLineVisible: false }, pane);
-        hist.setData(values.map(b => ({ time: b.time as Time, value: b.histogram, color: b.histogram >= 0 ? up : down })));
+        const format = pricePrecision && pricePrecision > 2
+          ? {priceFormat: {type: 'price' as const, precision, minMove: 10 ** -precision}} : {};
+        const hist = chart.addSeries(HistogramSeries, { ...format, title: 'MACD', priceLineVisible: false }, pane);
+        hist.setData(values.map(b => ({ time: chartTime(b.time), value: b.histogram, color: b.histogram >= 0 ? up : down })));
         (['dif', 'dea'] as const).forEach((field, i) => {
-          const line = chart.addSeries(LineSeries, { title: field.toUpperCase(), color: ['#d99b23', '#7c83f5'][i], lineWidth: 1, priceLineVisible: false }, pane);
-          line.setData(values.map(b => ({ time: b.time as Time, value: b[field] })));
+          const line = chart.addSeries(LineSeries, { ...format, title: field.toUpperCase(), color: ['#d99b23', '#7c83f5'][i], lineWidth: 1, priceLineVisible: false }, pane);
+          line.setData(values.map(b => ({ time: chartTime(b.time), value: b[field] })));
         });
       } else if (sub === 'kdj') {
         const values = kdj(bars);
         (['k', 'd', 'j'] as const).forEach((field, i) => {
           const line = chart.addSeries(LineSeries, { title: field.toUpperCase(), color: ['#d99b23', '#7c83f5', '#2b9ec4'][i], lineWidth: 1, priceLineVisible: false }, pane);
-          line.setData(values.map(b => ({ time: b.time as Time, value: b[field] })));
+          line.setData(values.map(b => ({ time: chartTime(b.time), value: b[field] })));
           if (review && field === 'j') {
             const turns: { time: Time; value: number; color: string }[] = [];
             for (let i = 2; i < values.length; i++) {
               const previous = values[i - 1].j;
               const rising = values[i].j > previous && previous < values[i - 2].j && previous < 20;
               const falling = values[i].j < previous && previous > values[i - 2].j && previous > 80;
-              if (rising || falling) turns.push({ time: values[i].time as Time, value: values[i].j, color: rising ? up : down });
+              if (rising || falling) turns.push({ time: chartTime(values[i].time), value: values[i].j, color: rising ? up : down });
             }
             if (turns.length) {
               const dots = chart.addSeries(LineSeries, {
@@ -196,7 +204,7 @@ export default function IndexChart({ review, replayMode, bars, ma, subs, unit, i
         bricks.setData(indicators.filter(item => item.brick_previous !== null).map(item => {
           const previous = item.brick_previous!;
           const color = brickVersion === 'optimized' && item.brick_blue ? '#3b82f6' : item.brick_direction > 0 ? up : down;
-          return { time: item.date as Time, open: previous, close: item.brick,
+          return { time: chartTime(item.date), open: previous, close: item.brick,
             high: Math.max(previous, item.brick), low: Math.min(previous, item.brick), color };
         }));
       }
@@ -205,17 +213,17 @@ export default function IndexChart({ review, replayMode, bars, ma, subs, unit, i
       const pane = chart.panes().length;
       const rsi = chart.addSeries(LineSeries, { title: report.rsi.title, color: report.rsi.color,
         lineWidth: 1, priceLineVisible: false }, pane);
-      rsi.setData(report.rsi.points.flatMap(point => point.value == null ? [] : [{ time: point.date as Time, value: point.value }]));
+      rsi.setData(report.rsi.points.flatMap(point => point.value == null ? [] : [{ time: chartTime(point.date), value: point.value }]));
       for (const price of [30, 70]) {
         rsi.createPriceLine({ price, color: '#8895a8', lineStyle: LineStyle.Dashed, axisLabelVisible: false });
       }
     }
     chart.panes()[0].setStretchFactor(review ? 3 : 4);
     chart.panes().slice(1).forEach(pane => pane.setStretchFactor(1));
-    const lookup = new Map(bars.map(b => [b.date, b]));
+    const lookup = new Map(bars.map(b => [String(chartTime(b.date)), b]));
     chart.subscribeCrosshairMove(param => setHover(lookup.get(String(param.time)) ?? null));
     const markers: SeriesMarker<Time>[] = (signals ?? []).map(signal => ({
-      time: signal.date as Time,
+      time: chartTime(signal.date),
       position: signal.placement === 'above' ? 'aboveBar' : 'belowBar',
       color: signal.color ?? (signal.placement === 'above' ? '#d97706' : '#2563eb'),
       shape: signal.shape ?? (signal.placement === 'above' ? 'arrowDown' : 'arrowUp'),
@@ -231,7 +239,7 @@ export default function IndexChart({ review, replayMode, bars, ma, subs, unit, i
         const side = Math.sign(point.white - point.yellow);
         if (side && lastSide && side !== lastSide) {
           markers.push({
-            time: point.date as Time, position: side > 0 ? 'belowBar' : 'aboveBar',
+            time: chartTime(point.date), position: side > 0 ? 'belowBar' : 'aboveBar',
             color: side > 0 ? up : down, shape: side > 0 ? 'arrowUp' : 'arrowDown',
             text: side > 0 ? '金叉' : '死叉',
           });
@@ -244,9 +252,9 @@ export default function IndexChart({ review, replayMode, bars, ma, subs, unit, i
     if (picked >= 0) {
       const to = Math.min(bars.length - 1 + rightOffset, picked + 30);
       chart.timeScale().setVisibleLogicalRange({ from: Math.max(-0.5, to - 65), to });
-      markers.push({time: bars[picked].date as Time, position: 'inBar', color: '#459aff', shape: 'circle', size: 1});
+      markers.push({time: chartTime(bars[picked].date), position: 'inBar', color: '#459aff', shape: 'circle', size: 1});
     } else if (focusSignal && focusIndex >= 0) {
-      markers.push({ time: focusSignal.date as Time, position: 'belowBar', color: '#38bdf8', shape: 'arrowUp', text: focusSignal.label });
+      markers.push({ time: chartTime(focusSignal.date), position: 'belowBar', color: '#38bdf8', shape: 'arrowUp', text: focusSignal.label });
       const lastIndex = bars.length - 1;
       const exitIndex = replayMode ? bars.findIndex(b => b.date === signals?.at(-1)?.date) : -1;
       const endIndex = Math.max(focusIndex + 25, exitIndex + 5);
@@ -254,7 +262,7 @@ export default function IndexChart({ review, replayMode, bars, ma, subs, unit, i
       chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, focusIndex - 25), to });
     } else if (initialWindowMonths) {
       const latest = bars[bars.length - 1];
-      const cutoff = new Date(latest.period_end ?? latest.date);
+      const cutoff = new Date(intraday ? Number(chartTime(latest.date)) * 1000 : latest.period_end ?? latest.date);
       const day = cutoff.getUTCDate();
       cutoff.setUTCDate(1);
       cutoff.setUTCMonth(cutoff.getUTCMonth() - initialWindowMonths);
@@ -268,7 +276,7 @@ export default function IndexChart({ review, replayMode, bars, ma, subs, unit, i
       createSeriesMarkers(candles, markers.sort((a, b) => String(a.time).localeCompare(String(b.time))));
     }
     return () => chart.remove();
-  }, [review, replayMode, bars, ma, subs, resolvedTheme, indicators, trend, regimes, brickVersion, focusSignal, levels, showCrossovers, initialWindowMonths, rightOffset, signals, showExtrema, showGaps, amvBars, report]);
+  }, [pricePrecision, review, replayMode, bars, ma, subs, resolvedTheme, indicators, trend, regimes, brickVersion, focusSignal, levels, showCrossovers, initialWindowMonths, rightOffset, signals, showExtrema, showGaps, amvBars, report]);
   const selectedIndex = selected ? bars.indexOf(selected) : -1;
   const previousBar = selectedIndex > 0 ? bars[selectedIndex - 1] : undefined;
   const selectedGap = showGaps && previousBar && selected ? priceGap(previousBar, selected) : null;
@@ -277,7 +285,7 @@ export default function IndexChart({ review, replayMode, bars, ma, subs, unit, i
     : NaN;
   const selectedIndicator = indicators.find(item => item.date === selected?.date);
   const selectedAmv = amvBars?.find(bar => bar.date === selected?.date)?.close ?? null;
-  const precision = report?.pricePrecision ?? (replayMode || review ? 3 : 2);
+  const precision = pricePrecision ?? report?.pricePrecision ?? (replayMode || review ? 3 : 2);
   const [openLabel, highLabel, lowLabel, closeLabel] = report?.locale === 'en-US'
     ? ['O', 'H', 'L', 'C'] : report?.locale === 'ko-KR' ? ['시', '고', '저', '종'] : ['开', '高', '低', '收'];
   return <>
@@ -287,8 +295,8 @@ export default function IndexChart({ review, replayMode, bars, ma, subs, unit, i
       {selected && <><span>{openLabel} {selected.open.toFixed(precision)}</span><span>{highLabel} {selected.high.toFixed(precision)}</span><span>{lowLabel} {selected.low.toFixed(precision)}</span><span>{closeLabel} {selected.close.toFixed(precision)} {unit}</span>
         {changeLabel && <span>{changeLabel} {Number.isFinite(change) ? `${change > 0 ? '+' : ''}${change.toFixed(2)}%` : '—'}</span>}
       </>}
-      {(trend === true || trend === 'white') && selectedIndicator && <span className="text-foreground">白 {selectedIndicator.white.toFixed(2)}</span>}
-      {(trend === true || trend === 'yellow') && selectedIndicator && <span style={{ color: '#c99b12' }}>黄 {selectedIndicator.yellow?.toFixed(2) ?? '不足114根'}</span>}
+      {(trend === true || trend === 'white') && selectedIndicator && <span className="text-foreground">白 {selectedIndicator.white.toFixed(pricePrecision ?? 2)}</span>}
+      {(trend === true || trend === 'yellow') && selectedIndicator && <span style={{ color: '#c99b12' }}>黄 {selectedIndicator.yellow?.toFixed(pricePrecision ?? 2) ?? '不足114根'}</span>}
       {selectedGap && <span>{selectedGap.direction === 'up' ? '向上缺口' : '向下缺口'} {selectedGap.low.toFixed(2)}–{selectedGap.high.toFixed(2)}</span>}
       {signals?.filter(signal => signal.date === selected?.date).map(signal =>
         <span key={signal.detail} className="text-cyan">{signal.detail}</span>
@@ -304,6 +312,6 @@ export default function IndexChart({ review, replayMode, bars, ma, subs, unit, i
         )}
       </span>}
     </div>}
-    <div ref={container} className={replayMode ? "h-[clamp(300px,44vh,520px)] w-full" : report ? "h-[min(75vh,680px)] min-h-[420px] w-full" : fitDesktopViewport ? "h-[90vh] min-h-[720px] w-full xl:h-[var(--viewport-chart-height,90vh)] xl:min-h-[480px]" : "h-[90vh] min-h-[720px] w-full"} data-testid="index-chart" />
+    <div ref={container} className={replayMode ? "h-[clamp(300px,44vh,520px)] w-full" : report ? "h-[min(75vh,680px)] min-h-[420px] w-full" : fitDesktopViewport === 'all' ? "h-[var(--viewport-chart-height,65vh)] min-h-[360px] w-full" : fitDesktopViewport ? "h-[90vh] min-h-[720px] w-full xl:h-[var(--viewport-chart-height,90vh)] xl:min-h-[480px]" : "h-[90vh] min-h-[720px] w-full"} data-testid="index-chart" />
   </>;
 }

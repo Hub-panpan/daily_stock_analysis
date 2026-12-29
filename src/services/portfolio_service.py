@@ -1206,6 +1206,7 @@ class PortfolioService:
         taxes_total_base = 0.0
         realized_pnl_base = 0.0
         fx_stale = False
+        cycle_net = defaultdict(float)
 
         fifo_lots: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = defaultdict(list)
         avg_state: Dict[Tuple[str, str, str], _AvgState] = defaultdict(_AvgState)
@@ -1238,6 +1239,7 @@ class PortfolioService:
                 gross = qty * price
                 side = (event.side or "").lower().strip()
                 if side == "buy":
+                    cycle_net[key] += gross + fee + tax
                     cash_balances[key[2]] -= (gross + fee + tax)
                     # Keep ratios exact through partial sales and splits, including
                     # recurring unit costs such as 8/3. Convert only for display/storage.
@@ -1276,6 +1278,9 @@ class PortfolioService:
                             key[0],
                             event_date,
                         )
+                    cycle_net[key] -= proceeds_net
+                    if not (fifo_lots[key] if cost_method == "fifo" else avg_state[key].quantity):
+                        cycle_net.pop(key, None)
                     realized_local = proceeds_net - cost_basis
                     realized_base, stale_realized, _ = self._convert_amount(
                         amount=realized_local,
@@ -1323,6 +1328,7 @@ class PortfolioService:
                         avg_state=avg_state,
                     )
                     if qty_held > 0:
+                        cycle_net[key] -= qty_held * per_share
                         cash_balances[key[2]] += qty_held * per_share
                 elif action_type == "split_adjustment":
                     split_ratio = float(event.split_ratio or 0.0)
@@ -1351,6 +1357,20 @@ class PortfolioService:
             for pos in raw_positions
         ]
         fx_stale = fx_stale or stale_pos
+        for pos in position_rows:
+            net = cycle_net[(pos["symbol"], pos["market"], pos["currency"])]
+            pos["cycle_unit_cost"] = round(net / pos["quantity"], 8)
+            pos["cycle_pnl_base"] = pos["cycle_return_pct"] = None
+            if pos["price_available"]:
+                pnl = pos["quantity"] * pos["last_price"] - net
+                converted, stale, _ = self._convert_amount(
+                    amount=pnl, from_currency=pos["currency"], to_currency=account.base_currency,
+                    as_of_date=as_of_date,
+                )
+                fx_stale = fx_stale or stale
+                pos["cycle_pnl_base"] = round(converted, 8)
+                if net > EPS:
+                    pos["cycle_return_pct"] = round(pnl / net * 100, 8)
 
         total_cash_base = 0.0
         for currency, amount in cash_balances.items():
@@ -1489,9 +1509,9 @@ class PortfolioService:
                 )
 
             price_info = self._resolve_position_price(
-                market=market,
                 lookup_close=lookup_close,
                 symbol=symbol,
+                market=market,
                 as_of_date=as_of_date,
                 realtime_prices=realtime_prices,
                 include_realtime=include_realtime,

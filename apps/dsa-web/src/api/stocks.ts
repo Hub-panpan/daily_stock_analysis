@@ -86,7 +86,7 @@ export const stocksApi = {
   ): Promise<StockHistoryResponse> {
     const response = await apiClient.get<Record<string, unknown>>(
       `/api/v1/stocks/${encodeURIComponent(stockCode)}/history`,
-      { params: { period, days, ...(asOf ? { as_of: asOf } : {}) } },
+      { params: { period, days, prefer_local: true, ...(asOf ? { as_of: asOf } : {}) } },
     );
     return toCamelCase<StockHistoryResponse>(response.data);
   },

@@ -1133,7 +1133,9 @@ class StockAnalysisPipeline:
             )
             news_result_count: Optional[int] = None
             self._emit_progress(46, f"{stock_name}：正在检索新闻与舆情")
-            if self.search_service is not None and self.search_service.is_available:
+            if (mcp_supplement or {}).get("news", {}).get("results"):
+                logger.info("Using MCP news for %s", code)
+            elif self.search_service is not None and self.search_service.is_available:
                 logger.info(f"{log_stock_name}({code}) starting multi-dimensional intelligence search...")
 
                 # 检索已发起：此后即使一条都没拿到，也是「执行了但零命中」而非

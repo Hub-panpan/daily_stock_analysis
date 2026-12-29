@@ -14,11 +14,13 @@ type ShellHeaderProps = {
 
 const TITLES: Record<string, { title: UiTextKey; description: UiTextKey }> = {
   '/': { title: 'layout.route.home.title', description: 'layout.route.home.description' },
+  '/eth': { title: 'layout.nav.eth', description: 'layout.route.eth.description' },
   '/etf': { title: 'layout.nav.etf', description: 'layout.route.etf.description' },
   '/indices': { title: 'layout.route.indices.title', description: 'layout.route.indices.description' },
   '/chat': { title: 'layout.route.chat.title', description: 'layout.route.chat.description' },
   '/portfolio': { title: 'layout.route.portfolio.title', description: 'layout.route.portfolio.description' },
-  '/screening': { title: 'layout.route.screening.title', description: 'layout.route.screening.description' },
+  '/screening': { title: 'layout.nav.ruleScreening', description: 'layout.route.screening.description' },
+  '/screening/strategy': { title: 'layout.nav.strategyScreening', description: 'layout.route.strategyScreening.description' },
   '/backtest': { title: 'layout.route.backtest.title', description: 'layout.route.backtest.description' },
   '/alerts': { title: 'layout.route.alerts.title', description: 'layout.route.alerts.description' },
   '/data': { title: 'layout.route.dataCenter.title', description: 'layout.route.dataCenter.description' },
