@@ -47,10 +47,10 @@ English | [简体中文](../README.md) | [繁體中文](README_CHT.md)
 |------------|----------|
 | AI decision reports | Core conclusion, score, trend, entry/exit levels, risk alerts, catalysts, and action checklist |
 | Multi-market data | Covers A-shares, Hong Kong, US, Japanese, Korean, Taiwan, Australian (ASX) stocks, and ETFs, with quotes, K-lines, technical indicators, news, announcements, fundamentals, and report context. Data-source coverage and market boundaries are documented in [market boundaries](./market-support_EN.md) |
-| Web / desktop workspace | Manual analysis, task progress, history, full Markdown reports, backtest, portfolio, settings, and light/dark themes |
+| Web / desktop workspace | Manual analysis, task progress, history, full Markdown reports, backtest, portfolio, settings, and light/dark themes; portfolio price freshness follows each market's trading calendar |
 | Index board & market review | Daily/weekly/monthly index charts, locally imported active market value (AMV), regimes, trend lines, and bricks; A-share reviews use the same AMV evidence. See [index board (Chinese)](./index-board.md) |
 | Watchlist observations | Groups, stock charts, and strategy signals, with AMV curves and regime backgrounds covering the latest two years. See [watchlist observations (Chinese)](./watchlist-observations.md) |
-| Screening & historical backtests | Quantitative screening, local-data strategy screening, saving results to watchlist groups, and rule-based historical backtests. See [screening engine (Chinese)](./screening-engine.md) and [historical backtests (Chinese)](./historical-backtest.md) |
+| Screening & historical backtests | Quantitative screening, local-data strategy screening, saving results to watchlist groups, and rule-based historical backtests. Completed backtest outcomes can inform later Agent history context. See [screening engine (Chinese)](./screening-engine.md) and [historical backtests (Chinese)](./historical-backtest.md) |
 | Agent strategy chat | Multi-turn Q&A with 21 built-in strategies across Web/Bot/API |
 | Smart import & autocomplete | Image, CSV/Excel, clipboard import; code/name/pinyin/alias autocomplete |
 | Automation & notifications | GitHub Actions, Docker, local scheduler, FastAPI service, and WeChat Work / Feishu / Telegram / Discord / Slack / Email delivery |
@@ -70,7 +70,7 @@ English | [简体中文](../README.md) | [繁體中文](README_CHT.md)
 
 ## 🚀 Quick Start
 
-### Option 1: GitHub Actions (Recommended)
+### Option 1: GitHub Actions (Recommended) · [Demo video](https://youtu.be/OgaePUN4hMY)
 
 > Deploy in about 5 minutes, with no server and no infrastructure cost.
 
@@ -89,13 +89,14 @@ Start with one provider and one API key. For multi-model routing, image recognit
 | Secret Name | Description | Required |
 |-------------|-------------|:--------:|
 | `MODELFLARE_KEY` | [Modelflare](https://modelflare.dev/sign-up?utm_source=github&utm_campaign=daily_stock_analysis) single-key API key for leading global models at lower cost | **Recommended** |
+| `LLM_X6AI_API_KEY` | [x6.ai](https://console.x6pro.io/register?code=zJ2qSdns) API key for affordable access to 100+ models including Claude & GPT (channel mode; also configure Variables, see [setup example](./llm-providers.md#x6ai-聚合平台)) | **Recommended** |
 | `GEMINI_API_KEY` | Google Gemini API key | Optional |
 | `DEEPSEEK_API_KEY` | Official DeepSeek API key | Optional |
 | `ANTHROPIC_API_KEY` | Anthropic Claude API key | Optional |
 | `OPENAI_API_KEY` | OpenAI-compatible relay or official OpenAI API key | Optional |
 | `OPENAI_BASE_URL` / `OPENAI_MODEL` | Fill these when using an OpenAI-compatible relay (accepts raw model IDs directly; if an upstream ID starts with `openai/` such as `openai/gpt-4o`, write `openai/openai/gpt-4o`) | Optional |
 
-> **Using [x6.ai](https://console.x6pro.io/register?code=zJ2qSdns) (Recommended multi-model aggregator for Claude, GPT & 100+ models)**: x6.ai uses channel mode—besides adding `LLM_X6AI_API_KEY` in **Secrets**, also set `LLM_CHANNELS=x6ai`, `LLM_X6AI_PROTOCOL=openai`, `LLM_X6AI_BASE_URL=https://api.x6.ai/v1`, and `LLM_X6AI_MODELS=<model-id>` in **Variables** (`LLM_X6AI_API_KEY` alone does not activate a route; if a console model ID starts with `openai/` such as `openai/gpt-4o`, write `openai/openai/gpt-4o` so the upstream prefix is preserved—verify available models via the [x6.ai Models API docs](https://x6.ai/zh/docs/api/models) and your account connection test). Ollama is better suited for local or Docker deployment.
+> Ollama is better suited for local or Docker deployment.
 
 **Notification channels (configure at least one)**
 
@@ -155,7 +156,7 @@ Open the `Actions` tab and click `I understand my workflows, go ahead and enable
 
 By default, the workflow runs every weekday at 18:00 Beijing time and skips non-trading days. Forced runs, trading-day checks, and resume rules are covered in the [Full Guide](./full-guide_EN.md#scheduled-task-configuration).
 
-### Option 2: Local / Docker Deployment
+### Option 2: Local / Docker Deployment · [Desktop demo](https://youtu.be/rHbl5H8JagU)
 
 For a Windows source install, use a short project path such as `C:\dsa`. See [installation troubleshooting](./FAQ_EN.md#windows-dependency-installation-fails-on-long-paths) if pip reports a path-length error.
 

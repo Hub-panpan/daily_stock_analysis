@@ -44,10 +44,10 @@
 |------|------|
 | AI 决策报告 | 核心结论、评分、趋势、买卖点位、风险警报、催化因素、操作检查清单 |
 | 多市场数据聚合 | 覆盖 A股、港股、美股、日股、韩股、台股、澳股（ASX）和 ETF，支持行情、K 线、技术指标、新闻、公告、基本面与报告辅助数据；不同市场的数据源和能力边界见 [市场支持边界](docs/market-support.md) |
-| Web / 桌面工作台 | 手动分析、任务进度、历史报告、完整 Markdown、回测、持仓、配置管理、浅色 / 深色主题 |
+| Web / 桌面工作台 | 手动分析、任务进度、历史报告、完整 Markdown、回测、持仓、配置管理、浅色 / 深色主题；持仓价格质量按市场交易日判断 |
 | 指数看板与大盘复盘 | 指数日／周／月 K 线、本地导入的活跃市值、多空区间、白黄线和砖形图；A 股复盘引用同源活跃市值事实，详见 [指数看板](docs/index-board.md) |
 | 自选观察池 | 分组管理、个股 K 线和战法信号，支持叠加近两年活跃市值曲线与多空背景，详见 [观察池](docs/watchlist-observations.md) |
-| 选股与历史回测 | 量化选股、基于本地行情的战法筛选、结果保存到自选分组及规则历史回测，详见 [选股引擎](docs/screening-engine.md) 与 [历史回测](docs/historical-backtest.md) |
+| 选股与历史回测 | 量化选股、基于本地行情的战法筛选、结果保存到自选分组及规则历史回测；已完成的回测结果可供后续 Agent 历史参考，详见 [选股引擎](docs/screening-engine.md) 与 [历史回测](docs/historical-backtest.md) |
 | Agent 策略问股 | 多轮追问，支持均线、缠论、波浪、趋势、量化因子、热点、事件、成长、预期等 21 种内置策略，覆盖 Web/Bot/API |
 | 智能导入与补全 | 图片、CSV/Excel、剪贴板导入；股票代码/名称/拼音/别名补全 |
 | 自动化与推送 | GitHub Actions、Docker、本地定时任务、FastAPI 服务和企业微信/飞书/Telegram/Discord/Slack/邮件推送 |
@@ -67,7 +67,7 @@
 
 ## 🚀 快速开始
 
-### 方式一：[GitHub Actions（推荐）](https://www.bilibili.com/video/BV11FEb66EXG/)
+### 方式一：GitHub Actions（推荐） · [演示视频](https://www.bilibili.com/video/BV1SfSjz6Ejt/)
 
 > 5 分钟完成部署，零成本，无需服务器。
 
@@ -87,13 +87,14 @@
 | Secret 名称 | 说明 | 必填 |
 |------------|------|:----:|
 | `MODELFLARE_KEY` | [Modelflare](https://modelflare.dev/sign-up?utm_source=github&utm_campaign=daily_stock_analysis) API Key，单密钥直连全球热门大模型 | **推荐** |
+| `LLM_X6AI_API_KEY` | [x6.ai](https://console.x6pro.io/register?code=zJ2qSdns) API Key，低成本接入 Claude、GPT 等 100+ 模型（渠道模式，需在 Variables 配套配置，见 [配置示例](docs/llm-providers.md#x6ai-聚合平台)） | **推荐** |
 | `GEMINI_API_KEY` | Google Gemini API Key | 可选 |
 | `DEEPSEEK_API_KEY` | DeepSeek 官方 API Key | 可选 |
 | `ANTHROPIC_API_KEY` | Anthropic Claude API Key | 可选 |
 | `OPENAI_API_KEY` | OpenAI 兼容中转站 / 官方 API Key | 可选 |
 | `OPENAI_BASE_URL` / `OPENAI_MODEL` | 使用 OpenAI 兼容中转站时填写（支持原始模型 ID；若上游 ID 本身以 `openai/` 开头如 `openai/gpt-4o`，需写为 `openai/openai/gpt-4o`） | 可选 |
 
-> **使用 [x6.ai](https://console.x6pro.io/register?code=zJ2qSdns)（推荐，低成本接入 Claude、GPT 等 100+ 模型）**：x6.ai 采用渠道模式，除在 **Secrets** 添加 `LLM_X6AI_API_KEY` 外，须同步在 **Variables** 配置 `LLM_CHANNELS=x6ai`、`LLM_X6AI_PROTOCOL=openai`、`LLM_X6AI_BASE_URL=https://api.x6.ai/v1` 与 `LLM_X6AI_MODELS=<控制台模型ID>`（仅填 `LLM_X6AI_API_KEY` 不会生效；若控制台模型 ID 本身以 `openai/` 开头如 `openai/gpt-4o`，需写为 `openai/openai/gpt-4o` 以保留上游前缀，可用模型以 [x6.ai 模型 API 文档](https://x6.ai/zh/docs/api/models) 与账号连接测试为准）。Ollama 更适合本地 / Docker 部署，GitHub Actions 推荐使用云端 API。
+> Ollama 更适合本地 / Docker 部署，GitHub Actions 推荐使用云端 API。
 
 **通知渠道配置（至少配置一个）**
 
@@ -153,7 +154,7 @@
 
 默认每个**工作日 18:00（北京时间）**自动执行，也可手动触发。默认非交易日（含 A/H/US 节假日）不执行；强制运行、交易日检查、断点续传等规则见 [完整指南](docs/full-guide.md#定时任务配置)。
 
-### 方式二：[客户端配置教程](https://www.bilibili.com/video/BV11FEb66Eyr/) / 本地运行 / Docker 部署
+### 方式二：客户端配置教程 / 本地运行 / Docker 部署 · [演示视频](https://www.bilibili.com/video/BV1SZSjz3EXW/)
 
 Windows 源码安装建议使用较短的项目路径（例如 `C:\dsa`）。遇到依赖路径过长的报错时，参见 [安装排障](docs/FAQ.md#windows-依赖安装路径过长)。
 
