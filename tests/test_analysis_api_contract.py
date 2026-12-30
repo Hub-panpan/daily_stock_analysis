@@ -3757,6 +3757,38 @@ class AnalysisApiContractTestCase(unittest.TestCase):
             report_language="en",
         )
 
+    def test_home_single_source_is_scoped_to_one_code(self):
+        from api.v1.schemas.analysis import AnalyzeRequest
+
+        for payload, expected in [
+            (dict(stock_code="600519", home_single=True), "home_single"),
+            (dict(stock_code="600519"), "api"),
+            (dict(stock_codes=["600519"], home_single=True), "api"),
+        ]:
+            with self.subTest(payload=payload), patch("api.v1.endpoints.analysis.get_task_queue") as get_queue:
+                submit = get_queue.return_value.submit_tasks_batch
+                task = SimpleNamespace(task_id="t", trace_id="t", stock_code="600519", analysis_phase="auto")
+                submit.return_value = ([task], [])
+                trigger_analysis(request=AnalyzeRequest(async_mode=True, **payload), config=SimpleNamespace())
+                self.assertEqual(submit.call_args.kwargs.get("query_source", "api"), expected)
+
+    def test_home_codex_override_does_not_leak_to_other_requests(self):
+        from src.services.analysis_service import _analysis_config
+
+        config = Config(generation_backend="codex_cli", generation_fallback_backend="",
+                        agent_mode=True, agent_litellm_model="provider/agent", litellm_model="provider/base")
+        home = _analysis_config(config, "home_single")
+        self.assertFalse(home.agent_mode)
+        self.assertTrue(home._agent_mode_explicit)
+        self.assertEqual(home.generation_fallback_backend, "litellm")
+        self.assertEqual(home.litellm_model, "provider/agent")
+        self.assertIs(_analysis_config(config, "api"), config)
+        self.assertTrue(config.agent_mode)
+        self.assertEqual(config.generation_fallback_backend, "")
+        self.assertEqual(config.litellm_model, "provider/base")
+        config.generation_backend = "litellm"
+        self.assertIs(_analysis_config(config, "home_single"), config)
+
     def test_trigger_analysis_async_passes_and_returns_analysis_phase(self) -> None:
         if trigger_analysis is None:
             self.skipTest("fastapi is not installed in this test environment")

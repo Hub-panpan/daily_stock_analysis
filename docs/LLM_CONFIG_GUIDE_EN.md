@@ -224,6 +224,8 @@ VISION_PROVIDER_PRIORITY=gemini,anthropic,openai
 
 ## 5. Local CLI Generation Backends (Experimental / Opt-in)
 
+With `codex_cli` as the primary backend, single-security analysis and reanalysis on the home page (async `home_single=true` with only `stock_code`) retain strategy prompts and skip Agent tool calls. On eligible CLI failures, even when global fallback is empty, LiteLLM uses `AGENT_LITELLM_MODEL` or the primary model if unset. Batch analysis and chat are unchanged.
+
 Regular analysis and market review default to the built-in native HTTPX transport (`GENERATION_BACKEND=litellm`). You may explicitly opt into `codex_cli`, `claude_code_cli`, or `opencode_cli` (`OPENCODE_CLI_MODEL` is optional):
 
 ```env

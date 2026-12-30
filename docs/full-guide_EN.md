@@ -1671,6 +1671,8 @@ A uses relaxed B1 directly. B waits up to 12 hours for a 4h J reversal below 20,
 
 ## Local WebUI Management Interface
 
+On mobile, tap the clock icon on the home page to open analysis history. Enter a stock code or name and tap Analyze beside the search field.
+
 With Vibe Research configured, /daily-review embeds its original UI on localhost or loopback. LAN and domain clients see the market overview through the stock server’s read-only API without exposing the Vibe Research port.
 
 Both themes use blue for interactive controls. Solid blue marks primary actions. Tinted backgrounds or blue borders identify the current navigation item, selected security and chart period. Price changes, moving averages and strategy markers retain their chart colors.

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   FileText,
+  History,
   SlidersHorizontal,
   Sparkles,
   X,
@@ -2886,21 +2887,19 @@ const HomePage: React.FC = () => {
       className="flex h-[calc(100vh-5rem)] w-full flex-col overflow-hidden md:flex-row sm:h-[calc(100vh-5.5rem)] lg:h-[calc(100vh-2rem)]"
     >
       <div className="flex-1 flex flex-col min-h-0 min-w-0 w-full px-3">
-        <header className="relative z-30 flex min-w-0 flex-shrink-0 items-center overflow-visible py-3 md:py-4">
-          <div className="flex min-w-0 flex-1 flex-col gap-2.5 md:flex-row md:items-center">
-            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+        <header className="relative z-30 flex min-w-0 flex-shrink-0 items-center overflow-visible py-1.5 md:py-4">
+          <div className="flex min-w-0 flex-1 flex-wrap gap-1.5 md:flex-nowrap md:gap-2.5 md:flex-row md:items-center">
+            <div className="contents md:flex md:min-w-0 md:flex-1 md:items-center md:gap-2.5">
               <button
                 onClick={() => setSidebarOpen(true)}
                 className="md:hidden -ml-1 flex-shrink-0 rounded-lg p-1.5 text-secondary-text transition-colors hover:bg-hover hover:text-foreground"
                 aria-label={t('home.historyButton')}
               >
-                <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
-                </svg>
+                <History className="h-5 w-5" aria-hidden="true" />
               </button>
-              <Link to="/watchlist" className="flex-shrink-0 rounded-lg border border-border px-3 py-2 text-sm text-secondary-text hover:bg-hover">{t('layout.nav.watchlist')}</Link>
-              <Link to="/indices" className="flex-shrink-0 rounded-lg border border-border px-3 py-2 text-sm text-secondary-text hover:bg-hover">{t('layout.nav.indices')}</Link>
-              <div className="relative min-w-0 flex-1">
+              <Link to="/watchlist" className="flex-shrink-0 rounded-lg border border-border px-2 py-2 text-xs md:px-3 md:text-sm text-secondary-text hover:bg-hover">{t('layout.nav.watchlist')}</Link>
+              <Link to="/indices" className="flex-shrink-0 rounded-lg border border-border px-2 py-2 text-xs md:px-3 md:text-sm text-secondary-text hover:bg-hover">{t('layout.nav.indices')}</Link>
+              <div className="relative min-w-0 flex-1 max-md:order-1 max-md:basis-[calc(100%-8rem)]">
                 <StockAutocomplete
                   value={query}
                   onChange={(nextQuery) => {
@@ -2916,7 +2915,7 @@ const HomePage: React.FC = () => {
                 />
               </div>
               {analysisSkills.length > 0 ? (
-                <div ref={strategyMenuRef} className="relative flex-shrink-0">
+                <div ref={strategyMenuRef} className="relative flex-shrink-0 max-md:ml-auto">
                   <button
                     ref={strategyButtonRef}
                     id="strategy-menu-button"
@@ -2927,7 +2926,7 @@ const HomePage: React.FC = () => {
                     onClick={handleStrategyButtonClick}
                     onKeyDown={handleStrategyButtonKeyDown}
                     disabled={isAnalyzing}
-                    className="home-surface-button flex h-10 max-w-[8.5rem] items-center gap-1.5 rounded-xl px-3 text-xs text-foreground disabled:cursor-not-allowed disabled:opacity-60 sm:max-w-[11rem]"
+                    className="home-surface-button flex h-10 max-w-[max(5rem,22vw)] items-center gap-1.5 rounded-xl px-2 md:px-3 text-xs text-foreground disabled:cursor-not-allowed disabled:opacity-60 md:max-w-[11rem]"
                   >
                     <SlidersHorizontal className="h-4 w-4 flex-shrink-0" aria-hidden="true" />
                     <span className="truncate">{selectedStrategy?.name || t('home.strategy')}</span>
@@ -2952,39 +2951,41 @@ const HomePage: React.FC = () => {
                 </div>
               ) : null}
             </div>
-            <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-              <MarketReviewRegionSelector
-                value={marketReviewRegionOverride}
-                disabled={isSubmittingMarketReview}
-                onChange={setMarketReviewRegionOverride}
-              />
-              <label className="flex h-10 flex-shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-subtle bg-surface/60 px-3 text-xs text-secondary-text select-none transition-colors hover:border-subtle-hover hover:text-foreground has-disabled:cursor-not-allowed has-disabled:opacity-50">
-                <input
-                  type="checkbox"
-                  checked={notify}
+            <div className="contents md:flex md:min-w-0 md:flex-wrap md:items-center md:gap-2.5">
+              <div className="order-2 flex w-full flex-wrap items-center gap-1.5 md:contents">
+                <MarketReviewRegionSelector
+                  value={marketReviewRegionOverride}
                   disabled={isSubmittingMarketReview}
-                  onChange={(e) => setNotify(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded border-border accent-primary"
+                  onChange={setMarketReviewRegionOverride}
                 />
-                {t('home.notify')}
-              </label>
-              <Button
-                type="button"
-                variant="secondary"
-                size="md"
-                isLoading={isSubmittingMarketReview}
-                loadingText={t('home.submitMarketReview')}
-                onClick={() => void handleTriggerMarketReview()}
-                className="h-10 flex-1 whitespace-nowrap md:flex-none"
-              >
-                <BarChart3 className="h-4 w-4" aria-hidden="true" />
-                {t('home.marketReview')}
-              </Button>
+                <label className="flex h-10 flex-shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-subtle bg-surface/60 px-1.5 md:px-3 text-xs text-secondary-text select-none transition-colors hover:border-subtle-hover hover:text-foreground has-disabled:cursor-not-allowed has-disabled:opacity-50">
+                  <input
+                    type="checkbox"
+                    checked={notify}
+                    disabled={isSubmittingMarketReview}
+                    onChange={(e) => setNotify(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-border accent-primary"
+                  />
+                  {t('home.notify')}
+                </label>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="md"
+                  isLoading={isSubmittingMarketReview}
+                  loadingText={t('home.submitMarketReview')}
+                  onClick={() => void handleTriggerMarketReview()}
+                  className="h-10 flex-1 max-md:flex-none max-md:!px-2 max-md:!text-xs whitespace-nowrap md:flex-none"
+                >
+                  <BarChart3 className="h-4 w-4" aria-hidden="true" />
+                  {t('home.marketReview')}
+                </Button>
+              </div>
               <button
                 type="button"
                 onClick={() => handleSubmitAnalysis()}
                 disabled={!query || isAnalyzing}
-                className="btn-primary flex h-10 flex-1 items-center justify-center gap-1.5 whitespace-nowrap md:flex-none"
+                className="btn-primary max-md:order-1 max-md:flex-none flex h-10 flex-1 items-center justify-center gap-1.5 whitespace-nowrap md:flex-none"
               >
                 {isAnalyzing ? (
                   <>
@@ -3143,8 +3144,8 @@ const HomePage: React.FC = () => {
                 <DashboardStateBlock title={t('home.loadingReport')} loading />
               </div>
             ) : !marketReviewReport && selectedReport ? (
-              <div className="w-full min-w-0 space-y-4 pb-8">
-                <div className="flex flex-wrap items-center justify-end gap-2">
+              <div className="w-full min-w-0 space-y-2 md:space-y-4 pb-8">
+                <div className="flex flex-wrap items-center justify-end gap-2 max-md:gap-1 max-md:[&>button]:flex-auto max-md:[&>button]:!px-1 max-md:[&>button]:!text-xs max-md:[&_svg]:hidden">
                   {!isMarketReviewHistoryReport ? (
                     <>
                       <Button

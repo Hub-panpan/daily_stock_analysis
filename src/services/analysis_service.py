@@ -16,6 +16,7 @@ import uuid
 from datetime import datetime
 from typing import Optional, Dict, Any, Callable, List
 
+from src.llm.backend_registry import CODEX_CLI_BACKEND_ID, LITELLM_BACKEND_ID
 from src.repositories.analysis_repo import AnalysisRepository
 from src.report_language import (
     get_sentiment_label,
@@ -62,6 +63,18 @@ def asset_type_from_canonical_code(code: Any) -> Optional[str]:
     if target.asset_type == ParseStatus.STOCK:
         return "stock"
     return None
+
+
+def _analysis_config(config, query_source: str):
+    if query_source == "home_single" and config.generation_backend == CODEX_CLI_BACKEND_ID:
+        # Keep skill prompts, but prevent implicit Agent activation on this request.
+        config = copy.copy(config)
+        config.agent_mode = False
+        config._agent_mode_explicit = True
+        config.generation_fallback_backend = LITELLM_BACKEND_ID
+        config.litellm_model = config.agent_litellm_model or config.litellm_model
+        config.litellm_fallback_models = []
+    return config
 
 
 class AnalysisService:
@@ -133,7 +146,7 @@ class AnalysisService:
                 )
             
             # 获取配置
-            config = get_config()
+            config = _analysis_config(get_config(), query_source)
             normalized_report_language = normalize_report_language(report_language, default="")
             if normalized_report_language:
                 config = copy.copy(config)

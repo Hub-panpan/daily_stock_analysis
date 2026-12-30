@@ -1589,6 +1589,7 @@ export const useStockPoolStore = create<StockPoolState>((set, get) => ({
     const requestId = ++analyzeRequestSeq;
     try {
       const analyzeResponse = await analysisApi.analyzeAsync({
+        homeSingle: true,
         stockCode: normalizedStockCode,
         reportType: 'detailed',
         stockName,

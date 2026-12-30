@@ -77,6 +77,7 @@ class AnalyzeRequest(BaseModel):
         pattern=SELECTION_SOURCE_PATTERN,
         json_schema_extra={"example": "autocomplete"},
     )
+    home_single: bool = Field(False, description="首页单证券异步分析或重新分析")
     notify: bool = Field(
         True,
         description="是否发送推送通知（Telegram/企业微信等）"

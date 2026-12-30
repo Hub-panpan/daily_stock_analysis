@@ -66,6 +66,7 @@ export const analysisApi = {
       report_type: data.reportType || 'detailed',
       force_refresh: data.forceRefresh || false,
       async_mode: true,
+      ...(data.homeSingle && { home_single: true }),
       analysis_phase: data.analysisPhase || 'auto',
       stock_name: data.stockName,
       original_query: data.originalQuery,

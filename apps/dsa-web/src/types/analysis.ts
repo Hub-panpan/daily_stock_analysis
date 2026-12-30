@@ -13,6 +13,7 @@ export type AnalysisPhase = 'auto' | 'premarket' | 'intraday' | 'postmarket';
 export type MarketReviewRegion = 'cn' | 'hk' | 'us' | 'jp' | 'kr' | 'tw' | 'au';
 
 export interface AnalysisRequest {
+  homeSingle?: boolean;
   stockCode?: string;
   stockCodes?: string[];
   reportType?: StockReportType;

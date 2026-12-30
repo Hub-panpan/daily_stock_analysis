@@ -261,13 +261,13 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
           <Card variant="gradient" padding="md" className="home-report-hero">
             <div className="mb-5 flex items-start justify-between gap-3">
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-3">
-                  <h2 className="text-[28px] font-bold leading-tight text-foreground">
+                <div className="flex items-center gap-3 max-md:flex-wrap max-md:gap-y-1">
+                  <h2 className="max-md:max-w-full max-md:truncate text-[22px] md:text-[28px] font-bold leading-tight text-foreground">
                     {meta.stockName || meta.stockCode}
                   </h2>
                   {/* 价格和涨跌幅 */}
                   {meta.currentPrice != null && (
-                    <div className="flex items-baseline gap-2">
+                    <div className="flex items-baseline gap-2 max-md:whitespace-nowrap">
                       <span className="num text-xl font-bold font-mono" style={getPriceChangeStyle(meta.changePct)}>
                         {meta.currentPrice.toFixed(2)}
                       </span>

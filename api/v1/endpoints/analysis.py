@@ -499,6 +499,8 @@ def _handle_async_analysis_batch(
         force_refresh=request.force_refresh,
         notify=notify,
     )
+    if is_single and getattr(request, "home_single", False) and request.stock_code and not request.stock_codes:
+        submit_kwargs["query_source"] = "home_single"
     if report_language:
         submit_kwargs["report_language"] = report_language
     if skills is not None:

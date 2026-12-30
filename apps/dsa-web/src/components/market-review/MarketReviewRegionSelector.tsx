@@ -96,7 +96,7 @@ export const MarketReviewRegionSelector: React.FC<MarketReviewRegionSelectorProp
   };
 
   return (
-    <div ref={containerRef} className="relative min-w-0 flex-1 basis-full sm:basis-auto">
+    <div ref={containerRef} className="relative min-w-0 flex-1 basis-20 sm:basis-auto">
       <button
         ref={triggerRef}
         type="button"
@@ -107,12 +107,12 @@ export const MarketReviewRegionSelector: React.FC<MarketReviewRegionSelectorProp
         aria-label={t('home.marketRegionSelector')}
         onClick={() => setOpen((current) => !current)}
         className={cn(
-          'flex h-10 w-full min-w-0 items-center gap-2 rounded-xl border border-subtle bg-surface/60 px-3 text-left text-xs text-secondary-text transition-colors',
+          'flex h-10 w-full min-w-0 items-center gap-1 md:gap-2 rounded-xl border border-subtle bg-surface/60 px-1.5 md:px-3 text-left text-xs text-secondary-text transition-colors',
           'hover:border-subtle-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:outline-none sm:w-auto sm:max-w-64',
           'disabled:cursor-not-allowed disabled:opacity-50',
         )}
       >
-        <Globe2 className="h-4 w-4 flex-shrink-0 text-primary" aria-hidden="true" />
+        <Globe2 className="hidden min-[380px]:block h-4 w-4 flex-shrink-0 text-primary" aria-hidden="true" />
         <span className="min-w-0 flex-1 truncate">{triggerLabel}</span>
         <ChevronDown
           className={cn('h-3.5 w-3.5 flex-shrink-0 transition-transform', menuOpen && 'rotate-180')}
@@ -131,7 +131,7 @@ export const MarketReviewRegionSelector: React.FC<MarketReviewRegionSelectorProp
               close(true);
             }
           }}
-          className="absolute right-0 z-50 mt-2 w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-subtle bg-surface/95 p-2 shadow-2xl shadow-black/25 backdrop-blur-xl"
+          className="absolute left-0 md:left-auto md:right-0 z-50 mt-2 w-[min(22rem,calc(100vw-3rem))] overflow-hidden rounded-2xl border border-subtle bg-surface/95 p-2 shadow-2xl shadow-black/25 backdrop-blur-xl"
         >
           <div className="border-b border-subtle px-2.5 py-2">
             <p className="text-sm font-semibold text-foreground">{t('home.marketRegionTitle')}</p>

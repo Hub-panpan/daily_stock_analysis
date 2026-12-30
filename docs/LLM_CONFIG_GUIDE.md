@@ -222,6 +222,8 @@ VISION_PROVIDER_PRIORITY=gemini,anthropic,openai
 
 ## 5. 本地 CLI 生成后端（实验性 / Opt-in）
 
+当主渠道为 `codex_cli` 时，首页单证券分析和重新分析（异步请求 `home_single=true`，仅传 `stock_code`）保留策略提示词，跳过 Agent 工具调用。即使全局回退为空，CLI 出现允许回退的错误时也会使用 LiteLLM 的 `AGENT_LITELLM_MODEL`，未设置则使用主模型。批量分析和对话不受影响。
+
 普通分析与大盘复盘默认使用内置原生 HTTPX 传输（`GENERATION_BACKEND=litellm`）。如需显式启用本机 CLI 后端，可选择 `codex_cli`、`claude_code_cli` 或 `opencode_cli`（`OPENCODE_CLI_MODEL` 为可选覆盖）：
 
 ```env

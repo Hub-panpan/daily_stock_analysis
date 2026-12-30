@@ -699,6 +699,7 @@ describe('stockPoolStore', () => {
     const state = useStockPoolStore.getState();
     expect(state.inputError).toBeUndefined();
     expect(analysisApi.analyzeAsync).toHaveBeenCalledWith(expect.objectContaining({
+      homeSingle: true,
       stockCode: 'A2M.AX',
     }));
   });
