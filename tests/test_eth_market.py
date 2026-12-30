@@ -56,7 +56,9 @@ def test_four_hour_chart_matches_alerts(monkeypatch):
         hits = eth_monitor.confirmations(bars[:i+1])
         expected = [name for key, name in (("kdj", "4H KDJ转头"), ("brick", "4H 砖形图转红")) if hits[key]]
         assert markers.get(result["bars"][i]["date"], []) == expected
-    assert [r["name"] for r in result["rules"] if r["status"] == "matched"] == expected
+    assert [r["name"] for r in result["rules"][:2] if r["status"] == "matched"] == expected
+    assert len(result["rules"]) == 6
+    assert (result["rules"][2]["status"] == "matched") == (len(expected) == 2)
 
 
 @pytest.mark.parametrize("j,prior,current,expected", [
@@ -73,3 +75,16 @@ def test_short_double_requires_simultaneous_turn(j, prior, current, expected):
 
     lines = [dict(brick_direction=x) for x in (1, prior, current)]
     assert short_confirmation_at(j, lines, 2) is expected
+
+
+@pytest.mark.parametrize("j,prior,current,matched", [
+    ([25, 12, 24], -1, 1, [0, 1, 2]),
+    ([70, 89, 78], 1, -1, [3, 4, 5]),
+    ([25, 12, 24], 1, 1, [0]),
+    ([35, 42, 39], 1, -1, [4]),
+])
+def test_four_hour_diagnosis(j, prior, current, matched):
+    from src.services import eth_market
+    lines = [dict(brick_direction=x) for x in (0, prior, current)]
+    rules = eth_market._four_hour_rules(j, lines)
+    assert [i for i, rule in enumerate(rules) if rule["status"] == "matched"] == matched

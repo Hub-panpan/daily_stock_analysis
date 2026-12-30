@@ -6,7 +6,10 @@
 import copy
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
+
+from src.llm.backend_registry import CODEX_CLI_BACKEND_ID
 
 from src.agent.provider_trace import resolved_model_provider_identity
 from src.config import (
@@ -226,10 +229,14 @@ def rank_candidates_with_metadata(
     max_prompt_chars: int | None = _DEFAULT_RANKING_PROMPT_MAX_CHARS,
     degradation: list[str] | None = None,
     max_tokens: int | None = 2048,
+    codex_ranker: Callable[[str, str], str] | None = None,
 ) -> LLMRankingResult:
     """Use LLM to re-rank candidates and return global research metadata."""
     if not candidates:
         return LLMRankingResult(picks=candidates)
+
+    if codex_ranker is not None:
+        max_retries = 0
 
     # Reserve the coverage-retry suffix before fitting serialized source data;
     # slicing an already-built prompt could break its untrusted JSON boundary.
@@ -244,7 +251,7 @@ def rank_candidates_with_metadata(
         degradation=degradation,
     )
 
-    model_chain = _dedupe([llm_model, *(fallback_models or [])])
+    model_chain = [CODEX_CLI_BACKEND_ID] if codex_ranker is not None else _dedupe([llm_model, *(fallback_models or [])])
     attempted_models: list[str] = []
     all_errors: list[str] = []
     last_coverage = 0.0
@@ -252,36 +259,40 @@ def rank_candidates_with_metadata(
 
     for candidate_model in model_chain:
         attempted_models.append(candidate_model)
-        cand_api_key, cand_base_url, _cand_key_prov, _cand_key_orig = _resolve_candidate_credentials(
-            candidate_model,
-            primary_model=llm_model,
-            primary_api_key=llm_api_key,
-            primary_base_url=llm_base_url,
-        )
+        if codex_ranker is None:
+            cand_api_key, cand_base_url, _cand_key_prov, _cand_key_orig = _resolve_candidate_credentials(
+                candidate_model,
+                primary_model=llm_model,
+                primary_api_key=llm_api_key,
+                primary_base_url=llm_base_url,
+            )
         model_errors: list[str] = []
         for attempt in range(max_retries + 1):
             attempt_prompt = prompt
             if attempt:
                 attempt_prompt += _RANKING_RETRY_INSTRUCTIONS
             try:
-                # Keep transport/provider retries scoped to one model here. A
-                # syntactically successful but unusable response must also
-                # advance to the configured fallback model chain.
-                response = _call_llm(
-                    attempt_prompt,
-                    cand_api_key,
-                    candidate_model,
-                    cand_base_url,
-                    fallback_models=[],
-                    temperature=temperature,
-                    json_mode=json_mode,
-                    silent=silent,
-                    channels=channels or [],
-                    config_path=config_path,
-                    timeout_sec=timeout_sec,
-                    max_tokens=max_tokens,
-                    _primary_model=llm_model,
-                )
+                if codex_ranker is not None:
+                    response = codex_ranker(attempt_prompt, _RANKING_SYSTEM_INSTRUCTIONS)
+                else:
+                    # Keep transport/provider retries scoped to one model here. A
+                    # syntactically successful but unusable response must also
+                    # advance to the configured fallback model chain.
+                    response = _call_llm(
+                        attempt_prompt,
+                        cand_api_key,
+                        candidate_model,
+                        cand_base_url,
+                        fallback_models=[],
+                        temperature=temperature,
+                        json_mode=json_mode,
+                        silent=silent,
+                        channels=channels or [],
+                        config_path=config_path,
+                        timeout_sec=timeout_sec,
+                        max_tokens=max_tokens,
+                        _primary_model=llm_model,
+                    )
             except Exception as exc:
                 if isinstance(exc, NativeConfigError):
                     failure_reason = getattr(exc, "error_code", None) or "config_error"
@@ -322,7 +333,7 @@ def rank_candidates_with_metadata(
 
         all_errors.extend(f"{candidate_model}:{error}" for error in _dedupe(model_errors))
         logger.warning(
-            "LLM ranking model=%s returned no usable ranking; trying next fallback; errors=%s",
+            "LLM ranking model=%s returned no usable ranking; errors=%s",
             candidate_model,
             model_errors,
         )

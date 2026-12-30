@@ -663,3 +663,37 @@ def test_rank_candidates_with_metadata_reports_all_invalid_models() -> None:
     assert result.failure_reason == "invalid_response"
     assert result.attempted_models == ["deepseek/deepseek-chat", "openai/gpt-4o"]
     assert len(result.errors) == 2
+
+
+@pytest.mark.parametrize("timeout", [False, True])
+def test_codex_screening_uses_scoped_timeout_and_never_calls_native(timeout):
+    from src.config import Config
+    from src.services.screening_service import _call_screening_screen
+
+    config = Config(generation_backend="codex_cli", generation_backend_timeout_seconds=300)
+    candidate = Pick(rank=1, code="000001", name="Stock", screen_score=90, final_score=90)
+    with patch("src.services.screening_service.run_screening_pipeline") as pipeline:
+        _call_screening_screen("test", "cn", 1, config)
+        scoped = pipeline.call_args.kwargs["config"]
+    assert scoped.has_llm_config()
+    with patch("src.llm.backend_factory.create_generation_backend") as factory, \
+            patch("src.services.screening.ranker._call_llm") as native:
+        generate = factory.return_value.generate
+        if timeout:
+            generate.side_effect = TimeoutError("timeout")
+        else:
+            generate.return_value.text = _ranking_response(candidate.code)
+        result = rank_candidates_with_metadata(
+            [candidate], "", "", "other", fallback_models=["backup"], codex_ranker=scoped.codex_ranker,
+        )
+        native.assert_not_called()
+        generate.assert_called_once()
+        assert factory.call_args.kwargs["config"].generation_backend_timeout_seconds == 180
+        assert config.generation_backend_timeout_seconds == 300
+        assert result.attempted_models == ["codex_cli"]
+        assert result.ranked is not timeout
+        if timeout:
+            assert result.failure_reason == "timeout"
+            assert result.picks == [candidate]
+        else:
+            assert result.model_used == "codex_cli"

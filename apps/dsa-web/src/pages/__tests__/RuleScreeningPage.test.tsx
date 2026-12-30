@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { analysisApi } from '../../api/analysis';
 import RuleScreeningPage from '../RuleScreeningPage';
 
 const { apiGet, apiPost, apiDelete } = vi.hoisted(() => ({
@@ -8,6 +9,9 @@ const { apiGet, apiPost, apiDelete } = vi.hoisted(() => ({
   apiPost: vi.fn(),
   apiDelete: vi.fn(),
 }));
+
+vi.mock('../../api/analysis', () => ({ analysisApi: { analyzeAsync: vi.fn() }, DuplicateTaskError: class extends Error {} }));
+vi.mock('../../stores/stockPoolStore', () => ({ useStockPoolStore: { getState: () => ({ notify: true }) } }));
 
 vi.mock('../../api', () => ({
   default: {
@@ -47,6 +51,11 @@ function resultFor(runId: string) {
   };
 }
 
+function NavigationState() {
+  const location = useLocation();
+  return <output data-testid="navigation">{JSON.stringify([location.pathname, location.state])}</output>;
+}
+
 describe('RuleScreeningPage', () => {
   beforeEach(() => {
     apiGet.mockReset();
@@ -69,7 +78,7 @@ describe('RuleScreeningPage', () => {
   });
 
   async function openHistorySection() {
-    render(<MemoryRouter><RuleScreeningPage /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={["/screening"]}><NavigationState /><RuleScreeningPage /></MemoryRouter>);
     fireEvent.click(await screen.findByText('战法筛选历史'));
     await screen.findByRole('checkbox', { name: '全选历史' });
   }
@@ -125,12 +134,26 @@ describe('RuleScreeningPage', () => {
     apiPost.mockResolvedValueOnce({ data: { stock_codes: [] } });
     await openHistorySection();
     fireEvent.click(screen.getByRole('button', { name: /2026-11-28 21:24/ }));
-    fireEvent.click(await screen.findByRole('button', { name: '加入自选' }));
+    const star = await screen.findByRole('button', { name: '加入自选' });
+    expect(star.querySelector('svg')).toHaveAttribute('fill', 'none');
+    fireEvent.click(star);
 
     expect(apiPost).toHaveBeenCalledExactlyOnceWith('/api/v1/stocks/watchlist/add', { stock_code: '600519' });
-    fireEvent.click(await screen.findByRole('button', { name: '移出自选' }));
+    const saved = await screen.findByRole('button', { name: '移出自选' });
+    expect(saved.querySelector('svg')).toHaveAttribute('fill', 'currentColor');
+    fireEvent.click(saved);
     expect(apiPost).toHaveBeenLastCalledWith('/api/v1/stocks/watchlist/remove', { stock_code: '600519' });
     expect(await screen.findByRole('button', { name: '加入自选' })).toBeEnabled();
+  });
+
+  it('queues analysis without leaving the screening result', async () => {
+    vi.mocked(analysisApi.analyzeAsync).mockResolvedValue({ taskId: 'task', status: 'pending', message: 'queued' });
+    await openHistorySection();
+    fireEvent.click(screen.getByRole('button', { name: /2026-11-28 21:24/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '自动分析' }));
+    await screen.findByText(/已提交分析/);
+    expect(analysisApi.analyzeAsync).toHaveBeenCalledWith(expect.objectContaining({ stockCode: '600519', homeSingle: true }));
+    expect(JSON.parse(screen.getByTestId('navigation').textContent!)).toEqual(['/screening', null]);
   });
 
   it('selects runs and deletes them with confirmation, then refreshes the list', async () => {

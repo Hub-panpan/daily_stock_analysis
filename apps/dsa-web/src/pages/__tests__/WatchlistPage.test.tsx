@@ -3,14 +3,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import WatchlistPage from '../WatchlistPage';
 import api from '../../api';
+import { analysisApi } from '../../api/analysis';
+import { systemConfigApi } from '../../api/systemConfig';
 import { indexBoardApi } from '../../api/indexBoard';
 import { useStockIndex } from '../../hooks/useStockIndex';
 
 const { chartProps } = vi.hoisted(() => ({ chartProps: vi.fn() }));
 vi.mock('../../components/index-board/IndexChart', () => ({ default: (props: unknown) => { chartProps(props); return <div data-testid="chart" />; } }));
-vi.mock('../../api', () => ({ default: { get: vi.fn() } }));
+vi.mock('../../api', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
 vi.mock('../../api/indexBoard', () => ({ indexBoardApi: { history: vi.fn(), refresh: vi.fn(), signals: vi.fn().mockResolvedValue([]), scanImports: vi.fn().mockResolvedValue([]), applyImport: vi.fn() } }));
-vi.mock('../../api/systemConfig', () => ({ systemConfigApi: {} }));
+vi.mock('../../api/systemConfig', () => ({ systemConfigApi: { addToWatchlist: vi.fn() } }));
+vi.mock('../../api/analysis', () => ({ analysisApi: { analyzeAsync: vi.fn() }, DuplicateTaskError: class extends Error {} }));
+vi.mock('../../stores/stockPoolStore', () => ({ useStockPoolStore: { getState: () => ({ notify: true }) } }));
 vi.mock('../../hooks/useStockIndex', () => ({ useStockIndex: vi.fn(() => ({ index: [] })) }));
 
 const observation = {
@@ -52,6 +56,30 @@ describe('watchlist amv overlay', () => {
     vi.mocked(useStockIndex).mockReturnValue({ index: [] } as never);
   });
 
+  it('analyzes in place and keeps the selected stock available to re-add', async () => {
+    let saved = true;
+    vi.mocked(api.get).mockImplementation(async (url: string) => ({
+      data: url.includes('/stocks/diagnosis/') ? detail : saved ? [observation] : [],
+    }));
+    vi.mocked(api.post).mockImplementation(async (url: string) => {
+      if (url.endsWith('/remove')) saved = false;
+      return { data: {} };
+    });
+    vi.mocked(systemConfigApi.addToWatchlist).mockImplementation(async () => {
+      saved = true;
+      return [observation.code];
+    });
+    vi.mocked(analysisApi.analyzeAsync).mockResolvedValue({ taskId: 'task', status: 'pending', message: 'queued' });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: '自动分析' }));
+    await screen.findByText(/已提交分析/);
+    expect(analysisApi.analyzeAsync).toHaveBeenCalledWith(expect.objectContaining({ stockCode: observation.code }));
+    fireEvent.click(screen.getByRole('button', { name: '移出自选' }));
+    fireEvent.click(await screen.findByRole('button', { name: '加入自选' }));
+    expect(await screen.findByRole('button', { name: '移出自选' })).toBeEnabled();
+    expect(systemConfigApi.addToWatchlist).toHaveBeenCalledWith(observation.code);
+  });
+
   it('averages valid daily moves and since-added returns separately', async () => {
     vi.mocked(api.get).mockResolvedValueOnce({ data: [
       observation,
@@ -80,7 +108,12 @@ describe('watchlist amv overlay', () => {
     renderPage();
     await screen.findByTestId('chart');
     await waitFor(() => expect(nextCalls()).toHaveLength(1));
+    const list = screen.getByRole('list');
+    vi.spyOn(list, 'getBoundingClientRect').mockReturnValue({ width: 220, top: 250 } as DOMRect);
+    Object.defineProperty(list, 'clientHeight', { value: 140 });
+    vi.spyOn(list.children[1], 'getBoundingClientRect').mockReturnValue({ top: 330, bottom: 410 } as DOMRect);
     fireEvent.click(screen.getAllByRole('button', { name: '下一只' })[0]);
+    expect(list.scrollTop).toBe(20);
     expect(screen.getByText('正在读取本地 K 线…')).toBeInTheDocument();
     resolveNext({ data: { ...detail, ...next } });
     await screen.findByTestId('chart');

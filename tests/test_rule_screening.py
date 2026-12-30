@@ -184,3 +184,13 @@ def test_partial_quote_archive_recovers_from_larger_same_day_snapshot(tmp_path, 
     publish({"000001": 12, "000002": 11})
     recovered = rules.market_snapshot(db, path, day, closes=closes)
     assert rules.quote_coverage(recovered, closes) == 2
+
+
+def test_single_needle_cannot_be_submitted():
+    import pytest
+    from pydantic import ValidationError
+    from api.v1.endpoints.screening import RuleScreenRequest
+
+    assert 'single_needle' not in RULE_NAMES
+    with pytest.raises(ValidationError):
+        RuleScreenRequest(as_of=date(2026, 12, 30), rules=['single_needle'])

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 
 const ruleLabels = {
@@ -24,6 +24,7 @@ const ruleTone = {
 export type DiagnosisRule = {
   name: string;
   period: string;
+  side?: 'long' | 'short';
   status: keyof typeof ruleLabels;
   factors: {
     name: string;
@@ -44,6 +45,7 @@ const format = (value: number) => value.toLocaleString('zh-CN', { maximumFractio
 export default function StrategyPanel({ rules, date, error, embedded = false }: { rules?: DiagnosisRule[]; date?: string | null; error: string; embedded?: boolean }) {
   const [filter, setFilter] = useState<'all' | DiagnosisRule['status']>('all');
   const visible = rules?.filter(rule => filter === 'all' || rule.status === filter).sort((left, right) => {
+    if (left.side && right.side) return 0;
     const rank = { matched: 0, unmatched: 1, insufficient: 2, unverified: 3 };
     return rank[left.status] - rank[right.status];
   });
@@ -62,22 +64,28 @@ export default function StrategyPanel({ rules, date, error, embedded = false }: 
         </select>
       </label>
       <div className="mt-2 space-y-1">
-        {visible?.map(rule => {
+        {visible?.map((rule, index) => {
           const enabled = rule.factors.filter(factor => factor.status !== 'disabled');
           const passed = enabled.filter(factor => factor.status === 'passed').length;
           const failed = enabled.filter(factor => factor.status === 'failed').length;
           const pending = enabled.length - passed - failed;
           const countDescription = `通过 ${passed} 项 · 未通过 ${failed} 项 · 待确认 ${pending} 项`;
-          return <details key={rule.name} className={`group/strategy rounded-md border ${ruleTone[rule.status]}`}>
+          return <Fragment key={rule.name}>
+            {rule.side && rule.side !== visible[index - 1]?.side && (
+              <h3 className={`pt-2 pb-1 text-xs font-semibold ${rule.side === 'long' ? 'text-amber-500' : 'text-emerald-500'}`}>
+                {rule.side === 'long' ? '↑ 多头信号' : '↓ 空头信号'}
+              </h3>
+            )}
+            <details className={`group/strategy rounded-md border ${ruleTone[rule.status]}`}>
             <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md px-2 py-2 focus-visible:outline focus-visible:outline-cyan [&::-webkit-details-marker]:hidden">
               <ChevronRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-secondary-text group-open/strategy:rotate-90" />
-              <span className="min-w-0 flex-1 font-medium">{rule.name}</span>
+              <span className="min-w-0 flex-1 font-medium"> {rule.side ? rule.name.replace(/^4H /, '').replace('KDJ转头', 'KDJ 低位向上拐头').replace('KDJ高位转头', 'KDJ 高位向下拐头') : rule.name}</span>
               <span className={`${pill} ${statusColors[rule.status === 'matched' ? 'positive' : rule.status === 'unmatched' ? 'negative' : 'neutral']}`}>
                 {ruleLabels[rule.status]}
               </span>
               <span aria-label={countDescription}
                 className="min-w-9 shrink-0 text-right text-xs font-semibold tabular-nums text-secondary-text">
-                {passed}/{failed}
+                {passed}/{rule.side ? enabled.length : failed}
               </span>
             </summary>
             <ul className="space-y-2 border-t border-border p-2 text-xs">
@@ -99,7 +107,7 @@ export default function StrategyPanel({ rules, date, error, embedded = false }: 
                 {factor.reason && <p className="mt-0.5 text-secondary-text">{factor.reason}</p>}
               </li>)}
             </ul>
-          </details>;
+          </details></Fragment>;
         })}
         {!visible?.length && <p className="text-xs text-secondary-text">无符合筛选的战法。</p>}
       </div>

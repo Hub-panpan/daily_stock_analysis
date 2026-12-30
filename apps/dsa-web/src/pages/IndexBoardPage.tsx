@@ -1,3 +1,4 @@
+import ImportLatest from '../components/index-board/ImportLatest';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Maximize2, RefreshCw } from 'lucide-react';
 import type { ChartSignal } from '../components/index-board/IndexChart';
@@ -123,12 +124,13 @@ export default function IndexBoardPage() {
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 sm:justify-end">
               {latestIndicator?.yellow != null && <span>{latestIndicator.white > latestIndicator.yellow ? '白线在黄线上' : latestIndicator.white < latestIndicator.yellow ? '白线在黄线下' : '白黄线相等'} <span className="text-xs text-secondary-text">（{period === 'daily' ? '日' : period === 'weekly' ? '周' : '月'}线）</span></span>}
               <details>
-                <summary className="cursor-pointer font-medium text-foreground">规则</summary>
+                <summary className="cursor-pointer rounded-md border border-border px-2 py-1 font-medium text-foreground hover:bg-muted">规则</summary>
                 <div className="absolute right-0 top-full z-20 mt-1 w-64 max-w-[calc(100vw-3rem)] rounded-lg border border-border bg-card p-3 text-left leading-relaxed shadow-soft-card max-sm:left-0 max-sm:right-auto">
                   {currentRegime && <p className="mb-1">自 {currentRegime.start} · 日线状态截至 {currentRegime.as_of}</p>}
                   <p>{currentRegime ? `多头：单日 ≥ ${(currentRegime.thresholds.long_daily * 100).toFixed(1)}% 或连续两日涨跌幅相加 ≥ ${(currentRegime.thresholds.long_2d * 100).toFixed(1)}%；空头：单日 ≤ ${(currentRegime.thresholds.short_daily * 100).toFixed(1)}%；未触发时延续状态。` : '导入带区间和阈值的 dashboard 文件后显示历史多空背景。'}{period !== 'daily' && '背景取周期末日线状态，周期内可能发生切换。'}</p>
                 </div>
               </details>
+              <ImportLatest current={data?.coverage_end} disabled={loading || !!error} onImported={() => setRevision(value => value + 1)} />
             </div>
           </>}
         </div>
@@ -155,7 +157,7 @@ export default function IndexBoardPage() {
       <footer className="flex flex-wrap justify-between gap-2 border-t border-border px-4 py-3 text-xs text-secondary-text"><span>{data?.notice ?? '历史数据仅供研究参考'} · 红涨绿跌{!isAmv && data?.auto_update_enabled ? ' · 应用运行期间自动检查已完成交易日' : ''}</span><span>{data?.coverage_start ? `本地覆盖 ${data.coverage_start} — ${data.coverage_end}` : ''} {data?.data.length ? ` / ${data.data.length} 根` : ''}</span></footer>
       <p className="px-4 pb-3 text-xs text-secondary-text">图表支持拖动、缩放和十字线。周／月K的最后一根可能尚未完成；指标按所选周期计算。图表由 <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer" className="underline">TradingView Lightweight Charts™</a> 提供。Copyright (с) 2025 TradingView, Inc. Apache-2.0.</p>
     </section>
-    {isAmv && <MarketSeriesRecords period={period} revision={revision} onImported={() => setRevision(value => value + 1)} onFocus={signal => {
+    {isAmv && <MarketSeriesRecords period={period} revision={revision} onFocus={signal => {
       setWindow('all'); setFocusSignal({ date: signal.date, label: signal.label });
       chartPanel.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }} />}

@@ -558,8 +558,10 @@ def _screen_with_config(
             timeout_sec=config.llm_timeout_sec,
             max_tokens=config.llm_max_tokens,
             degradation=llm_prompt_degradation,
+            codex_ranker=config.codex_ranker,
         )
-        degradation.extend(llm_prompt_degradation)
+        degradation.extend(note for note in llm_prompt_degradation
+                           if not note.startswith("LLM ranking schema compacted:"))
         picks = llm_result.picks
         llm_market_view = llm_result.market_view
         llm_selection_logic = llm_result.selection_logic

@@ -7,7 +7,7 @@ import contextlib
 import contextvars
 import os
 import threading
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -352,8 +352,12 @@ class Config:
     # Resolved run-scoped env mapping (excluded from repr/equality to avoid leaking secrets).
     runtime_env: dict[str, str] | None = field(default=None, repr=False, compare=False)
 
+    codex_ranker: Callable[[str, str], str] | None = field(default=None, repr=False, compare=False)
+
     def has_llm_config(self) -> bool:
         """Return whether any supported LLM configuration is present (including direct-env native providers)."""
+        if self.codex_ranker is not None:
+            return True
         if any([
             bool(self.llm_api_key),
             bool(self.llm_base_url and self.llm_model.startswith("ollama/")),

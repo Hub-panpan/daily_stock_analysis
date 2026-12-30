@@ -1,8 +1,9 @@
+import StockActions from '../components/stock-diagnosis/StockActions';
 import StockQuoteSummary from '../components/stock-diagnosis/StockQuoteSummary';
 import { Bell, ChevronDown, ChevronLeft, ChevronRight, ListFilter } from 'lucide-react';
 import { Drawer } from '../components/common/Drawer';
 import { formatClosePrice } from '../utils/formatClosePrice';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { normalizeStockCode } from '../utils/stockCode';
 import { useStockIndex } from '../hooks/useStockIndex';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -64,6 +65,7 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
   const [params, setParams] = useSearchParams();
   const requestedCode = params.get('code')?.trim() ?? '';
   const asOf = diagnosis ? params.get('as_of') ?? '' : '';
+  const [loadedRevision, setLoadedRevision] = useState(-1);
   const [rows, setRows] = useState<Observation[]>([]);
   const [watchlistCode, setWatchlistCode] = useState('');
   const [mobileListOpen, setMobileListOpen] = useState(false);
@@ -105,6 +107,7 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
     api.get<Observation[]>(endpoint, { signal: controller.signal }).then(({ data }) => {
       if (controller.signal.aborted) return;
       setRows(data);
+      setLoadedRevision(revision);
       setGroup(current => current && data.some(row => row.group === current) ? current : '');
       setWatchlistCode(current => data.some(row => row.code === current) ? current : data[0]?.code ?? '');
       setSelected(current => current.filter(value => data.some(row => row.code === value)));
@@ -174,6 +177,18 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
   const visible = rows.filter(row => (!group || row.group === group) && `${row.code} ${nameOf(row.code)}`.toLowerCase().includes(query.toLowerCase()));
   if (sort !== 'default') visible.sort((a, b) => (b[sort as 'change' | 'performance'] ?? -Infinity) - (a[sort as 'change' | 'performance'] ?? -Infinity));
   const index = visible.findIndex(row => row.code === code);
+  const saved = rows.some(row => row.code === code);
+  function toggleWatchlist() {
+    setCode(code);
+    void act(async () => {
+      if (saved) {
+        await api.post(`${endpoint}/remove`, { codes: [code] });
+      } else {
+        await systemConfigApi.addToWatchlist(code);
+        await refreshOne(code);
+      }
+    }, saved ? '已移出自选。' : '已加入自选。');
+  }
   const currentDetail = detail?.code === code && detail.period === period
     && detail.asOf === asOf && detail.revision === revision ? detail : null;
   const current = currentDetail?.data;
@@ -257,7 +272,26 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
   const refreshOne = (symbol: string) => api.post(`${endpoint}/${encodeURIComponent(symbol)}/refresh`, null, { timeout: 240000 });
 
   const summary = current ?? rows.find(row => row.code === code);
-  const watchlistContent = <>
+  const desktopList = useRef<HTMLUListElement>(null);
+  useLayoutEffect(() => {
+    const list = desktopList.current;
+    if (!list) return;
+    const reveal = () => {
+      const bounds = list.getBoundingClientRect();
+      if (!bounds.width) return;
+      list.style.maxHeight = `${Math.max(96, window.innerHeight - bounds.top - 24)}px`;
+      const item = list.children[index]?.getBoundingClientRect();
+      if (!item) return;
+      const bottom = bounds.top + list.clientHeight;
+      if (item.bottom > bottom) list.scrollTop += Math.ceil(item.bottom - bottom);
+      else if (item.top < bounds.top) list.scrollTop -= Math.ceil(bounds.top - item.top);
+    };
+    reveal();
+    window.addEventListener('resize', reveal);
+    return () => window.removeEventListener('resize', reveal);
+  }, [code, index, message, firstSelected, asOf, rows, group, query, sort]);
+
+  const watchlistContent = (desktop: boolean) => <>
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
           <h2 className="whitespace-nowrap font-semibold">自选池 · {rows.length}</h2>
           <div role="group" aria-label="最新有效行情" className="flex w-full items-center justify-between gap-0.5 whitespace-nowrap text-xs tabular-nums">
@@ -301,7 +335,7 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
       }, '行情已更新，触达提醒已检查。')}>{busy ? '处理中…' : '更新观察池'}</button>
         </div>
         {firstSelected && <button type="button" className="text-sm text-cyan underline" onClick={() => setCode(firstSelected)}>查看选中股</button>}
-        <ul className="max-h-[calc(100dvh-20rem)] lg:max-h-[calc(100dvh-18rem)] space-y-1 overflow-auto">{visible.map(row => <li key={row.code} className={`flex items-start gap-2 rounded-md border px-2 py-1.5 ${code === row.code ? 'selection-surface' : 'border-transparent'}`}>
+        <ul ref={desktop ? desktopList : undefined} className="max-h-[calc(100dvh-20rem)] lg:max-h-[calc(100dvh-18rem)] space-y-1 overflow-auto">{visible.map(row => <li key={row.code} className={`flex items-start gap-2 rounded-md border px-2 py-1.5 ${code === row.code ? 'selection-surface' : 'border-transparent'}`}>
           <input type="checkbox" aria-label={`选中 ${row.code}`} className="mt-1" checked={selected.includes(row.code)} onChange={e => setSelected(e.target.checked ? [...selected, row.code] : selected.filter(value => value !== row.code))} />
           <button className="min-w-0 flex-1 text-left" disabled={busy} onClick={() => setCode(row.code)} aria-pressed={code === row.code}>
             <span className="font-semibold">{nameOf(row.code)}</span> <span className="text-xs">{row.code}</span> {row.alerts.length > 0 && <span className="text-xs text-danger">触达</span>}
@@ -337,11 +371,11 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
       </button>
     </div>}
     <Drawer isOpen={mobileListOpen} onClose={() => setMobileListOpen(false)} title="选择自选证券" width="max-w-md" zIndex={80}>
-      <div className="space-y-3">{watchlistContent}</div>
+      <div className="space-y-3">{watchlistContent(false)}</div>
     </Drawer>
     <div className="grid min-w-0 gap-2 xl:grid-cols-[232px_minmax(0,1fr)_minmax(280px,22%)]">
       <aside className="hidden min-w-0 space-y-3 rounded-xl border border-border bg-card p-3 lg:block">
-        {watchlistContent}
+        {watchlistContent(true)}
       </aside>
       <section className={`${fullscreen ? 'fixed inset-0 z-50 overflow-auto' : 'min-w-0'} rounded-xl border border-border bg-card`}>
         <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border px-3 py-1 text-sm">
@@ -435,13 +469,14 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
       <aside className="min-w-0 overflow-hidden rounded-xl border border-border bg-card">
         {code && <div className="flex flex-wrap items-center gap-2 border-b border-border p-3 text-sm">
           <StockQuoteSummary name={nameOf(code)} candidate={current ?? { code }} date={current?.date ?? '暂无行情'} />
-          <div className="flex w-full items-center gap-1 whitespace-nowrap text-xs">
+          <div className="flex w-full flex-wrap items-center gap-1 whitespace-nowrap text-xs">
             <div className="hidden items-center gap-1 xl:flex">
             <button className="rounded-lg border border-border p-1 disabled:opacity-40" disabled={busy || index < 1} onClick={() => setCode(visible[index - 1].code)} aria-label="上一只"><ChevronLeft size={16} /></button>
             {index >= 0 && <span className="tabular-nums text-secondary-text">{index + 1} / {visible.length}</span>}
             <button className="rounded-lg border border-border p-1 disabled:opacity-40" disabled={busy || index < 0 || index >= visible.length - 1} onClick={() => setCode(visible[index + 1].code)} aria-label="下一只"><ChevronRight size={16} /></button>
             </div>
-            <Link className="ml-auto rounded-lg border border-border px-2 py-1 text-cyan hover:bg-hover" to="/" state={{ stockCode: code, stockName: nameOf(code) }}>去首页分析</Link>
+            <StockActions code={code} stockName={nameOf(code)} saved={saved}
+              busy={busy || loadedRevision !== revision} onToggle={toggleWatchlist} />
           </div>
         </div>}
         <div role="tablist" aria-label="个股侧栏" className="flex border-b border-border px-3">

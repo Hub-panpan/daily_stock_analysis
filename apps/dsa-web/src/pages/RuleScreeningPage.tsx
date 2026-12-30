@@ -1,3 +1,4 @@
+import StockActions from '../components/stock-diagnosis/StockActions';
 import StockQuoteSummary from '../components/stock-diagnosis/StockQuoteSummary';
 import { money, percent, priceChange, priceColor } from '../utils/quoteFormat';
 import { formatClosePrice } from '../utils/formatClosePrice';
@@ -5,6 +6,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import api from '../api';
+import { getParsedApiError } from '../api/error';
 import { systemConfigApi } from '../api/systemConfig';
 import RuleCandidatePreview from '../components/screening/RuleCandidatePreview';
 import { ConfirmDialog } from '../components/common';
@@ -188,17 +190,24 @@ export default function RuleScreeningPage() {
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
+    const enabledRules = rules.filter(rule => options?.rules[rule]);
+    if (!enabledRules.length) {
+      setError('请至少选择一个可用战法。');
+      return;
+    }
+    setRules(enabledRules);
     setError('');
     setResult(undefined);
     setTask(undefined);
     setSubmitting(true);
     sessionStorage.removeItem(resultKey);
     try {
-      const { data } = await api.post<{ task_id: string }>(`${endpoint}/tasks`, { as_of: date, scope, match, rules, ...(scope === 'local' ? { min_cap_yi: Number(capFloor) } : {}) });
+      const { data } = await api.post<{ task_id: string }>(`${endpoint}/tasks`, { as_of: date, scope, match, rules: enabledRules, ...(scope === 'local' ? { min_cap_yi: Number(capFloor) } : {}) });
       sessionStorage.setItem(sessionKey, data.task_id);
       setRunning(data.task_id);
-    } catch {
-      setError('提交失败，请确认日期为已完成的交易日。');
+    } catch (error) {
+      const detail = getParsedApiError(error).message;
+      setError(detail ? `提交失败：${detail}` : '提交失败，请稍后重试。');
     } finally {
       setSubmitting(false);
     }
@@ -247,7 +256,7 @@ export default function RuleScreeningPage() {
   async function saveToWatchlistGroup() {
     if (!result || !effectiveSaveCount || invalidRange || invalidTurnoverRange) return;
     const selectedCodes = filtered.slice(0, effectiveSaveCount).map(row => row.code);
-    const fallback = `${rules.map(rule => options?.rules[rule] ?? rule).join('+')} · ${result.as_of}`;
+    const fallback = `${rules.map(rule => options?.rules[rule] ?? ({ single_needle: '单针', double_volume: '倍量柱' } as Record<string, string>)[rule] ?? rule).join('+')} · ${result.as_of}`;
     const name = groupName.trim() || fallback.slice(0, 50);
     setSavingGroup(true);
     setSaveMessage('');
@@ -433,7 +442,7 @@ export default function RuleScreeningPage() {
     {result && <section className="rounded-xl border border-border bg-card">
       <header className={`${mobilePreview && candidate ? 'hidden lg:flex' : 'flex'} flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-2 py-1.5`}>
         <h2 className="font-semibold">筛选结果</h2>
-        <span className="text-secondary-text">{result.as_of} · {result.rules.map(rule => options?.rules[rule] ?? rule).join('、')}</span>
+        <span className="text-secondary-text">{result.as_of} · {result.rules.map(rule => options?.rules[rule] ?? ({ single_needle: '单针', double_volume: '倍量柱' } as Record<string, string>)[rule] ?? rule).join('、')}</span>
         {Boolean(result.min_cap_yi) && <span className="text-secondary-text">总市值 ≥ {result.min_cap_yi} 亿 · 低于门槛 {result.below_cap} · 市值缺失或价格不符 {result.missing_cap}</span>}
         {Boolean(result.min_cap_yi) && result.total === 0 && !!result.missing_cap && <span className="text-amber-400">无可评估股票，可清空市值条件后重试</span>}
         <strong className="text-cyan">命中 {result.candidate_count} 只</strong>
@@ -507,7 +516,7 @@ export default function RuleScreeningPage() {
             <div className="grid gap-2 border-b border-border p-2">
               <label className="grid gap-1">新建自选分组
                 <input className={`${input} min-w-0 w-full`} maxLength={50} value={groupName}
-                  placeholder={`${rules.map(rule => options?.rules[rule] ?? rule).join('+')} · ${result.as_of}`.slice(0, 50)}
+                  placeholder={`${rules.map(rule => options?.rules[rule] ?? ({ single_needle: '单针', double_volume: '倍量柱' } as Record<string, string>)[rule] ?? rule).join('+')} · ${result.as_of}`.slice(0, 50)}
                   onChange={event => setGroupName(event.target.value)} />
               </label>
               <label className="grid gap-1">保存前 N 只
@@ -527,7 +536,7 @@ export default function RuleScreeningPage() {
               className={`w-full rounded-lg border px-2 py-2 text-left ${candidate?.code === row.code ? 'selection-surface' : 'border-transparent hover:bg-hover'}`}>
               <strong>{names.get(normalizeStockCode(row.code)) ?? row.code}</strong> <span className="text-xs text-secondary-text">{row.code}</span>
               <div className="mt-1 flex items-start justify-between gap-1 text-xs">
-                <span className="text-secondary-text">{row.rules.map(rule => options?.rules[rule] ?? rule).join('、')}</span>
+                <span className="text-secondary-text">{row.rules.map(rule => options?.rules[rule] ?? ({ single_needle: '单针', double_volume: '倍量柱' } as Record<string, string>)[rule] ?? rule).join('、')}</span>
                 <span className="shrink-0 tabular-nums" style={{ color: priceColor(row.change) }}>{priceChange(row.change)}</span>
               </div>
             </button></li>)}
@@ -539,16 +548,17 @@ export default function RuleScreeningPage() {
               <StockQuoteSummary name={names.get(normalizeStockCode(candidate.code)) ?? candidate.code}
                 candidate={candidate} date={`筛选日 ${result.as_of}`} />
               <button type="button" className={`${compactButton} text-cyan lg:hidden`} onClick={returnToCandidates}>返回名单</button>
-              <div className="flex w-full min-w-0 items-center gap-1 whitespace-nowrap">
+              <div className="flex w-full min-w-0 flex-wrap items-center gap-1 whitespace-nowrap">
                 <button type="button" className={`${compactButton} inline-flex size-7 shrink-0 items-center justify-center p-0`} aria-label="上一只" title="上一只" disabled={selectedIndex === 0} onClick={() => selectCandidate(filtered[selectedIndex - 1])}><ChevronLeft size={16} /></button>
                 <span className="tabular-nums text-secondary-text">{selectedIndex + 1} / {filtered.length}</span>
                 <button type="button" className={`${compactButton} inline-flex size-7 shrink-0 items-center justify-center p-0`} aria-label="下一只" title="下一只" disabled={selectedIndex === filtered.length - 1} onClick={() => selectCandidate(filtered[selectedIndex + 1])}><ChevronRight size={16} /></button>
-                <button type="button" className={`${compactButton} ml-auto shrink-0 text-cyan`} disabled={adding}
-                  onClick={() => void toggleCandidateWatchlist(candidate.code, Boolean(candidateSaved))}>{adding ? '处理中…' : candidateSaved ? '移出自选' : '加入自选'}</button>
+                <StockActions code={candidate.code} stockName={names.get(normalizeStockCode(candidate.code))}
+                  saved={Boolean(candidateSaved)} busy={adding}
+                  onToggle={() => void toggleCandidateWatchlist(candidate.code, Boolean(candidateSaved))} />
               </div>
             </div>
             {addError && <p role="alert" className="text-danger">{addError}</p>}
-          </div>} key={result.run_id} code={candidate.code} nextCode={filtered[selectedIndex + 1]?.code} date={result.as_of} hits={candidate.rules.map(rule => options?.rules[rule] ?? rule)} />
+          </div>} key={result.run_id} code={candidate.code} nextCode={filtered[selectedIndex + 1]?.code} date={result.as_of} hits={candidate.rules.map(rule => options?.rules[rule] ?? ({ single_needle: '单针', double_volume: '倍量柱' } as Record<string, string>)[rule] ?? rule)} />
         </div>}
         {!candidate && <p className="p-4 text-secondary-text">没有符合当前过滤条件的证券。</p>}
       </div>}
@@ -567,7 +577,7 @@ export default function RuleScreeningPage() {
             <td className="whitespace-nowrap px-3 py-2 tabular-nums">{percent(row.turnover_rate)}</td>
             <td className="whitespace-nowrap px-3 py-2 tabular-nums">{money(row.total_mv)}</td>
             <td className="whitespace-nowrap px-3 py-2 tabular-nums">{money(row.circ_mv)}</td>
-            <td className="px-3 py-2">{row.rules.map(rule => options?.rules[rule] ?? rule).join('、')}</td>
+            <td className="px-3 py-2">{row.rules.map(rule => options?.rules[rule] ?? ({ single_needle: '单针', double_volume: '倍量柱' } as Record<string, string>)[rule] ?? rule).join('、')}</td>
             <td className="whitespace-nowrap px-3 py-2"><Link className="text-cyan underline"
               to={`/diagnose?${new URLSearchParams({ code: row.code, as_of: result.as_of })}`}>去诊断</Link></td>
           </tr>)}</tbody>

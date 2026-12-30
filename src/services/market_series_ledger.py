@@ -232,7 +232,9 @@ def scan_imports(config=None, db=None):
         for path in sorted(root.glob('*.json')):
             try:
                 safe = candidate_path(path.name, config)
-                items.append(preview_amv(safe, db)[0])
+                stat = safe.stat()
+                created = getattr(stat, 'st_birthtime', stat.st_mtime)
+                items.append({**preview_amv(safe, db)[0], 'created_at': created})
             except Exception as exc:
                 items.append({'file': path.name, 'error': str(exc)[:160]})
     return {'items': items}

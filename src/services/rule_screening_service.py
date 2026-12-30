@@ -32,7 +32,6 @@ RULE_NAMES = {
     "b2": "规则B2",
     "b3": "规则B3",
     "red_brick": "形态红砖",
-    "single_needle": "单针",
 }
 
 

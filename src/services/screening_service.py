@@ -21,7 +21,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextvars import ContextVar
 from functools import partial
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, is_dataclass
+from dataclasses import asdict, dataclass, is_dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple
@@ -1834,6 +1834,14 @@ def _ensure_supported_strategy(strategy: str) -> None:
     # 策略参数由选股引擎执行最终校验，这里保持透传以支持自定义策略。
 
 
+def _rank_with_codex(config: Config, prompt: str, instructions: str) -> str:
+    from src.llm.backend_factory import create_generation_backend
+    from src.llm.backend_registry import CODEX_CLI_BACKEND_ID
+
+    backend = create_generation_backend(CODEX_CLI_BACKEND_ID, config=config)
+    return backend.generate(prompt, {}, system_prompt=instructions).text
+
+
 def _call_screening_screen(
     strategy: str,
     market: str,
@@ -1847,6 +1855,11 @@ def _call_screening_screen(
     pipeline_config = ScreeningPipelineConfig.from_env(
         overrides=_build_screening_runtime_env(config, max_results=max_results),
     )
+    from src.llm.backend_registry import CODEX_CLI_BACKEND_ID
+
+    if config.generation_backend == CODEX_CLI_BACKEND_ID:
+        scoped = replace(config, generation_backend_timeout_seconds=180)
+        pipeline_config.codex_ranker = partial(_rank_with_codex, scoped)
     with screening_runtime_env(pipeline_config.runtime_env):
         pipeline_context = _build_screening_context(
             config,

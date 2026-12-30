@@ -99,9 +99,42 @@ def eth_snapshot(symbol="ETHUSDT"):
         return result
 
 
+def _short_hits(j, lines, i):
+    return {
+        "kdj": bool(j[i-2] <= j[i-1] > 80 and j[i] < j[i-1]),
+        "brick": bool(lines[i]["brick_direction"] < 0 <= lines[i-1]["brick_direction"]),
+    }
+
+
 def short_confirmation_at(j, lines, i):
-    return bool(j[i-2] <= j[i-1] > 80 and j[i] < j[i-1]
-                and lines[i]["brick_direction"] < 0 <= lines[i-1]["brick_direction"])
+    return all(_short_hits(j, lines, i).values())
+
+
+def _four_hour_rules(j, lines):
+    from src.services.eth_monitor import confirmation_at
+
+    rules = []
+    directions = {-1: "下降", 0: "持平", 1: "上升"}
+    evidence = [
+        "J 值 " + " → ".join(f"{v:.2f}" for v in j[-3:]),
+        "砖形图 " + " → ".join(directions[line["brick_direction"]] for line in lines[-2:]),
+    ]
+    for side, hits, names, conditions in (
+        ("long", confirmation_at(j, lines, -1),
+         ("4H KDJ转头", "4H 砖形图转红", "双多确认"),
+         ("前一根 J 值低于 20 且未上升，本根回升", "前一根砖形值未上升，本根上升")),
+        ("short", _short_hits(j, lines, -1),
+         ("4H KDJ高位转头", "4H 砖形图转绿", "双空确认"),
+         ("前一根 J 值高于 80 且未下降，本根回落", "前一根砖形值未下降，本根下降")),
+    ):
+        factors = [dict(name=conditions[k], status="passed" if hits[key] else "failed",
+                        evidence=evidence[k], actual=None, operator=None, threshold=None, reason=None)
+                   for k, key in enumerate(("kdj", "brick"))]
+        for name, parts in zip(names, ([factors[0]], [factors[1]], factors)):
+            matched = all(part["status"] == "passed" for part in parts)
+            rules.append(dict(name=name, period="4h", side=side, factors=parts,
+                              status="matched" if matched else "unmatched"))
+    return rules
 
 
 def four_hour_snapshot(symbol="ETHUSDT"):
@@ -133,11 +166,7 @@ def four_hour_snapshot(symbol="ETHUSDT"):
             if keys:
                 markers.append(dict(date=bars[i]["date"], group="+".join(labels[k] for k in keys),
                                     rules=[names[k] for k in keys]))
-        factors = {"kdj": "前一根 J 值低于 20 且未上升，本根 J 值回升",
-                   "brick": "前一根砖形值未上升，本根砖形值上升"}
-        rules = [dict(name=name, period="4h", status="matched" if hits[key] else "unmatched",
-                      factors=[dict(name=factors[key], status="passed" if hits[key] else "failed",
-                                    actual=None, operator=None, threshold=None, reason=None)]) for key, name in names.items()]
+        rules = _four_hour_rules(j, lines)
         result = dict(date=bars[-1]["date"], bars=bars, indicators=lines, rules=rules,
                       signals=dict(markers=markers))
         _four_cache[symbol] = boundary, result

@@ -27,7 +27,7 @@ export interface SeriesSignal {
   values: { close: number; white: number; yellow: number | null; brick: number; period_end: string };
 }
 export interface ImportPreview {
-  file: string; sha256: string; db_revision: string; already_imported: boolean; error?: string;
+  file: string; created_at?: number; regime_changed?: boolean; sha256: string; db_revision: string; already_imported: boolean; error?: string;
   new: number; revised: number; unchanged: number; start: string; end: string;
   revised_start?: string; revised_end?: string;
   revisions: { date: string; changes: { field: string; previous: number | null; incoming: number | null }[] }[];
