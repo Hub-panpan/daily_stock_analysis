@@ -464,7 +464,7 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
           : <p role={detailError ? 'alert' : 'status'} className="p-8 text-center text-secondary-text">
             {!code ? '请先选择一个标的。' : detailError || (currentDetail ? '暂无本地 K 线，可更新行情后再查看。' : '正在读取本地 K 线…')}
           </p>}
-        <p className="px-3 py-2 text-xs text-secondary-text"><a href="https://www.tradingview.com/">TradingView Lightweight Charts™</a> · Copyright © 2025 TradingView, Inc.</p>
+        <p className="px-3 py-2 text-xs text-secondary-text"><a href="https://www.tradingview.com/">TradingView Lightweight Charts™</a> · Copyright © 2026 TradingView, Inc.</p>
       </section>
       <aside className="min-w-0 overflow-hidden rounded-xl border border-border bg-card">
         {code && <div className="flex flex-wrap items-center gap-2 border-b border-border p-3 text-sm">

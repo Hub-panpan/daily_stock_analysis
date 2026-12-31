@@ -32,7 +32,7 @@ function ReviewQuote({bar, previous, cost, signals}: {
       <span>开 {bar.open.toFixed(3)}</span><span>高 {bar.high.toFixed(3)}</span><span>低 {bar.low.toFixed(3)}</span>
       <span>量 {bar.volume == null ? '—' : compact.format(bar.volume)}</span>
       <span>额 {bar.amount == null ? '—' : compact.format(bar.amount)}</span>
-      {cost && bar.unit_cost != null && <span className="text-amber-500">成本 {bar.unit_cost.toFixed(3)}</span>}
+      {cost && bar.unit_cost != null && <span className="text-amber-500">摊薄成本 {bar.unit_cost.toFixed(4)}</span>}
     </div>
     {details && <div className="review-tooltip">{details}</div>}
   </div>;
@@ -113,7 +113,7 @@ export default function IndexChart({ pricePrecision, review, replayMode, bars, m
         const line = chart.addSeries(LineSeries, {
           color: '#e89c28', lineStyle: LineStyle.Dashed, lineType: LineType.WithSteps,
           lineWidth: 2, priceLineVisible: false, lastValueVisible: false,
-          priceFormat: { type: 'price', precision: 3, minMove: 0.001 },
+          priceFormat: { type: 'price', precision: 4, minMove: 0.0001 },
         });
         line.setData(bars.flatMap((bar: ReviewBar) => bar.unit_cost == null ? [] :
           [{ time: chartTime(bar.date), value: bar.unit_cost }]));

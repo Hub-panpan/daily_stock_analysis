@@ -343,7 +343,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
             </div>
           </Card>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+          <div className="grid grid-cols-2 gap-2 md:gap-4 md:items-start">
             {/* 操作建议 */}
             <Card
               variant="bordered"
@@ -352,13 +352,13 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
               className="home-panel-card home-insight-card"
               style={{ ['--home-insight-tone' as string]: 'var(--home-strategy-buy)' }}
             >
-              <div className="flex items-start gap-3">
-                <div className="home-insight-icon w-8 h-8 rounded-lg bg-success/10 flex items-center justify-center flex-shrink-0">
+              <div className="flex items-start gap-1.5 sm:gap-3">
+                <div className="home-insight-icon size-6 sm:size-8 rounded-lg bg-success/10 flex items-center justify-center flex-shrink-0">
                   <svg className="w-4 h-4 text-success" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
                   </svg>
                 </div>
-                <div className="space-y-1.5">
+                <div className="min-w-0 space-y-1.5 [overflow-wrap:anywhere]">
                   <h4 className="home-insight-title text-[11px] font-medium uppercase tracking-[0.16em]">{text.actionAdvice}</h4>
                   <p className="home-insight-body text-sm leading-6">
                     {summary.operationAdvice || text.noAdvice}
@@ -375,13 +375,13 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
               className="home-panel-card home-insight-card"
               style={{ ['--home-insight-tone' as string]: 'var(--home-strategy-take)' }}
             >
-              <div className="flex items-start gap-3">
-                <div className="home-insight-icon w-8 h-8 rounded-lg bg-warning/10 flex items-center justify-center flex-shrink-0">
+              <div className="flex items-start gap-1.5 sm:gap-3">
+                <div className="home-insight-icon size-6 sm:size-8 rounded-lg bg-warning/10 flex items-center justify-center flex-shrink-0">
                   <svg className="w-4 h-4 text-warning" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
                   </svg>
                 </div>
-                <div className="space-y-1.5">
+                <div className="min-w-0 space-y-1.5 [overflow-wrap:anywhere]">
                   <h4 className="home-insight-title text-[11px] font-medium uppercase tracking-[0.16em]">{text.trendPrediction}</h4>
                   <p className="home-insight-body text-sm leading-6">
                     {summary.trendPrediction || text.noPrediction}

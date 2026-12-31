@@ -334,6 +334,21 @@ def cached_daily_frame(bars: list) -> pd.DataFrame:
         ):
             row = {**row, "is_partial_bar": True}
         rows.append(row)
+    events = {str(bar.date): vars(bar)["price_event"] for bar in bars
+              if getattr(bar, "__dict__", {}).get("price_event") is not None}
+    if events:
+        from src.services.etf_adjustments import adjusted_bars
+        for row in rows:
+            row["date"] = str(row["date"])
+        adjusted_bars(rows, events)
+        for row, bar in zip(rows, bars):
+            row["date"] = bar.date
+            scale = row.pop("price_scale")
+            for field in ("ma5", "ma10", "ma20"):
+                if row.get(field) is not None:
+                    row[field] *= scale
+            row.pop("cash_dividend", None)
+            row.pop("split_ratio", None)
     if any("is_partial_bar" in row for row in rows):
         rows = [{"is_partial_bar": False, **row} for row in rows]
     frame = pd.DataFrame(rows)

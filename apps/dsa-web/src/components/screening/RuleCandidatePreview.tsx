@@ -95,7 +95,7 @@ export default function RuleCandidatePreview({ code, nextCode, date, hits, heade
         subs={subs} unit="" indicators={detail.indicators ?? []}
         trend regimes={false} brickVersion="original" rightOffset={15} initialWindowMonths={6} signals={markers} />
         : <p role="status" className="p-6 text-secondary-text">{error ?? (detail ? '暂无本地 K 线。' : '正在读取 K 线…')}{error && <button type="button" className="ml-2 text-cyan" onClick={() => setFailed('')}>重试</button>}</p>}
-      <p className="px-3 py-2 text-xs text-secondary-text"><a href="https://www.tradingview.com/">TradingView Lightweight Charts™</a> · Copyright © 2025 TradingView, Inc.</p>
+      <p className="px-3 py-2 text-xs text-secondary-text"><a href="https://www.tradingview.com/">TradingView Lightweight Charts™</a> · Copyright © 2026 TradingView, Inc.</p>
     </section>
     <aside className="min-w-0 rounded-xl border border-border bg-card">
       {header}

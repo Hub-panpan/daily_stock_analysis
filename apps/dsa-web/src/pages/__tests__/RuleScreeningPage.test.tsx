@@ -79,13 +79,16 @@ describe('RuleScreeningPage', () => {
 
   async function openHistorySection() {
     render(<MemoryRouter initialEntries={["/screening"]}><NavigationState /><RuleScreeningPage /></MemoryRouter>);
-    fireEvent.click(await screen.findByText('战法筛选历史'));
+    // 战法筛选历史默认展开，无需点击。
     await screen.findByRole('checkbox', { name: '全选历史' });
   }
 
   it('shows the run time and the saved screening date separately', async () => {
     await openHistorySection();
-    expect(screen.getByRole('button', { name: '运行 2026-11-28 21:24 · 筛选日 2026-11-25 · 命中 237 只' })).toBeInTheDocument();
+    const row = screen.getByRole('button', { name: '打开 2026-11-28 21:24' }).closest('tr')!;
+    expect(row).toHaveTextContent('2026-11-28 21:24');
+    expect(row).toHaveTextContent('2026-11-25');
+    expect(row).toHaveTextContent('237 只');
   });
 
   it('saves the currently filtered rows in the displayed order', async () => {
@@ -103,16 +106,20 @@ describe('RuleScreeningPage', () => {
     });
     apiPost.mockResolvedValueOnce({ data: { added: [], grouped: [], preserved_groups: [] } });
     await openHistorySection();
-    fireEvent.click(screen.getByRole('button', { name: /2026-11-28 21:24/ }));
+    fireEvent.click(screen.getByRole('button', { name: '打开 2026-11-28 21:24' }));
     const filters = await screen.findByRole('button', { name: '过滤' });
     expect(filters).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByLabelText('结果下限（亿）')).toBeNull();
     fireEvent.click(filters);
     fireEvent.change(screen.getByLabelText('结果下限（亿）'), { target: { value: '100' } });
     fireEvent.change(screen.getByLabelText('最低换手率（%）'), { target: { value: '2' } });
-    fireEvent.change(screen.getByLabelText('战法筛选'), { target: { value: 'b2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'b2' }));
     expect(screen.getByText('候选 · 1/4')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('战法筛选'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: '规则B1' }));
+    expect(screen.getByText('候选 · 2/4')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '规则B1' }));
+    expect(screen.getByText('候选 · 1/4')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'b2' }));
     expect(screen.getByText('候选 · 2/4')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('排序指标'), { target: { value: 'turnover_rate' } });
     const candidates = within(screen.getByRole('complementary', { name: '候选名单' }));
@@ -133,7 +140,7 @@ describe('RuleScreeningPage', () => {
     apiPost.mockResolvedValueOnce({ data: { stock_codes: ['600519'] } });
     apiPost.mockResolvedValueOnce({ data: { stock_codes: [] } });
     await openHistorySection();
-    fireEvent.click(screen.getByRole('button', { name: /2026-11-28 21:24/ }));
+    fireEvent.click(screen.getByRole('button', { name: '打开 2026-11-28 21:24' }));
     const star = await screen.findByRole('button', { name: '加入自选' });
     expect(star.querySelector('svg')).toHaveAttribute('fill', 'none');
     fireEvent.click(star);
@@ -149,7 +156,7 @@ describe('RuleScreeningPage', () => {
   it('queues analysis without leaving the screening result', async () => {
     vi.mocked(analysisApi.analyzeAsync).mockResolvedValue({ taskId: 'task', status: 'pending', message: 'queued' });
     await openHistorySection();
-    fireEvent.click(screen.getByRole('button', { name: /2026-11-28 21:24/ }));
+    fireEvent.click(screen.getByRole('button', { name: '打开 2026-11-28 21:24' }));
     fireEvent.click(await screen.findByRole('button', { name: '自动分析' }));
     await screen.findByText(/已提交分析/);
     expect(analysisApi.analyzeAsync).toHaveBeenCalledWith(expect.objectContaining({ stockCode: '600519', homeSingle: true }));
@@ -190,12 +197,19 @@ describe('RuleScreeningPage', () => {
     expect(apiDelete).not.toHaveBeenCalled();
   });
 
+  it('opens with the history tab expanded and never restores a previous result', async () => {
+    sessionStorage.setItem('dsa-rule-screening-result', 'run-2');
+    render(<MemoryRouter initialEntries={["/screening"]}><RuleScreeningPage /></MemoryRouter>);
+    await screen.findByRole('checkbox', { name: '全选历史' });
+    expect(screen.queryByText('筛选结果')).not.toBeInTheDocument();
+    expect(apiGet).not.toHaveBeenCalledWith('/api/v1/screening/rules/history/run-2', expect.anything());
+  });
+
   it('clears the currently viewed result when its run is deleted', async () => {
     await openHistorySection();
 
-    fireEvent.click(screen.getByRole('button', { name: /2026-11-28 21:24/ }));
+    fireEvent.click(screen.getByRole('button', { name: '打开 2026-11-28 21:24' }));
     await screen.findByText('筛选结果');
-    expect(sessionStorage.getItem('dsa-rule-screening-result')).toBe('run-2');
 
     fireEvent.click(screen.getByRole('button', { name: '战法筛选历史' }));
     fireEvent.click(screen.getByRole('checkbox', { name: '选择 2026-11-28 21:24' }));
@@ -203,9 +217,6 @@ describe('RuleScreeningPage', () => {
     apiDelete.mockResolvedValueOnce({ data: { deleted: 1 } });
     fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
 
-    await waitFor(() => {
-      expect(sessionStorage.getItem('dsa-rule-screening-result')).toBeNull();
-    });
     await waitFor(() => expect(screen.queryByText('筛选结果')).not.toBeInTheDocument());
   });
 

@@ -393,7 +393,9 @@ export default function PortfolioReviewPage() {
               <div><dt>已实现盈亏</dt><dd>{number(current.realized)}</dd></div>
               <div><dt>分红</dt><dd>{number(current.dividends)}</dd></div>
               <div><dt>剩余数量</dt><dd>{number(current.quantity)}</dd></div>
-              <div><dt>剩余成本</dt><dd>{number(current.cost)}</dd></div>
+              <div><dt>摊薄成本 / 份</dt><dd>{current.quantity > 0
+                ? ((current.buy_amount - current.sell_amount - current.dividends) / current.quantity).toFixed(4)
+                : '—'}</dd></div>
               <div><dt>剩余持仓浮盈亏</dt><dd className={current.unrealized ? current.unrealized > 0 ? 'text-red-500' : 'text-emerald-500' : ''}>{number(current.unrealized)}</dd></div>
             </dl>
             <div className="mb-2 text-xs text-secondary-text">

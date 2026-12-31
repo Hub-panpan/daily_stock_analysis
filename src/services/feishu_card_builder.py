@@ -63,6 +63,17 @@ def _esc_md(val: object) -> str:
     return text
 
 
+def _esc_summary_line(line: str) -> str:
+    """Escape a summary-archive line for the collapsible panel.
+
+    Must run AFTER ``_esc_md`` (which doubles existing backslashes). Escaping
+    the leading ``N. `` marker keeps original report numbering rendered as
+    plain text instead of a native ordered list, so the panel stays a
+    lossless plain-text archive of the source report.
+    """
+    return re.sub(r"^(\d+)\.(?=\s)", r"\1\\.", _esc_md(line))
+
+
 def _inline_code(val: object) -> str:
     """Wrap untrusted text as a CommonMark-safe inline code span.
 
@@ -482,7 +493,7 @@ def _build_market_review_elements(mv: Any, ui: Dict[str, str]) -> List[Dict[str,
     if summary_lines:
         elems.append(_collapsible_panel(
             ui["market_details_panel"],
-            [{"tag": "markdown", "content": "\n".join(_esc_md(ln) for ln in summary_lines)}],
+            [{"tag": "markdown", "content": "\n".join(_esc_summary_line(ln) for ln in summary_lines)}],
             expanded=False,
         ))
 

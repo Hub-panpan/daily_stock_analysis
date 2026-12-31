@@ -35,7 +35,7 @@ describe('SidebarNav', () => {
     const hrefs = within(screen.getByRole('navigation', { name: '主导航' }))
       .getAllByRole('link')
       .map((link) => link.getAttribute('href'));
-    expect(hrefs.slice(0, 12)).toEqual(['/', '/daily-review/local', '/daily-review', '/watchlist', '/indices', '/etf', '/eth', '/screening', '/screening/strategy', '/chat', '/portfolio', '/decision-signals']);
+    expect(hrefs.slice(0, 13)).toEqual(['/', '/daily-review/local', '/daily-review', '/watchlist', '/indices', '/rotation', '/etf', '/eth', '/screening', '/screening/strategy', '/chat', '/portfolio', '/decision-signals']);
     expect(screen.getByText('投研分析')).toBeInTheDocument();
     expect(screen.getByText('组合与验证')).toBeInTheDocument();
     expect(screen.getByText('系统')).toBeInTheDocument();

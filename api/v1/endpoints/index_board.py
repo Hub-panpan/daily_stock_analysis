@@ -65,3 +65,20 @@ def refresh(key: Key, window: Window = "1y"):
         raise HTTPException(422, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(502, detail="行情更新失败，可继续查看本地历史") from exc
+
+
+@router.get("/rotation/overview")
+def rotation_overview():
+    from src.config import get_config
+    from src.services.amv_dashboard import overview
+    return overview(get_config())
+
+
+@router.post("/rotation/preview", status_code=202)
+def rotation_preview():
+    from src.config import get_config
+    from src.services.amv_dashboard import preview
+    config = get_config()
+    if not config.amv_rotation_group:
+        raise HTTPException(409, detail="AMV_ROTATION_GROUP is not configured")
+    return preview(config)

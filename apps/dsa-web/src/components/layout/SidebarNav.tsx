@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Gem, Layers, Activity, BarChart3, Bell, CalendarDays, ExternalLink, BriefcaseBusiness, Database, Gauge, Home, LogOut, MessageSquareQuote, PanelLeftClose, PanelLeftOpen, Search, Settings2 } from 'lucide-react';
+import { Gem, RefreshCw, Layers, Activity, BarChart3, Bell, CalendarDays, ExternalLink, BriefcaseBusiness, Database, Gauge, Home, LogOut, MessageSquareQuote, PanelLeftClose, PanelLeftOpen, Search, Settings2 } from 'lucide-react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { useAgentChatStore } from '../../stores/agentChatStore';
@@ -45,6 +45,7 @@ const NAV_GROUPS: NavGroup[] = [
       { key: 'vibe-research', labelKey: 'layout.nav.vibeResearch', to: '/daily-review', icon: BarChart3, exact: true },
       { key: 'watchlist', labelKey: 'layout.nav.watchlist', to: '/watchlist', icon: Activity },
       { key: 'indices', labelKey: 'layout.nav.indices', to: '/indices', icon: BarChart3 },
+      { key: 'rotation', labelKey: 'layout.nav.rotation', to: '/rotation', icon: RefreshCw },
       { key: 'etf', labelKey: 'layout.nav.etf', to: '/etf', icon: Layers },
       { key: 'eth', labelKey: 'layout.nav.eth', to: '/eth', icon: Gem },
       { key: 'rule-screening', labelKey: 'layout.nav.ruleScreening', to: '/screening', icon: Search, exact: true },

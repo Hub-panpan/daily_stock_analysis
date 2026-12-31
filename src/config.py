@@ -1724,6 +1724,7 @@ class Config:
     https_proxy: Optional[str] = None # HTTPS 代理
     
     # === 定时任务配置 ===
+    amv_rotation_group: str = ""
     schedule_analysis_scope: str = "full"    # full / market（仅定时任务）
     schedule_enabled: bool = False            # 是否启用定时任务
     schedule_time: str = "18:00"              # 每日推送时间（HH:MM 格式）
@@ -2805,6 +2806,9 @@ class Config:
                 default='false',
                 prefer_env_file=True,
             ).lower() == 'true',
+            amv_rotation_group=cls._resolve_env_value(
+                "AMV_ROTATION_GROUP", default="", prefer_env_file=True,
+            ).strip(),
             schedule_analysis_scope=cls._resolve_env_value(
                 'SCHEDULE_ANALYSIS_SCOPE', default='full', prefer_env_file=True,
             ),

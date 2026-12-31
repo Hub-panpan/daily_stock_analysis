@@ -1768,7 +1768,16 @@ def run_scheduled_analysis(
     """Run scheduled analysis with failures propagated to the scheduler."""
     def run_scope(snapshot):
         if getattr(snapshot, "schedule_analysis_scope", "full") == "market":
-            return _run_market_review_only(snapshot, args, trigger_source="schedule")
+            try:
+                return _run_market_review_only(snapshot, args, trigger_source="schedule")
+            finally:
+                if (scheduled_for and getattr(snapshot, "amv_rotation_group", "")
+                        and not getattr(args, "no_notify", False) and not getattr(args, "dry_run", False)):
+                    try:
+                        from src.services.amv_rotation import enqueue
+                        enqueue(snapshot, scheduled_for)
+                    except Exception:
+                        logger.exception("Failed to queue ETF rotation")
         return run_full_analysis(
             snapshot, args, stock_codes, raise_errors=True, refresh_watchlist=False,
         )
@@ -2826,6 +2835,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                     )
 
             background_tasks = []
+            if getattr(config, "amv_rotation_group", "") and not args.no_notify:
+                from src.services.amv_rotation import tick as rotation_tick
+                background_tasks.append({"task": rotation_tick, "interval_seconds": 60,
+                                         "run_immediately": True, "name": "amv_rotation"})
             if (
                 getattr(config, 'index_board_auto_update_enabled', False)
                 or getattr(config, 'full_market_daily_auto_update_enabled', False)

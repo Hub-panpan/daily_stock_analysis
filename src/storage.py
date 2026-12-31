@@ -196,6 +196,21 @@ class DatabaseInstanceMeta(Base):
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, nullable=False)
 
 
+VERIFIED_ETF_SOURCE = "SinaRawETF"
+
+
+class StockCorporateAction(Base):
+    """Per-event steps. Their running product gives the factor at any cutoff."""
+    __tablename__ = "stock_corporate_actions"
+    code = Column(String(10), primary_key=True)
+    effective_date = Column(Date, primary_key=True)
+    split_ratio = Column(Float, nullable=False)
+    cash_dividend = Column(Float, nullable=False)
+    price_step = Column(Float, nullable=False)
+    data_source = Column(String(50), nullable=False)
+    updated_at = Column(DateTime, nullable=False)
+
+
 class StockDailyCloseGap(Base):
     """Explicit missing-close dates, separate from bars consumed by ordinary quote readers."""
 
@@ -4506,6 +4521,17 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             ).scalars().first()
             return result
     
+    @staticmethod
+    def _attach_price_events(session, rows):
+        # Leave ORM values raw. Only technical-history consumers apply the steps.
+        if len(rows) > 1 and any(r.data_source == VERIFIED_ETF_SOURCE for r in rows):
+            from src.services.etf_adjustments import actions
+            events = actions(session, rows[0].code, rows[0].date, rows[-1].date)
+            if events:
+                for row in rows:
+                    row.price_event = events.get(row.date.isoformat())
+        return rows
+
     def get_data_range(
         self, 
         code: str, 
@@ -4536,7 +4562,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 .order_by(StockDaily.date)
             ).scalars().all()
             
-            return list(results)
+            return self._attach_price_events(session, list(results))
     
     def get_daily_close_gaps(self, code: str, start: date, end: date) -> frozenset:
         with self.get_session() as session:
@@ -4579,7 +4605,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                     )
                 ).scalars()
             )
-            return bars, gaps
+            return self._attach_price_events(session, bars), gaps
 
     def save_daily_data(
         self, 
@@ -4778,6 +4804,8 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                     session.execute(
                         stmt.on_conflict_do_update(
                             index_elements=['code', 'date'],
+                            where=or_(StockDaily.data_source.is_(None),
+                                      StockDaily.data_source != VERIFIED_ETF_SOURCE),
                             set_={
                                 'open': excluded.open,
                                 'high': excluded.high,
@@ -4824,7 +4852,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                         session.add(StockDaily(**record))
                         new_count += 1
                         continue
-                    if insert_only:
+                    if insert_only or existing.data_source == VERIFIED_ETF_SOURCE:
                         continue
                     existing.open = record['open']
                     existing.high = record['high']
@@ -4898,6 +4926,15 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         
         if yesterday_data:
             yesterday_dict = yesterday_data.to_dict()
+            if today_data.data_source == VERIFIED_ETF_SOURCE:
+                with self.get_session() as session:
+                    event = session.get(StockCorporateAction, (today_data.code, today_data.date))
+                    if event:
+                        for field in ("open", "high", "low", "close", "ma5", "ma10", "ma20"):
+                            if yesterday_dict.get(field) is not None:
+                                yesterday_dict[field] /= event.price_step
+                        if yesterday_dict.get("volume") is not None:
+                            yesterday_dict["volume"] *= event.split_ratio
             today_dict = context['today']
             context['yesterday'] = yesterday_dict
             

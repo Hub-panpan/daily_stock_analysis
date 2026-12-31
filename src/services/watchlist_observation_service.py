@@ -9,7 +9,8 @@ from src.core.trading_calendar import get_effective_trading_date, get_market_for
 from src.data.stock_index_loader import get_index_stock_name
 from src.services.index_board_service import aggregate_bars
 from src.services.market_series_indicators import calculate_indicators
-from src.storage import AlertRuleRecord, AlertTriggerRecord, DatabaseManager, StockDaily, WatchlistObservation
+from src.services.etf_adjustments import actions, adjusted_bars, store_frames
+from src.storage import VERIFIED_ETF_SOURCE, AlertRuleRecord, AlertTriggerRecord, DatabaseManager, StockDaily, WatchlistObservation
 
 SOURCE = "watchlist"
 LEVELS = {"target": ("目标价", "above"), "stop": ("止损价", "below")}
@@ -104,6 +105,17 @@ class WatchlistObservationService:
                 and ref > 0 and isfinite(ref) and (not obs.added_at or obs.added_at.date() <= target)
                 and self._continuous_prices(session, code, rows, reference_date, ref, reference_source)):
             performance = (last.close / ref - 1) * 100
+        if last and ref and reference_date and last.date >= reference_date and (
+                not obs.added_at or obs.added_at.date() <= target):
+            events = actions(session, last.code, reference_date, last.date)
+            if events:
+                baseline = session.scalar(self._daily_query(code, reference_date).where(
+                    StockDaily.date == reference_date))
+                if baseline and baseline.close:
+                    ref = baseline.close
+                    for event in events.values():
+                        ref /= event.price_step
+                    performance = (last.close / ref - 1) * 100
         return {
             "code": code, "name": get_index_stock_name(code), "group": obs.group_name if obs else "", "note": obs.note if obs else "",
             "added_date": obs.added_at.date() if obs and obs.added_at else None,
@@ -142,6 +154,9 @@ class WatchlistObservationService:
                                 if include_amount else {}), "date": row.date.isoformat(), "open": row.open, "high": row.high, "low": row.low,
                              "close": row.close, "volume": row.volume,
                              "change_pct": change if change is not None and isfinite(change) else None})
+            if bars:
+                events = actions(session, rows[-1].code, rows[0].date, rows[-1].date)
+                adjusted_bars(bars, events)
             bars = aggregate_bars(bars, period)
             return {**summary, "amount": rows[-1].amount if rows and rows[-1].amount is not None and isfinite(rows[-1].amount) else None,
                     "bars": bars, "indicators": calculate_indicators(bars)}
@@ -208,16 +223,24 @@ class WatchlistObservationService:
         target = self._target(code)
         with self.db.get_session() as session:
             cached = self._bars(session, code, target, 730)
-        days = 730 if len(cached) < 60 else min(730, max(10, (target - cached[-1].date).days + 10))
-        frame, source = DataFetcherManager().get_daily_data(
-            code, start_date=str(target - timedelta(days=days)), end_date=str(target), days=days,
-        )
-        if frame is None or frame.empty:
-            raise ValueError("行情源未返回数据")
-        returned_dates = {datetime.fromisoformat(str(value)).date() for value in frame["date"]}
-        if target not in returned_dates:
-            raise ValueError("行情源尚未返回目标交易日")
-        self.db.save_daily_data(frame, code, data_source=source, canonical_id=self.identity(code))
+        if any(row.data_source == VERIFIED_ETF_SOURCE for row in cached):
+            from src.services.amv_rotation import prices
+            raw_code = next(row.code for row in cached if row.data_source == VERIFIED_ETF_SOURCE)
+            history = prices(raw_code, target.isoformat())
+            store_frames(self.db, {raw_code: history})
+            returned_dates = {datetime.fromisoformat(day).date() for day in history.index}
+        else:
+            days = 730 if len(cached) < 60 else min(730, max(10, (target - cached[-1].date).days + 10))
+            frame, source = DataFetcherManager().get_daily_data(
+                code, start_date=str(target - timedelta(days=days)), end_date=str(target), days=days,
+            )
+            if frame is None or frame.empty:
+                raise ValueError("行情源未返回数据")
+            returned_dates = {datetime.fromisoformat(str(value)).date() for value in frame["date"]}
+            if target not in returned_dates:
+                raise ValueError("行情源尚未返回目标交易日")
+            self.db.save_daily_data(frame, code, data_source=source, canonical_id=self.identity(code))
+
         def write(session):
             rows = self._bars(session, code, target, 730)
             if not rows or rows[-1].date != target:

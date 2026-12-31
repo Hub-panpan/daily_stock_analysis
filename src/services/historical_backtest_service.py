@@ -17,6 +17,7 @@ from src.services.stock_diagnosis_service import _s1_markers, evaluate_historica
 from src.services.watchlist_observation_service import WatchlistObservationService
 
 from src.storage import StockDaily
+from src.services.etf_adjustments import account_trade
 
 PENDING_RULES = {"macd_bottom": "MACD底部共振", "violent_k": "底部暴力K", "tepu": "Tepu"}
 LINES = {"white", "yellow", "ma10", "ma20", "ma60"}
@@ -58,6 +59,7 @@ def _daily_metrics(bars, ma_periods=()):
         streak = streak + 1 if bar["close"] > bar["open"] else 0
         previous_volume = volume.iloc[i - 1] if i else None
         metrics.append({
+            "price_scale": bar.get("price_scale", 1.),
             "close": bar["close"], "open": bar["open"], "change_pct": _number(bar.get("change_pct")),
             "bull_streak": streak,
             "volume_ratio": _number(volume.iloc[i] / previous_volume) if previous_volume and previous_volume > 0 else None,
@@ -74,7 +76,15 @@ def _daily_metrics(bars, ma_periods=()):
 
 def _indicator_match(condition, metrics, i):
     def values(row):
-        return row[condition.key], row[condition.value] if isinstance(condition.value, str) else condition.value
+        # Express absolute thresholds in the trading units of the signal day.
+        def at_signal_day(key):
+            if not isinstance(key, str):
+                return key
+            value = row[key]
+            if key in {"open", "close", "white", "yellow", "dif", "dea", "hist"} or key.startswith("ma"):
+                return value / metrics[i].get("price_scale", 1.) if value is not None else None
+            return value
+        return at_signal_day(condition.key), at_signal_day(condition.value)
 
     left, right = values(metrics[i])
     if left is None or right is None:
@@ -113,7 +123,12 @@ class Position:
         self.proceeds += price * sold
         self.fills.append({"date": day, "price": price, "portion": sold * 100, "reason": reason})
 
-    def report(self, fee, mark):
+    def report(self, fee, mark, bars=None, end=None):
+        if bars and "price_scale" in bars[self.index]:
+            result = account_trade(bars, self.index, end, self.entry_price, self.fills, fee, fee, mark, fee)
+            result.pop("exit_price")
+            return dict(result, signal_date=self.signal_date, entry_date=self.entry_date,
+                        remaining_pct=self.remaining * 100)
         cost = self.entry_price * (1 + fee)
         realized = (self.proceeds * (1 - fee) - (1 - self.remaining) * cost) / cost * 100
         return {
@@ -337,7 +352,7 @@ class HistoricalBacktestService:
             if position and position.index < i:
                 _exit(position, config, bars, metrics, s1_dates, i)
                 if not position.remaining:
-                    trades.append(position.report(fee, bar["close"]))
+                    trades.append(position.report(fee, bar["close"], bars, i))
                     position = None
             if market_days is not None:
                 regime = market_days.get(day)
@@ -368,7 +383,7 @@ class HistoricalBacktestService:
         return {
             "code": code, "first_available": min(observed), "last_available": max(observed),
             "missing_dates": missing, "data_revision": fingerprint, "trade_count": len(returns),
-            "trades": trades, "open_position": position.report(fee, bars[-1]["close"]) if position else None,
+            "trades": trades, "open_position": position.report(fee, bars[-1]["close"], bars, len(bars) - 1) if position else None,
             "win_rate": 100 * sum(value > 0 for value in returns) / len(returns) if returns else None,
             "return_pct": (prod(1 + value / 100 for value in returns) - 1) * 100 if returns else None,
             "worst_trade_pct": min(returns) if returns else None, "best_trade_pct": max(returns) if returns else None,

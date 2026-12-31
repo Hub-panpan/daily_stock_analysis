@@ -6,7 +6,7 @@ const defaults = {
   kdj: true, brick: true, volume: false, macd: false,
 };
 export const toggles = {
-  trend: '多空线', trades: '买卖点', cost: '成本线', strategy: '战法标记', ma: '均线',
+  trend: '多空线', trades: '买卖点', cost: '摊薄成本线', strategy: '战法标记', ma: '均线',
   kdj: 'KDJ', brick: '砖形图', volume: '成交量', macd: 'MACD',
 };
 const storageKey = 'portfolio.review.chart.v1';

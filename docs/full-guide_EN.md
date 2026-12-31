@@ -485,6 +485,7 @@ Implementation: the review prompt asks the LLM to append one ```json structured 
 | `SCHEDULE_ENABLED` | Enable scheduled tasks | `false` |
 | `SCHEDULE_TIME` | Scheduled execution time | `18:00` |
 | `SCHEDULE_TIMES` | Multiple scheduled execution times, comma-separated; falls back to `SCHEDULE_TIME` when empty | empty |
+| `AMV_ROTATION_GROUP` | Watchlist group for simulated AMV rotation after scheduled post-close market reviews in market mode. Empty disables it. Restart to apply. Uses daily B/S, top five by 20-day correlation, next-open paper fills and Feishu only. Open ETF rotation below Index board for top-five correlations, pool breadth, rankings, the paper account and history. On mobile, tap Guide next to Run to see the schedule and paper trading notice. Open Strategy guide beside Run preview on desktop for expandable signal rules, indicator definitions, trade examples and troubleshooting. Paper trades cost 0.01% per side with no minimum. Manual previews do not post fills or send notifications. No brokerage orders. | — |
 | `SCHEDULE_ANALYSIS_SCOPE` | Scheduled scope: `full` (watchlist plus optional market review) or `market` (market review only) | `full` |
 | `DSA_RUNTIME_SCHEDULER_TIMEOUT_SECONDS` | Hard timeout in seconds for each Web/API runtime scheduler analysis (minimum 60); the isolated analysis process is terminated on timeout so later runs can continue | `2700` |
 | `DSA_TIMEOUT_PARTIAL_NOTIFY` | **Default on (behavior change):** after a hard timeout, send a partial notification for analyses already saved to history; previously timeout sent no per-stock push. When `false`, structured `last_error` is still recorded but no push is sent | `true` |
@@ -1673,6 +1674,10 @@ A uses relaxed B1 directly. B waits up to 12 hours for a 4h J reversal below 20,
 
 ## Local WebUI Management Interface
 
+On mobile, the home page shows action advice and trend prediction side by side below the core insight. Longer text wraps within each card.
+
+Verified rotation ETFs use raw exchange bars and effective-date corporate actions for adjusted charts and technical signals. Backtests use actual fill prices and credit cash distributions separately. See [storage and rollback](etf-rotation.md#etf-历史行情与权益事件) (Chinese).
+
 On mobile, tap the clock icon on the home page to open analysis history. Enter a stock code or name and tap Analyze beside the search field.
 
 With Vibe Research configured, /daily-review embeds its original UI on localhost or loopback. LAN and domain clients see the market overview through the stock server’s read-only API without exposing the Vibe Research port.
@@ -2066,6 +2071,6 @@ For more questions, please [submit an Issue](https://github.com/ZhuLinsen/daily_
 
 Local CLI subprocesses preserve explicitly configured `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, and `NO_PROXY` variables (including lowercase forms). Proxy addresses come from the runtime environment; system proxy settings are not automatically detected.
 
-The Portfolio page includes trade cycles, execution markers, review notes, and statistics. See [Trade Review (Chinese)](portfolio-trade-review.md).
+Trade review shows only the net cost per remaining unit for the current cycle, including fees, sales and dividends. The Portfolio page includes trade cycles, execution markers, review notes, and statistics. See [Trade Review (Chinese)](portfolio-trade-review.md).
 
 The Backtest page also offers a strategy lab with single-symbol replay, batch comparisons by holding period, monthly and annual results, and ranked symbols with trade markers on daily charts. See [Strategy Lab (Chinese)](rule-backtest.md).

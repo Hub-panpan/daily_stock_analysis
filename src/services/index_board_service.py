@@ -223,10 +223,6 @@ class IndexBoardService:
             "regime_turns": regime_turns,
             "trade_signals": trade_signals,
             "trade_position": trade_position,
-            "notice": "手工导入历史数据，不会自动更新；成交量为来源原始值" if key == "amv" else (
-                "本地历史行情；成交量单位：股；最后一根可能尚未收盘"
-                + ("；部分成交量口径未知，未绘制" if any(b["volume"] is None for b in selected) else "")
-            ),
         }
 
     def refresh(self, key, window="1y", *, completed_target=None):

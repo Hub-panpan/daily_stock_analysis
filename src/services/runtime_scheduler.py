@@ -1436,7 +1436,11 @@ class RuntimeSchedulerService:
         if self._background_tasks_provider is not None:
             return self._background_tasks_provider(config)
         from src.services.eth_monitor import tick
-        return [*self._current_agent_event_monitor_background_tasks(config),
+        rotation = []
+        if getattr(config, "amv_rotation_group", ""):
+            from src.services.amv_rotation import tick as rotation_tick
+            rotation.append({"name": "amv_rotation", "task": rotation_tick, "interval_seconds": 60})
+        return [*self._current_agent_event_monitor_background_tasks(config), *rotation,
                 {"name": "eth_monitor", "task": tick, "interval_seconds": 30}]
 
     def _current_agent_event_monitor_background_tasks(self, config: Config) -> List[Dict[str, Any]]:

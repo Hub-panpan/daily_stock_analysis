@@ -1,5 +1,6 @@
 """Single-symbol, long-only event replay over completed local candles."""
 from data_provider.base import _is_etf_code
+from src.services.etf_adjustments import account_trade
 from src.services.historical_backtest_service import Position, _exit, _daily_metrics, match_groups
 from src.core.trading_calendar import get_market_for_stock, unobserved_sessions
 from src.services.index_board_service import IndexBoardService
@@ -193,9 +194,18 @@ def replay(bars, code, rule, start, end, hold_days, fee_bps, missing, events, pl
                     "entry_date": entry["date"], "remaining_pct": 100 - sold,
                     "marked_return_pct": marked * (1 - slip) * (1 - sell_fee) / (price * (1 + fee)) - 100,
                 }
+                if "price_scale" in entry:
+                    executed = [dict(f, price=f["price"] * (1 - slip)) for f in fills]
+                    result = account_trade(bars, entry_index, len(bars) - 1, price, executed,
+                                           fee, sell_fee, bars[-1]["close"] * (1 - slip), sell_fee)
+                    open_position["marked_return_pct"] = result["marked_return_pct"]
                 last_exit = len(bars)
                 continue
         exit_bar = bars[exit_index]
+        if "price_scale" in entry:
+            result = account_trade(bars, entry_index, exit_index, price, fills, fee, sell_fee, exit_bar["close"])
+            price, proceeds = result["entry_price"], result["exit_price"]
+            fills, net = result["fills"], result["return_pct"] / 100
         equity *= 1 + net
         peak = max(peak, equity)
         drawdown = max(drawdown, 1 - equity / peak)

@@ -16,6 +16,13 @@ from src.services.watchlist_observation_service import WatchlistObservationServi
 from src.storage import DatabaseManager, PortfolioReviewTemplate, PortfolioTradeReview
 
 
+def _record_cycle_cost(cycle, day, position):
+    """Review tracks net cash invested per unit independently of FIFO accounting."""
+    quantity = sum(lot["remaining_quantity"] for lot in position)
+    net = cycle["buy_amount"] - cycle["sell_amount"] - cycle["dividends"]
+    cycle["cost_history"][day] = net / quantity if quantity else None
+
+
 class PortfolioReviewService:
     def __init__(self, db=None):
         self.db = db or DatabaseManager.get_instance()
@@ -38,14 +45,14 @@ class PortfolioReviewService:
                 if key not in active:
                     continue
                 if row.action_type == "split_adjustment":
-                    active[key]["last_event"] = day
                     self.portfolio._split_fifo_lots(position, row.split_ratio)
-                    active[key]["cost_history"][day] = (
-                        sum(lot["remaining_quantity"] * lot["unit_cost"] for lot in position)
-                        / sum(lot["remaining_quantity"] for lot in position)
-                    )
                 elif row.action_type == "cash_dividend":
-                    active[key]["dividends"] += sum(lot["remaining_quantity"] for lot in position) * row.cash_dividend_per_share
+                    shares = sum(lot["remaining_quantity"] for lot in position)
+                    active[key]["dividends"] += shares * row.cash_dividend_per_share
+                else:
+                    continue
+                active[key]["last_event"] = day
+                _record_cycle_cost(active[key], day, position)
                 continue
             quantity, price = row.quantity, row.price
             gross = quantity * price
@@ -82,7 +89,7 @@ class PortfolioReviewService:
             })
             cycle["quantity"] = sum(lot["remaining_quantity"] for lot in position)
             cycle["cost"] = sum(lot["remaining_quantity"] * lot["unit_cost"] for lot in position)
-            cycle["cost_history"][day] = cycle["cost"] / cycle["quantity"] if cycle["quantity"] else None
+            _record_cycle_cost(cycle, day, position)
         for key, cycle in active.items():
             cycle["quantity"] = sum(lot["remaining_quantity"] for lot in lots[key])
             cycle["cost"] = sum(lot["remaining_quantity"] * lot["unit_cost"] for lot in lots[key])

@@ -20,7 +20,7 @@ export interface IndexHistory {
   updated_at: string | null; coverage_start: string | null; coverage_end: string | null;
   indicators?: SeriesIndicator[]; regime?: RegimeSummary | null; regime_turns?: { date: string; kind: 0 | 1 }[];
   trade_signals?: { date: string; kind: 0 | 1; reasons: TradeSignalReason[] }[];
-  latest: IndexBar | null; change_pct: number | null; data: IndexBar[]; notice: string;
+  latest: IndexBar | null; change_pct: number | null; data: IndexBar[];
 }
 export interface SeriesSignal {
   date: string; period: Period; signal_type: string; label: string; origin: string;

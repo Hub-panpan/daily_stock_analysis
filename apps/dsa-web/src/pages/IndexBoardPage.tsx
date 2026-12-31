@@ -120,6 +120,7 @@ export default function IndexBoardPage() {
             <span>行情日期 {data?.coverage_end ?? '尚未下载'}{data?.is_partial ? ' · 未收盘' : ''}{data?.is_stale ? ' · 数据滞后' : ''}</span>
           </p>
           <p>{data?.source ?? '等待数据'}{data?.updated_at ? ` · 更新 ${data.updated_at.replace('T', ' ').slice(0, 19)}` : ''}</p>
+          <p>{data?.coverage_start ? `本地覆盖 ${data.coverage_start} — ${data.coverage_end}` : ''}{data?.data.length ? ` / ${data.data.length} 根` : ''}</p>
           {isAmv && <>
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 sm:justify-end">
               {latestIndicator?.yellow != null && <span>{latestIndicator.white > latestIndicator.yellow ? '白线在黄线上' : latestIndicator.white < latestIndicator.yellow ? '白线在黄线下' : '白黄线相等'} <span className="text-xs text-secondary-text">（{period === 'daily' ? '日' : period === 'weekly' ? '周' : '月'}线）</span></span>}
@@ -154,8 +155,7 @@ export default function IndexBoardPage() {
         </div>
       </div>
       {loading ? <div role="status" className="flex h-[55vh] items-center justify-center text-secondary-text">正在读取本地行情…</div> : data?.data.length ? <IndexChart fitDesktopViewport bars={data.data} ma={ma} subs={subs.filter(sub => isAmv || sub !== 'brick')} unit={data.unit} indicators={data.indicators ?? []} trend={trend} signals={turnMarkers} regimes={isAmv && regimes} brickVersion={brickVersion} focusSignal={focusSignal} rightOffset={15} changeLabel={isAmv ? (period === 'daily' ? '当日涨跌幅' : period === 'weekly' ? '本周涨跌幅' : '本月涨跌幅') : undefined} /> : <div className="flex h-[55vh] flex-col items-center justify-center gap-4 px-4 text-center"><p className="text-secondary-text">{key === 'amv' ? '所选范围暂无活跃市值数据，请检查导入文件或切换范围。' : '所选范围暂无本地行情，下载后即可离线查看。'}</p>{key !== 'amv' && <button className="btn-primary" disabled={syncing} onClick={() => void refresh()}>{syncing ? '正在下载历史，请稍候…' : '下载历史行情'}</button>}</div>}
-      <footer className="flex flex-wrap justify-between gap-2 border-t border-border px-4 py-3 text-xs text-secondary-text"><span>{data?.notice ?? '历史数据仅供研究参考'} · 红涨绿跌{!isAmv && data?.auto_update_enabled ? ' · 应用运行期间自动检查已完成交易日' : ''}</span><span>{data?.coverage_start ? `本地覆盖 ${data.coverage_start} — ${data.coverage_end}` : ''} {data?.data.length ? ` / ${data.data.length} 根` : ''}</span></footer>
-      <p className="px-4 pb-3 text-xs text-secondary-text">图表支持拖动、缩放和十字线。周／月K的最后一根可能尚未完成；指标按所选周期计算。图表由 <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer" className="underline">TradingView Lightweight Charts™</a> 提供。Copyright (с) 2025 TradingView, Inc. Apache-2.0.</p>
+      <p className="px-4 pb-3 text-xs text-secondary-text">图表支持拖动、缩放和十字线。周／月K的最后一根可能尚未完成；指标按所选周期计算。图表由 <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer" className="underline">TradingView Lightweight Charts™</a> 提供。Copyright © 2026 TradingView, Inc. Apache-2.0.</p>
     </section>
     {isAmv && <MarketSeriesRecords period={period} revision={revision} onFocus={signal => {
       setWindow('all'); setFocusSignal({ date: signal.date, label: signal.label });

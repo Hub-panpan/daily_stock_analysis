@@ -165,7 +165,7 @@ export default function EthPage() {
       {series ? <IndexChart key={asset+period} pricePrecision={precision} fitDesktopViewport="all" bars={series.bars} ma={false} subs={subs} unit="" indicators={series.indicators}
         trend={trend} regimes={false} brickVersion="original" levels={levels} signals={marked} initialWindowMonths={fourHour ? 1 : weekly ? 30 : 6} rightOffset={15} showExtrema />
         : (fourHour ? !fourFailed : busy) && <p role="status" className="p-8 text-center text-secondary-text">正在加载 {asset} 行情…</p>}
-      <p className="px-3 py-2 text-secondary-text"><a href="https://www.tradingview.com/">TradingView Lightweight Charts™</a> · Copyright © 2025 TradingView, Inc.</p>
+      <p className="px-3 py-2 text-secondary-text"><a href="https://www.tradingview.com/">TradingView Lightweight Charts™</a> · Copyright © 2026 TradingView, Inc.</p>
     </section>
     <aside className="min-w-0 rounded-xl border border-border bg-card">
       <div className="flex items-center gap-3 border-b border-border px-3 py-2 text-sm">

@@ -1,0 +1,347 @@
+.rotation {
+  padding: clamp(12px, 2vw, 30px);
+  height: 100%;
+  overflow: auto;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.rotation header,
+.rot-card nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.rotation h1 {
+  font-size: 23px;
+  font-weight: 700;
+}
+.rotation small,
+.rotation p,
+.rot-summary span,
+.rotation th {
+  color: hsl(var(--secondary-text));
+  font-size: 12px;
+}
+.rotation h1 small,
+.rot-best {
+  background: color-mix(in srgb, hsl(var(--primary)) 12%, transparent);
+  color: hsl(var(--primary));
+  padding: 4px 8px;
+  border-radius: 6px;
+  vertical-align: middle;
+}
+.rotation button {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.rotation button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.rotation .btn-primary {
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: hsl(var(--primary));
+  color: white;
+}
+.rot-summary {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  margin: 18px 0;
+}
+.rot-summary div,
+.rot-card {
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--card));
+  border-radius: 14px;
+  padding: 16px;
+}
+.rot-summary strong {
+  display: block;
+  font-size: clamp(18px, 1.7vw, 26px);
+  margin: 5px 0;
+}
+.rot-card nav {
+  justify-content: flex-start;
+  gap: 24px;
+  border-bottom: 1px solid hsl(var(--border));
+}
+.rot-card nav button {
+  padding: 0 0 12px;
+  border-bottom: 2px solid transparent;
+  font-weight: 600;
+}
+.rot-card [aria-pressed='true'] {
+  color: hsl(var(--primary));
+  border-color: currentColor;
+}
+.rot-card header,
+.rot-card h2,
+.rot-card details {
+  margin-top: 16px;
+}
+.rot-card input,
+.rot-card select {
+  min-width: 0;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  padding: 8px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.rot-card p {
+  margin: 10px 0;
+  line-height: 1.7;
+}
+.rot-scroll {
+  overflow: auto;
+  max-height: 62vh;
+  border-block: 1px solid hsl(var(--border));
+}
+.rotation table {
+  width: 100%;
+  white-space: nowrap;
+  font-size: 13px;
+  border-spacing: 0;
+  border-collapse: separate;
+}
+.rotation :is(td, th) {
+  padding: 9px 12px;
+  text-align: right;
+  border-bottom: 1px solid hsl(var(--border));
+  background: hsl(var(--card));
+}
+.rotation th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+.rotation tr > :first-child,
+.rotation tr > :nth-child(2) {
+  position: sticky;
+  left: 0;
+  text-align: left;
+  z-index: 1;
+}
+.rotation tr > :first-child {
+  min-width: 68px;
+  max-width: 68px;
+}
+.rotation tr > :nth-child(2) {
+  left: 68px;
+  box-shadow: 1px 0 hsl(var(--border));
+}
+.rotation thead tr > th:nth-child(-n + 2) {
+  z-index: 3;
+}
+.rotation th,
+.rotation tr:hover td {
+  background: color-mix(in srgb, hsl(var(--primary)) 6%, hsl(var(--card)));
+}
+.rotation td small {
+  display: block;
+}
+.rotation td i {
+  display: block;
+  font-style: normal;
+  padding: 4px;
+  color: hsl(var(--primary));
+  font-weight: 600;
+  background: linear-gradient(90deg, #3499ff12, #3499ff32) no-repeat;
+}
+.rotation .rot-up {
+  color: #e64d53;
+}
+.rotation .rot-down {
+  color: #0da477;
+}
+.rot-card summary,
+.rot-card h2 {
+  font-weight: 600;
+}
+.rot-card summary {
+  cursor: pointer;
+  padding: 10px 0;
+}
+.rot-card article {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.9;
+  padding: 12px;
+  background: color-mix(in srgb, hsl(var(--primary)) 4%, transparent);
+}
+.rot-empty {
+  text-align: center;
+  padding: 48px 10px;
+  color: hsl(var(--secondary-text));
+}
+@media (max-width: 760px) {
+  .rot-summary {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+    margin: 12px 0;
+  }
+  .rot-summary div,
+  .rot-card {
+    padding: 10px;
+  }
+  .rotation h1 {
+    font-size: 19px;
+  }
+  .rotation .btn-primary {
+    font-size: 12px;
+    padding: 9px;
+  }
+  .rot-card header {
+    flex-wrap: wrap;
+  }
+  .rot-card input {
+    flex: 1;
+    min-width: 105px;
+    width: 110px;
+  }
+  .rotation :is(td, th) {
+    padding: 7px 5px;
+    font-size: 12px;
+  }
+  .rotation tr > :first-child {
+    min-width: 52px;
+    max-width: 52px;
+  }
+  .rotation tr > :nth-child(2) {
+    left: 52px;
+    min-width: 121px; max-width: 130px;
+    white-space: normal;
+  }
+  .rot-card nav {
+    gap: 16px;
+  }
+}
+.rot-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.rot-help {
+  color: hsl(var(--primary));
+  padding: 9px 12px;
+  border: 1px solid hsl(var(--border));
+  border-radius: 10px;
+  background: hsl(var(--card));
+}
+.rot-help:hover { background: hsl(var(--hover)); }
+.rotation .rot-compact { display: none; }
+@media (max-width: 760px) {
+  .rotation .rot-wide { display: none; }
+  .rotation .rot-compact { display: block; }
+  .rotation > header { gap: 6px; }
+  .rotation > header > div:first-child { min-width: 0; }
+  .rotation h1 {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .rotation h1 small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding: 3px 6px;
+  }
+  .rot-actions { flex: none; gap: 6px; }
+  .rotation .rot-actions button {
+    min-height: 40px;
+    padding: 0 10px;
+    gap: 5px;
+    font-size: 13px;
+    justify-content: center;
+  }
+}
+@media (max-width: 374px) {
+  .rotation h1 { font-size: 16px; gap: 4px; }
+  .rotation h1 small { font-size: 11px; padding-inline: 4px; }
+  .rotation .rot-actions button { font-size: 12px; padding-inline: 6px; gap: 3px; }
+}
+.rot-guide { line-height: 1.75; }
+.rot-guide h2 { font-size: 16px; font-weight: 650; margin: 12px 0 6px; }
+.rot-guide p { margin: 4px 0 10px; font-size: 14px; }
+.rot-guide ol { list-style: decimal; padding-left: 22px; }
+.rot-guide li::marker { color: hsl(var(--primary)); font-weight: bold; }
+.rot-guide aside {
+  background: color-mix(in srgb, hsl(var(--primary)) 8%, transparent);
+  border-radius: 10px;
+  padding: 12px;
+}
+.rot-guide details {
+  border-bottom: 1px solid hsl(var(--border));
+}
+.rot-guide summary {
+  padding: 12px 0;
+  cursor: pointer;
+  font-weight: 600;
+  line-height: 1.6;
+}
+.rot-guide summary::marker,
+.rot-guide details[open] summary { color: hsl(var(--primary)); }
+.rot-guide details p { margin: 0 0 14px; }
+.rot-summary span, .rot-viz-title, .rot-viz-title small {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+}
+.rot-summary span svg { color: hsl(var(--primary)); }
+.rot-summary > div { background: linear-gradient(135deg, hsl(var(--primary) / .055), transparent 70%), hsl(var(--card)); }
+.rot-viz {
+  --short: hsl(var(--primary));
+  --long: #13aa98;
+  display: grid;
+  grid-template-columns: 1.65fr 1fr;
+  gap: 12px;
+  margin: 12px 0 18px;
+}
+.rot-viz section {
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid hsl(var(--border));
+  border-radius: 12px;
+  background: hsl(var(--primary) / .025);
+}
+.rot-viz-title { justify-content: space-between; margin-bottom: 10px; }
+.rot-viz-title em { background: var(--short); width: 12px; height: 5px; border-radius: 4px; }
+.rot-viz-title em:last-of-type, .rot-track:nth-child(2) i { background: var(--long); }
+.rot-leader {
+  display: grid;
+  grid-template-columns: 16px minmax(110px, 145px) 1fr 46px 46px;
+  align-items: center;
+  gap: 8px;
+  min-height: 29px;
+  font-size: 13px;
+}
+.rot-leader b:first-child { color: var(--short); }
+.rot-leader span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rot-leader small, .rot-leader b:last-of-type { text-align: right; }
+.rot-track {
+  height: 5px;
+  background: hsl(var(--secondary-text) / .09);
+  border-radius: 6px;
+  position: relative;
+}
+.rot-track + .rot-track { margin-top: 3px; }
+.rot-track i { position: absolute; height: 100%; border-radius: inherit; background: var(--short); }
+.rot-breadth { font-size: 13px; margin-top: 15px; }
+.rot-breadth b { float: right; }
+.rot-breadth .rot-track { margin-top: 7px; height: 7px; }
+.rot-breadth i { background: linear-gradient(90deg, var(--short), var(--long)); }
+@media(max-width: 1024px) {
+  .rot-viz { grid-template-columns: 1fr; }
+  .rot-viz section { padding: 10px; }
+  .rot-leader { grid-template-columns: 12px minmax(86px, 39%) 1fr 38px 38px; font-size: 12px; gap: 4px; }
+  .rot-leader span { white-space: normal; }
+  .rot-breadth { margin-top: 9px; font-size: 12px; }
+  .rot-summary span { gap: 4px; }
+  .rot-summary span svg { width: 14px; }
+}
