@@ -2955,3 +2955,16 @@ textarea {
   border-color: hsl(var(--primary));
   color: hsl(var(--primary));
 }
+
+.watchlist-link:is(:hover, :focus-visible) {
+  text-decoration: none;
+}
+.watchlist-link:is(:hover, :focus-visible) > span:first-child {
+  color: #007e9c;
+}
+.dark .watchlist-link:is(:hover, :focus-visible) > span:first-child {
+  color: #38d4f5;
+}
+.watchlist-link:is(:hover, :focus-visible) svg {
+  opacity: 1;
+}

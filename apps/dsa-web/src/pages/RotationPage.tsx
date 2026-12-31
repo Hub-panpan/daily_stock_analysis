@@ -1,13 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { WatchlistLink } from '../components/common/WatchlistLink';
 import { Activity, ChartNoAxesColumn, Radio, Wallet, RefreshCw, ArrowUpDown, BookOpen } from 'lucide-react';
 import { LineChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import api from '../api';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import { Drawer } from '../components/common/Drawer';
 import './rotation.css';
-
-const watchlistUrl = (code: string) => `/watchlist?code=${encodeURIComponent(code)}`;
 
 type Row = {
   code: string;
@@ -409,7 +407,7 @@ export default function RotationPage() {
                     <div className="rot-leader" key={r.code}>
                       <b>{r.rank}</b>
                       <span title={r.name}>
-                        <Link className="rot-security" to={watchlistUrl(r.code)}>{r.name}</Link>
+                        <WatchlistLink code={r.code} name={r.name} />
                       </span>
                       <div>
                         {[r.corr20, r.corr60].map((v, i) => (
@@ -461,14 +459,12 @@ export default function RotationPage() {
                             <b className={r.rank && r.rank <= 5 ? 'rot-best' : ''}>{r.rank ?? '—'}</b>
                           </td>
                           <td>
-                            <Link className="rot-security block" to={watchlistUrl(r.code)}
-                              title={t('在自选观察池查看', 'View in watchlist')}>
-                              {r.name}
+                            <WatchlistLink code={r.code} name={r.name}>
                               <small>
                                 {r.code}
                                 {r.move ? '  ' + (r.move > 0 ? '↑' : '↓') + Math.abs(r.move) : ''}
                               </small>
-                            </Link>
+                            </WatchlistLink>
                           </td>
                           {fields.map((f) => (
                             <td

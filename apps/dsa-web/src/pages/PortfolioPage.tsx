@@ -1,7 +1,7 @@
 import { CashLedgerDetails } from './CashLedgerDetails';
 import './portfolio-entry.css';
 import type React from 'react';
-import { Link } from 'react-router-dom';
+import { WatchlistLink } from '../components/common/WatchlistLink';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ShieldCheck } from 'lucide-react';
 import { Pie, PieChart, ResponsiveContainer, Tooltip, Legend, Cell } from 'recharts';
@@ -2374,17 +2374,11 @@ const PortfolioPage: React.FC = () => {
                     return (
                     <tr key={rowKey} className="border-b border-white/5">
                       <td className="py-2 pr-2" title={selectedAccount === 'all' ? row.accountName : undefined}>
-                        <Link
-                          to={`/watchlist?code=${encodeURIComponent(row.symbol)}`}
-                          className="block underline-offset-4 hover:underline focus-visible:underline"
-                        >
-                          {name && name !== row.symbol && (
-                            <div className="max-w-40 truncate font-medium text-foreground" title={name}>{name}</div>
-                          )}
-                          <div className={name && name !== row.symbol ? 'font-mono text-xs text-secondary' : 'font-mono text-foreground'}>
-                            {row.symbol}
-                          </div>
-                        </Link>
+                        <div className="max-w-44 font-medium text-foreground">
+                          <WatchlistLink code={row.symbol} name={name ?? undefined}>
+                            {name && name !== row.symbol && <span className="block font-mono text-xs font-normal text-secondary">{row.symbol}</span>}
+                          </WatchlistLink>
+                        </div>
                       </td>
                       <td className="py-2 pr-2 text-right">{row.quantity.toFixed(2)}</td>
                       <td className="py-2 pr-2 text-right">{row.cycleUnitCost?.toFixed(4) ?? '—'}</td>

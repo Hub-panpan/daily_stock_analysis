@@ -81,7 +81,6 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState('');
   const [sort, setSort] = useState('default');
-  const [selected, setSelected] = useState<string[]>([]);
   const [period, setPeriod] = useState<Period>('daily');
   const [white, setWhite] = useState(true);
   const [yellow, setYellow] = useState(true);
@@ -110,7 +109,6 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
       setLoadedRevision(revision);
       setGroup(current => current && data.some(row => row.group === current) ? current : '');
       setWatchlistCode(current => data.some(row => row.code === current) ? current : data[0]?.code ?? '');
-      setSelected(current => current.filter(value => data.some(row => row.code === value)));
     }).catch(() => { if (!controller.signal.aborted) setMessage('读取自选失败，请刷新重试。'); });
     return () => controller.abort();
   }, [revision]);
@@ -262,7 +260,6 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
     .flatMap(group => group.pending) ?? [];
   const latestBar = current?.bars.at(-1);
   const latestVolume = period === 'daily' && latestBar?.date === current?.date ? latestBar?.volume : null;
-  const firstSelected = visible.find(row => selected.includes(row.code))?.code ?? selected[0];
   const fresh = rows.filter(row => !row.stale && row.change != null);
   const returns = rows.filter(row => !row.stale && row.performance != null);
   const dailyMean = fresh.length ? fresh.reduce((sum, row) => sum + row.change!, 0) / fresh.length : null;
@@ -289,14 +286,14 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
     reveal();
     window.addEventListener('resize', reveal);
     return () => window.removeEventListener('resize', reveal);
-  }, [code, index, message, firstSelected, asOf, rows, group, query, sort]);
+  }, [code, index, message, asOf, rows, group, query, sort]);
 
   const watchlistContent = (desktop: boolean) => <>
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
           <h2 className="whitespace-nowrap font-semibold">自选池 · {rows.length}</h2>
           <div role="group" aria-label="最新有效行情" className="flex w-full items-center justify-between gap-0.5 whitespace-nowrap text-xs tabular-nums">
-            <span title="上涨家数" className="font-medium text-price-up">↑{fresh.filter(row => row.change! > 0).length}</span>
-            <span title="下跌家数" className="font-medium text-price-down">↓{fresh.filter(row => row.change! < 0).length}</span>
+            <span title="上涨家数" className="font-medium text-price-up">涨{fresh.filter(row => row.change! > 0).length}</span>
+            <span title="下跌家数" className="font-medium text-price-down">跌{fresh.filter(row => row.change! < 0).length}</span>
             <span title={meanLabel} className="text-secondary-text">
               <span className="sr-only">今日平均涨跌幅</span>
               <span style={{ color: changeColor(dailyMean) }}>{pct(dailyMean)}</span>/
@@ -324,8 +321,7 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
           }}><option value="">全部分组</option>{groups.map(value => <option key={value}>{value}</option>)}</select>
           <select aria-label="排序" className="min-w-0 w-full rounded border border-border bg-card p-1" value={sort} onChange={e => setSort(e.target.value)}><option value="default">默认排序</option><option value="change">最新涨跌</option><option value="performance">加入后表现</option></select>
         </div>
-        <div className="grid grid-cols-2 items-center gap-1.5">
-        <button className="btn-secondary min-w-0 whitespace-nowrap rounded-lg! px-1.5! py-1.5! text-xs" disabled={busy || !selected.length} onClick={() => void act(() => api.post(`${endpoint}/remove`, { codes: selected }), '已移出选中标的。')}>批量移出 {selected.length || ''}</button>
+        <div className="grid grid-cols-1 items-center gap-1.5">
       <button className="btn-secondary min-w-0 whitespace-nowrap rounded-lg! px-1.5! py-1.5! text-xs" disabled={busy || !rows.length} onClick={() => void act(async () => {
         let failed = 0;
         for (const row of rows) {
@@ -334,11 +330,9 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
         if (failed) throw new Error('部分行情更新失败');
       }, '行情已更新，触达提醒已检查。')}>{busy ? '处理中…' : '更新观察池'}</button>
         </div>
-        {firstSelected && <button type="button" className="text-sm text-cyan underline" onClick={() => setCode(firstSelected)}>查看选中股</button>}
         <ul ref={desktop ? desktopList : undefined} className="max-h-[calc(100dvh-20rem)] lg:max-h-[calc(100dvh-18rem)] space-y-1 overflow-auto">{visible.map(row => <li key={row.code} className={`flex items-start gap-2 rounded-md border px-2 py-1.5 ${code === row.code ? 'selection-surface' : 'border-transparent'}`}>
-          <input type="checkbox" aria-label={`选中 ${row.code}`} className="mt-1" checked={selected.includes(row.code)} onChange={e => setSelected(e.target.checked ? [...selected, row.code] : selected.filter(value => value !== row.code))} />
           <button className="min-w-0 flex-1 text-left" disabled={busy} onClick={() => setCode(row.code)} aria-pressed={code === row.code}>
-            <span className="font-semibold">{nameOf(row.code)}</span> <span className="text-xs">{row.code}</span> {row.alerts.length > 0 && <span className="text-xs text-danger">触达</span>}
+            <span className="text-[14px] font-semibold">{nameOf(row.code)}</span> <span className="text-xs">{row.code}</span> {row.alerts.length > 0 && <span className="text-xs text-danger">触达</span>}
             <span className="block text-xs text-secondary-text">{row.group || '默认'} · {row.date ?? '暂无行情'}{row.stale ? ' · 待更新' : ''}</span>
             <span className="block text-xs tabular-nums">
               <span style={{ color: changeColor(row.change) }}>{pct(row.change)}</span>

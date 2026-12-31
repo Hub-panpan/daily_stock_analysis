@@ -345,9 +345,3 @@
   .rot-summary span { gap: 4px; }
   .rot-summary span svg { width: 14px; }
 }
-
-.rot-security:is(:hover, :focus-visible) {
-  color: var(--color-cyan);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
