@@ -1,5 +1,6 @@
 import type React from 'react';
 import { PanelRightOpen } from 'lucide-react';
+import { Tooltip } from '../common/Tooltip';
 import { Badge, Card, JsonViewer } from '../common';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import type { UiLanguage, UiTextKey } from '../../i18n/uiText';
@@ -486,6 +487,22 @@ type PortfolioSignalSummaryProps = {
   loading?: boolean;
 };
 
+function signalLines(value?: string | null): string[] {
+  const text = value?.trim();
+  if (!text) return [];
+  if (text.startsWith('[')) {
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (Array.isArray(parsed) && parsed.every(line => typeof line === 'string' || line == null)) {
+        return parsed.map(line => line?.trim()).filter(Boolean);
+      }
+    } catch {
+      // Legacy plain text can also start with a bracket.
+    }
+  }
+  return [text];
+}
+
 export const PortfolioSignalSummary: React.FC<PortfolioSignalSummaryProps> = ({ item, loading = false }) => {
   const { t } = useUiLanguage();
   if (loading && !item) {
@@ -495,14 +512,46 @@ export const PortfolioSignalSummary: React.FC<PortfolioSignalSummaryProps> = ({ 
     return <span className="text-xs text-muted-text">{t('decisionSignals.portfolioEmpty')}</span>;
   }
   const actionLabel = getActionLabel(item, t);
-  return (
-    <div className="min-w-[11rem] max-w-[18rem] text-left">
-      <div className="flex flex-wrap items-center justify-end gap-1.5">
+  const horizon = item.horizon ? getDecisionSignalHorizonLabel(item.horizon, t) : null;
+  const risks = signalLines(item.riskSummary);
+  const conditions = signalLines(item.watchConditions);
+  const groups = [
+    { label: t('decisionSignals.riskSummary'), lines: risks, tone: 'text-warning' },
+    { label: t('decisionSignals.watchConditions'), lines: conditions, tone: 'text-foreground' },
+  ].filter(group => group.lines.length);
+  const details = groups.length ? (
+    <span className="block space-y-3 whitespace-pre-wrap text-left">
+      <span className="flex items-center gap-2">
         <Badge variant={getActionVariant(item)}>{actionLabel}</Badge>
-        {item.horizon ? <span className="text-[11px] text-secondary-text">{getDecisionSignalHorizonLabel(item.horizon, t)}</span> : null}
-      </div>
-      {item.riskSummary ? <p className="mt-1 line-clamp-2 text-[11px] text-warning">{item.riskSummary}</p> : null}
-      {item.watchConditions ? <p className="mt-1 line-clamp-2 text-[11px] text-secondary-text">{item.watchConditions}</p> : null}
-    </div>
+        {horizon && <span className="text-secondary-text">{horizon}</span>}
+      </span>
+      {groups.map(({ label, lines, tone }) => (
+        <span key={label} className="block space-y-1">
+          <strong className={tone}>{label}</strong>
+          <span role="list" className="block space-y-1">
+            {lines.map((line, index) => (
+              <span role="listitem" className="flex gap-2" key={index}>
+                <span aria-hidden className={tone}>•</span>
+                <span className="min-w-0">{line}</span>
+              </span>
+            ))}
+          </span>
+        </span>
+      ))}
+    </span>
+  ) : null;
+  return (
+    <Tooltip content={details} focusable scrollable className="block cursor-help"
+      contentClassName="max-w-[min(30rem,calc(100vw-1rem))] py-3">
+      <span className="block min-w-[11rem] max-w-[18rem] text-left">
+        <span className="flex flex-wrap items-center justify-end gap-1.5">
+          <Badge variant={getActionVariant(item)}>{actionLabel}</Badge>
+          {horizon && <span className="text-[11px] text-secondary-text">{horizon}</span>}
+        </span>
+        {groups.map(({ label, lines, tone }) => (
+          <span key={label} className={`mt-1 line-clamp-2 text-[11px] ${tone}`}>{lines.join('；')}</span>
+        ))}
+      </span>
+    </Tooltip>
   );
 };

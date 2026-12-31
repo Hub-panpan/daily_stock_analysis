@@ -8,6 +8,7 @@ interface TooltipProps {
   children: React.ReactNode;
   side?: 'top' | 'bottom';
   focusable?: boolean;
+  scrollable?: boolean;
   className?: string;
   contentClassName?: string;
 }
@@ -22,13 +23,25 @@ export const Tooltip: React.FC<TooltipProps> = ({
   children,
   side = 'top',
   focusable = false,
+  scrollable = false,
   className = '',
   contentClassName = '',
 }) => {
   const triggerRef = useRef<HTMLSpanElement | null>(null);
   const tooltipRef = useRef<HTMLSpanElement | null>(null);
-  const tooltipId = useId();
   const [open, setOpen] = useState(false);
+  const hideTimer = useRef<number | undefined>(undefined);
+  const show = () => {
+    window.clearTimeout(hideTimer.current);
+    setOpen(true);
+  };
+  const hide = () => {
+    if (!scrollable) return setOpen(false);
+    window.clearTimeout(hideTimer.current);
+    hideTimer.current = window.setTimeout(() => setOpen(false), 180);
+  };
+  useEffect(() => () => window.clearTimeout(hideTimer.current), []);
+  const tooltipId = useId();
   const [resolvedSide, setResolvedSide] = useState<'top' | 'bottom'>(side);
   const [style, setStyle] = useState<TooltipStyle>({ top: 0, left: 0 });
 
@@ -106,9 +119,9 @@ export const Tooltip: React.FC<TooltipProps> = ({
       <span
         ref={triggerRef}
         className={cn('inline-flex', className)}
-        onMouseEnter={() => setOpen(true)}
-        onMouseLeave={() => setOpen(false)}
-        onFocus={() => setOpen(true)}
+        onMouseEnter={show}
+        onMouseLeave={hide}
+        onFocus={show}
         onBlur={() => setOpen(false)}
         onKeyDown={(event) => {
           if (event.key === 'Escape') {
@@ -127,6 +140,8 @@ export const Tooltip: React.FC<TooltipProps> = ({
               ref={tooltipRef}
               id={tooltipId}
               role="tooltip"
+              onMouseEnter={scrollable ? show : undefined}
+              onMouseLeave={scrollable ? hide : undefined}
               style={{
                 position: 'fixed',
                 top: style.top,
@@ -135,6 +150,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
               className={cn(
                 'pointer-events-none z-[120] w-max max-w-[min(18rem,calc(100vw-1rem))] whitespace-normal break-words rounded-xl border border-border/70 bg-elevated/95 px-3 py-1.5 text-xs leading-5 text-foreground shadow-[0_16px_40px_rgba(3,8,20,0.18)] backdrop-blur-xl',
                 resolvedSide === 'top' ? 'origin-bottom' : 'origin-top',
+                scrollable && 'pointer-events-auto max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain',
                 contentClassName,
               )}
             >

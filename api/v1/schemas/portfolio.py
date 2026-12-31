@@ -161,6 +161,8 @@ class PortfolioPositionItem(BaseModel):
     cycle_unit_cost: Optional[float] = None
     cycle_pnl_base: Optional[float] = None
     cycle_return_pct: Optional[float] = None
+    daily_pnl_base: Optional[float] = None
+    daily_change_pct: Optional[float] = None
     avg_cost: float
     total_cost: float
     last_price: float

@@ -899,6 +899,50 @@ class PortfolioServiceTestCase(unittest.TestCase):
                 self.assertEqual(position["total_cost"], 21.30)
                 self.assertEqual(replay["realized_pnl"], 2.70)
 
+    def test_daily_pnl_includes_partial_sales_fees_and_reentry(self) -> None:
+        day = date(2026, 1, 6)
+        aid = self._create_account_with_position(
+            market="cn", currency="CNY", symbol="600519", quantity=100, price=8,
+            close=10, close_date=date(2026, 1, 5),
+        )
+        self._save_close("600519", day, 11)
+
+        def check(expected):
+            for method in ("fifo", "avg"):
+                snapshot = self.service.get_portfolio_snapshot(account_id=aid, as_of=day, cost_method=method)
+                pos = snapshot["accounts"][0]["positions"][0]
+                self.assertAlmostEqual(pos["daily_pnl_base"], expected)
+                self.assertAlmostEqual(pos["daily_change_pct"], 10)
+
+        def trade(side, quantity, price):
+            self.service.record_trade(
+                account_id=aid, trade_date=day, symbol="600519", market="cn", currency="CNY",
+                side=side, quantity=quantity, price=price, fee=2, tax=1 if side == "sell" else 0,
+            )
+
+        check(100)
+        trade("buy", 50, 12)
+        check(48)
+        trade("sell", 60, 13)
+        check(165)
+        trade("sell", 90, 10)
+        trade("buy", 20, 9)
+        check(110)
+
+    def test_daily_pnl_new_position_does_not_need_previous_close(self) -> None:
+        day = date(2026, 1, 6)
+        aid = self.service.create_account(name="New", broker=None, market="cn", base_currency="CNY")["id"]
+        self.service.record_trade(
+            account_id=aid, trade_date=day, symbol="600519", market="cn", currency="CNY",
+            side="buy", quantity=100, price=10, fee=3,
+        )
+        self._save_close("600519", day, 11)
+        pos = self.service.get_portfolio_snapshot(account_id=aid, as_of=day)["accounts"][0]["positions"][0]
+        self.assertEqual(pos["daily_pnl_base"], 97)
+        self.assertIsNone(pos["daily_change_pct"])
+        later = self.service.get_portfolio_snapshot(account_id=aid, as_of=date(2026, 1, 7))
+        self.assertIsNone(later["accounts"][0]["positions"][0]["daily_pnl_base"])
+
     def test_snapshot_fifo_vs_avg_on_partial_sell(self) -> None:
         account = self.service.create_account(name="Main", broker="Demo", market="cn", base_currency="CNY")
         aid = account["id"]

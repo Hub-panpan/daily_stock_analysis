@@ -18,7 +18,7 @@ from sqlalchemy.exc import IntegrityError
 
 from data_provider.base import canonical_stock_code, normalize_stock_code
 from src.config import get_config
-from src.core.trading_calendar import get_completed_trading_date
+from src.core.trading_calendar import get_completed_trading_date, get_trading_dates
 from src.repositories.portfolio_repo import (
     DuplicateTradeDedupHashError,
     DuplicateTradeUidError,
@@ -1207,6 +1207,11 @@ class PortfolioService:
         realized_pnl_base = 0.0
         fx_stale = False
         cycle_net = defaultdict(float)
+        # Unlike cycle_net, daily flows must survive a full sale followed by re-entry.
+        daily_cash = defaultdict(float)
+        daily_units = defaultdict(float)
+        daily_splits = defaultdict(lambda: 1.0)
+        daily_dividends = defaultdict(float)
 
         fifo_lots: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = defaultdict(list)
         avg_state: Dict[Tuple[str, str, str], _AvgState] = defaultdict(_AvgState)
@@ -1238,6 +1243,10 @@ class PortfolioService:
 
                 gross = qty * price
                 side = (event.side or "").lower().strip()
+                if event_date == as_of_date:
+                    signed_qty = qty if side == "buy" else -qty
+                    daily_units[key] += signed_qty
+                    daily_cash[key] -= signed_qty * price + fee + tax
                 if side == "buy":
                     cycle_net[key] += gross + fee + tax
                     cash_balances[key[2]] -= (gross + fee + tax)
@@ -1328,6 +1337,8 @@ class PortfolioService:
                         avg_state=avg_state,
                     )
                     if qty_held > 0:
+                        if event_date == as_of_date:
+                            daily_dividends[key] += qty_held * per_share
                         cycle_net[key] -= qty_held * per_share
                         cash_balances[key[2]] += qty_held * per_share
                 elif action_type == "split_adjustment":
@@ -1336,6 +1347,8 @@ class PortfolioService:
                         raise ValueError(f"Invalid split_ratio for {event.symbol}")
                     if abs(split_ratio - 1.0) <= EPS:
                         continue
+                    if event_date == as_of_date:
+                        daily_splits[key] *= split_ratio
                     if cost_method == "fifo":
                         self._split_fifo_lots(fifo_lots[key], split_ratio)
                     else:
@@ -1357,8 +1370,17 @@ class PortfolioService:
             for pos in raw_positions
         ]
         fx_stale = fx_stale or stale_pos
+
+        @lru_cache(maxsize=None)
+        def previous_session(market: str) -> Optional[date]:
+            sessions = get_trading_dates(market, as_of_date - timedelta(days=32), as_of_date)
+            if sessions is None or len(sessions) < 2 or sessions[-1].date() != as_of_date:
+                return None
+            return sessions[-2].date()
+
         for pos in position_rows:
-            net = cycle_net[(pos["symbol"], pos["market"], pos["currency"])]
+            key = (pos["symbol"], pos["market"], pos["currency"])
+            net = cycle_net[key]
             pos["cycle_unit_cost"] = round(net / pos["quantity"], 8)
             pos["cycle_pnl_base"] = pos["cycle_return_pct"] = None
             if pos["price_available"]:
@@ -1371,6 +1393,35 @@ class PortfolioService:
                 pos["cycle_pnl_base"] = round(converted, 8)
                 if net > EPS:
                     pos["cycle_return_pct"] = round(pnl / net * 100, 8)
+
+            pos["daily_pnl_base"] = pos["daily_change_pct"] = None
+            if (not pos["price_available"] or pos["price_stale"]
+                    or pos["price_date"] != as_of_date.isoformat()):
+                continue
+            prior_day = previous_session(pos["market"])
+            if prior_day is None:
+                continue
+            prior = self.repo.get_latest_close_with_date(
+                symbol=pos["symbol"], market=pos["market"], as_of=prior_day, completed=prior_day,
+            )
+            # A gap must never turn a multi-session move into a daily change.
+            previous = prior[0] if prior and prior[1] == prior_day else None
+            if previous and math.isfinite(previous) and previous > 0:
+                pos["daily_change_pct"] = round((pos["last_price"] * daily_splits[key] / previous - 1) * 100, 8)
+            else:
+                previous = None
+            opening_qty = (pos["quantity"] - daily_units[key]) / daily_splits[key]
+            if abs(opening_qty) > EPS and previous is None:
+                continue
+            local_pnl = (pos["quantity"] * pos["last_price"] + daily_cash[key]
+                         + daily_dividends[key] - opening_qty * (previous or 0.0))
+            daily_base, stale, method = self._convert_amount(
+                amount=local_pnl, from_currency=pos["currency"], to_currency=account.base_currency,
+                as_of_date=as_of_date,
+            )
+            if method != "fallback_1_to_1":
+                pos["daily_pnl_base"] = round(daily_base, 8)
+            fx_stale = fx_stale or stale
 
         total_cash_base = 0.0
         for currency, amount in cash_balances.items():

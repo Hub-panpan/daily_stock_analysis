@@ -1,6 +1,7 @@
 import { CashLedgerDetails } from './CashLedgerDetails';
 import './portfolio-entry.css';
 import type React from 'react';
+import { Link } from 'react-router-dom';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ShieldCheck } from 'lucide-react';
 import { Pie, PieChart, ResponsiveContainer, Tooltip, Legend, Cell } from 'recharts';
@@ -11,6 +12,7 @@ import { getParsedApiError } from '../api/error';
 import { ApiErrorAlert, Card, Badge, ConfirmDialog, EmptyState, InlineAlert, StatusDot } from '../components/common';
 import { PortfolioSignalSummary } from '../components/decision-signals/DecisionSignalDisplay';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
+import { useStockIndex } from '../hooks/useStockIndex';
 import { formatUiText } from '../i18n/uiText';
 import { PORTFOLIO_TEXT } from '../locales/featureText';
 import type { FxRefreshFeedback } from '../utils/portfolioFormat';
@@ -582,6 +584,11 @@ function matchesLiveAccount(
 
 const PortfolioPage: React.FC = () => {
   const { language, t } = useUiLanguage();
+  const { index } = useStockIndex();
+  const securityNames = useMemo(
+    () => new Map(index.map(item => [normalizeStockCode(item.canonicalCode), item.nameZh])),
+    [index],
+  );
   const text = PORTFOLIO_TEXT[language];
   const riskDashboardText = PORTFOLIO_RISK_DASHBOARD_TEXT[language];
   const decisionActionLabels = useMemo(() => buildDecisionActionLabelMap(t), [t]);
@@ -1998,23 +2005,17 @@ const PortfolioPage: React.FC = () => {
 
   return (
     <div className="portfolio-page min-h-screen space-y-4 p-4 md:p-6">
-      <section className="space-y-3">
-        <div className="space-y-2">
-          <h1 className="text-xl md:text-2xl font-semibold text-foreground">{text.title}</h1>
-          <p className="text-xs md:text-sm text-secondary">
-            {text.description}
-          </p>
-        </div>
+      <section className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-xl font-semibold text-foreground" title={text.description}>{text.title}</h1>
         {hasAccounts ? (
-          <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
-            <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_220px_280px] gap-2 items-end">
-              <div>
-                <p className="text-xs text-secondary mb-1">{text.accountView}</p>
+          <div className="ml-auto min-w-0 max-w-full">
+            <div className="flex flex-wrap items-center justify-end gap-2 [&_select]:!h-9 [&_select]:!py-0 [&_select]:!pr-6 [&_select]:!text-sm [&_button]:!h-9 [&_button]:!px-3 [&_button]:!py-0 [&_button]:!text-sm">
+              <div className="min-w-0 flex-1 sm:w-56 sm:flex-none" title={text.accountView}>
                 {accountPicker(text.accountView)}
               </div>
-              <div>
-                <p className="text-xs text-secondary mb-1">{text.costMethod}</p>
+              <div className="w-40 max-w-full" title={text.costMethod}>
                 <select
+                  aria-label={text.costMethod}
                   value={costMethod}
                   onChange={(e) => handleSelectCostMethod(e.target.value)}
                   className={PORTFOLIO_SELECT_CLASS}
@@ -2023,10 +2024,10 @@ const PortfolioPage: React.FC = () => {
                   <option value="avg">{text.avg}</option>
                 </select>
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap justify-end gap-2 whitespace-nowrap">
                 <button
                   type="button"
-                  className="btn-secondary text-sm flex-1"
+                  className="btn-secondary text-sm"
                   onClick={() => {
                     setShowCreateAccount((prev) => !prev);
                     setAccountCreateError(null);
@@ -2039,7 +2040,7 @@ const PortfolioPage: React.FC = () => {
                   type="button"
                   onClick={() => void handleRefresh()}
                   disabled={isLoading || fxRefreshing}
-                  className="btn-secondary text-sm flex-1"
+                  className="btn-secondary text-sm"
                 >
                   {isLoading ? text.refreshing : text.refreshData}
                 </button>
@@ -2047,7 +2048,7 @@ const PortfolioPage: React.FC = () => {
                   type="button"
                   onClick={openAccountDeleteDialog}
                   disabled={!canDeleteSelectedAccount}
-                  className="btn-secondary text-sm flex-1 border-red-400/40 text-red-100 hover:bg-red-500/15 disabled:border-white/10 disabled:text-secondary"
+                  className="btn-secondary text-sm border-red-400/40 text-red-100 hover:bg-red-500/15 disabled:border-white/10 disabled:text-secondary"
                 >
                   {accountDeleteLoading ? text.deletingAccount : text.deleteAccount}
                 </button>
@@ -2344,17 +2345,22 @@ const PortfolioPage: React.FC = () => {
             />
           ) : (
             <div className="overflow-x-auto">
-              <table className="min-w-[860px] w-full text-sm">
+              <table className="min-w-[800px] w-full text-sm">
                 <thead className="text-xs text-secondary border-b border-white/10">
                   <tr>
-                    <th className="text-left py-2 pr-2">{text.account}</th>
-                    <th className="text-left py-2 pr-2">{text.code}</th>
+                    <th className="text-left py-2 pr-2">{language === 'en' ? 'Security / Code' : '证券名称 / 代码'}</th>
                     <th className="text-right py-2 pr-2">{text.quantity}</th>
                     <th className="text-right py-2 pr-2">{text.avgCost}</th>
                     <th className="text-right py-2 pr-2">{text.lastPrice}</th>
                     <th className="text-right py-2 pr-2">{text.marketValue}</th>
-                    <th className="text-right py-2 pr-3">{text.unrealizedPnl}</th>
-                    <th className="text-right py-2 pr-3">{text.returnPct}</th>
+                    <th className="text-right py-2 pr-3">
+                      <span className="block">{text.unrealizedPnl}</span>
+                      <span className="block">{text.returnPct}</span>
+                    </th>
+                    <th className="whitespace-nowrap text-right py-2 pr-3">
+                      <span className="block">{language === 'en' ? 'Daily P&L' : '当日盈亏'}</span>
+                      <span className="block">{language === 'en' ? 'Price change %' : '涨跌幅'}</span>
+                    </th>
                     <th className="min-w-[9rem] text-right py-2 pr-3">{t('decisionSignals.portfolioColumn')}</th>
                     <th className="w-20 text-right py-2">{text.action}</th>
                   </tr>
@@ -2364,10 +2370,22 @@ const PortfolioPage: React.FC = () => {
                     const rowKey = `${row.accountId}-${row.symbol}-${row.market}`;
                     const analyzing = Boolean(analyzingPositionKeys[rowKey]);
                     const signal = signalByPositionKey.get(rowKey);
+                    const name = securityNames.get(normalizeStockCode(row.symbol))?.trim() || signal?.stockName?.trim();
                     return (
                     <tr key={rowKey} className="border-b border-white/5">
-                      <td className="py-2 pr-2 text-secondary">{row.accountName}</td>
-                      <td className="py-2 pr-2 font-mono text-foreground">{row.symbol}</td>
+                      <td className="py-2 pr-2" title={selectedAccount === 'all' ? row.accountName : undefined}>
+                        <Link
+                          to={`/watchlist?code=${encodeURIComponent(row.symbol)}`}
+                          className="block underline-offset-4 hover:underline focus-visible:underline"
+                        >
+                          {name && name !== row.symbol && (
+                            <div className="max-w-40 truncate font-medium text-foreground" title={name}>{name}</div>
+                          )}
+                          <div className={name && name !== row.symbol ? 'font-mono text-xs text-secondary' : 'font-mono text-foreground'}>
+                            {row.symbol}
+                          </div>
+                        </Link>
+                      </td>
                       <td className="py-2 pr-2 text-right">{row.quantity.toFixed(2)}</td>
                       <td className="py-2 pr-2 text-right">{row.cycleUnitCost?.toFixed(4) ?? '—'}</td>
                       <td className="py-2 pr-2 text-right">
@@ -2377,24 +2395,19 @@ const PortfolioPage: React.FC = () => {
                         </div>
                       </td>
                       <td className="py-2 pr-2 text-right">{formatPositionMoney(row.marketValueBase, row)}</td>
-                      <td
-                        className={`py-2 pr-3 text-right ${
-                          hasPositionPrice(row)
-                            ? getPnlToneClass(row.cyclePnlBase ?? 0)
-                            : 'text-secondary'
-                        }`}
-                      >
-                        {row.cyclePnlBase == null ? '—' : formatPositionMoney(row.cyclePnlBase, row)}
-                      </td>
-                      <td
-                        className={`py-2 pr-3 text-right ${
-                          hasPositionPrice(row) && row.cycleReturnPct !== null && row.cycleReturnPct !== undefined
-                            ? getPnlToneClass(row.cycleReturnPct)
-                            : 'text-secondary'
-                        }`}
-                      >
-                        {formatSignedPct(row.cycleReturnPct)}
-                      </td>
+                      {[
+                        { id: 'cycle', amount: row.cyclePnlBase, pct: row.cycleReturnPct },
+                        { id: 'daily', amount: row.dailyPnlBase, pct: row.dailyChangePct },
+                      ].map(({ id, amount, pct }) => (
+                        <td key={id} className="whitespace-nowrap py-2 pr-3 text-right tabular-nums">
+                          <div className={hasPositionPrice(row) && amount != null ? getPnlToneClass(amount) : 'text-secondary'}>
+                            {amount == null ? '—' : formatPositionMoney(amount, row)}
+                          </div>
+                          <div className={`text-xs ${hasPositionPrice(row) && pct != null ? getPnlToneClass(pct) : 'text-secondary'}`}>
+                            {pct == null ? '—' : formatSignedPct(pct)}
+                          </div>
+                        </td>
+                      ))}
                       <td className="py-2 pr-3 text-right align-top">
                         <PortfolioSignalSummary item={signal} loading={portfolioSignalsLoading} />
                       </td>
