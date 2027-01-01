@@ -943,6 +943,25 @@ class PortfolioServiceTestCase(unittest.TestCase):
         later = self.service.get_portfolio_snapshot(account_id=aid, as_of=date(2026, 1, 7))
         self.assertIsNone(later["accounts"][0]["positions"][0]["daily_pnl_base"])
 
+    def test_daily_pnl_on_non_trading_day_uses_latest_session(self) -> None:
+        # 2026-01-10 is a Saturday; the latest session is Friday 2026-01-09.
+        aid = self._create_account_with_position(
+            market="cn", currency="CNY", symbol="600519", quantity=100, price=8,
+            close=9, close_date=date(2026, 1, 8),
+        )
+        self._save_close("600519", date(2026, 1, 9), 10)
+
+        snapshot = self.service.get_portfolio_snapshot(account_id=aid, as_of=date(2026, 1, 10))
+        pos = snapshot["accounts"][0]["positions"][0]
+        self.assertEqual(pos["price_date"], "2026-01-09")
+        self.assertAlmostEqual(pos["daily_pnl_base"], 100)
+        self.assertAlmostEqual(pos["daily_change_pct"], (10 / 9 - 1) * 100, places=6)
+
+        # A stale bar from an earlier session still cannot stand in for a trading day.
+        stale = self.service.get_portfolio_snapshot(account_id=aid, as_of=date(2026, 1, 12))
+        self.assertIsNone(stale["accounts"][0]["positions"][0]["daily_pnl_base"])
+        self.assertIsNone(stale["accounts"][0]["positions"][0]["daily_change_pct"])
+
     def test_snapshot_fifo_vs_avg_on_partial_sell(self) -> None:
         account = self.service.create_account(name="Main", broker="Demo", market="cn", base_currency="CNY")
         aid = account["id"]

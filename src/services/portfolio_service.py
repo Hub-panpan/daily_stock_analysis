@@ -1372,11 +1372,14 @@ class PortfolioService:
         fx_stale = fx_stale or stale_pos
 
         @lru_cache(maxsize=None)
-        def previous_session(market: str) -> Optional[date]:
+        def session_pair(market: str) -> Tuple[Optional[date], Optional[date]]:
+            """Latest session on or before as_of and the one before it."""
             sessions = get_trading_dates(market, as_of_date - timedelta(days=32), as_of_date)
-            if sessions is None or len(sessions) < 2 or sessions[-1].date() != as_of_date:
-                return None
-            return sessions[-2].date()
+            if sessions is None or len(sessions) == 0:
+                return None, None
+            latest = sessions[-1].date()
+            prior = sessions[-2].date() if len(sessions) >= 2 else None
+            return latest, prior
 
         for pos in position_rows:
             key = (pos["symbol"], pos["market"], pos["currency"])
@@ -1395,10 +1398,12 @@ class PortfolioService:
                     pos["cycle_return_pct"] = round(pnl / net * 100, 8)
 
             pos["daily_pnl_base"] = pos["daily_change_pct"] = None
-            if (not pos["price_available"] or pos["price_stale"]
-                    or pos["price_date"] != as_of_date.isoformat()):
+            if not pos["price_available"] or pos["price_stale"]:
                 continue
-            prior_day = previous_session(pos["market"])
+            latest_session, prior_day = session_pair(pos["market"])
+            # Weekend and holiday snapshots keep the latest completed session's move.
+            if latest_session is None or pos["price_date"] != latest_session.isoformat():
+                continue
             if prior_day is None:
                 continue
             prior = self.repo.get_latest_close_with_date(
