@@ -5,6 +5,7 @@ import { LineChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'rec
 import api from '../api';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import { Drawer } from '../components/common/Drawer';
+import { parseRotationReport } from '../utils/rotationReport';
 import './rotation.css';
 
 type Row = {
@@ -173,6 +174,29 @@ export default function RotationPage() {
     </th>
   );
   const group = info?.group;
+  const renderReportBody = (report?: string) => {
+    if (!report) return null;
+    const { aiModel, aiText, quantitative, disclaimer } = parseRotationReport(report);
+    if (!aiText) return <article>{report}</article>;
+    return (
+      <>
+        <div className="rot-ai">
+          <div className="rot-ai-head">
+            <span className="rot-ai-badge">{t('AI 解读', 'AI commentary')}</span>
+            {aiModel && <code className="rot-ai-model">{aiModel}</code>}
+          </div>
+          <p className="rot-ai-body">{aiText}</p>
+          {disclaimer && <p className="rot-ai-note">{disclaimer}</p>}
+        </div>
+        {quantitative && (
+          <details className="rot-raw">
+            <summary>{t('量化播报原文', 'Quantitative broadcast text')}</summary>
+            <article>{quantitative}</article>
+          </details>
+        )}
+      </>
+    );
+  };
   const scheduleLabel = [
     info?.enabled
       ? t('交易日大盘复盘后运行', 'After market review') + ' · ' + info.times.join(' / ')
@@ -525,7 +549,7 @@ export default function RotationPage() {
             {entry?.report && (
               <details open>
                 <summary>{t('本期量化与 AI 解读', 'Quantitative and AI report')}</summary>
-                <article>{entry.report}</article>
+                {renderReportBody(entry.report)}
               </details>
             )}
             {preview?.state === 'interpreting' && (
@@ -606,7 +630,7 @@ export default function RotationPage() {
                     {t('查看当日排名', 'View ranking')}
                   </button>
                 )}
-                <article>{h.report}</article>
+                {renderReportBody(h.report)}
               </details>
             ))}
           </>
