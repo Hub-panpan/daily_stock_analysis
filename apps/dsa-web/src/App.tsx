@@ -23,6 +23,7 @@ const WatchlistPage = lazy(() => import("./pages/WatchlistPage"));
 const EthPage = lazy(() => import('./pages/EthPage'));
 const EtfBoardPage = lazy(() => import('./pages/EtfBoardPage'));
 const IndexBoardPage = lazy(() => import('./pages/IndexBoardPage'));
+const SectorsPage = lazy(() => import('./pages/SectorsPage'));
 const RotationPage = lazy(() => import('./pages/RotationPage'));
 const HomePage = lazy(() => import('./pages/HomePage'));
 const BacktestPage = lazy(() => import('./pages/BacktestWorkspacePage'));
@@ -115,6 +116,7 @@ const routeChildren = [
   { path: '/eth', element: <EthPage /> },
   { path: '/etf', element: <EtfBoardPage /> },
   { path: '/indices', element: <IndexBoardPage /> },
+  { path: '/sectors', element: <SectorsPage /> },
   { path: '/rotation', element: <RotationPage /> },
   { path: '/chat', element: <ChatPage /> },
   { path: '/portfolio', element: <PortfolioPage /> },

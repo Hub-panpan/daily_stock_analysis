@@ -17,6 +17,7 @@ const TITLES: Record<string, { title: UiTextKey; description: UiTextKey }> = {
   '/eth': { title: 'layout.nav.eth', description: 'layout.route.eth.description' },
   '/etf': { title: 'layout.nav.etf', description: 'layout.route.etf.description' },
   '/indices': { title: 'layout.route.indices.title', description: 'layout.route.indices.description' },
+  '/sectors': { title: 'layout.nav.sectors', description: 'layout.route.sectors.description' },
   '/rotation': { title: 'layout.nav.rotation', description: 'layout.route.rotation.description' },
   '/chat': { title: 'layout.route.chat.title', description: 'layout.route.chat.description' },
   '/portfolio': { title: 'layout.route.portfolio.title', description: 'layout.route.portfolio.description' },

@@ -10,7 +10,7 @@ vi.mock('../../components/stock-diagnosis/StrategyPanel',()=>({default:()=>null}
 vi.mock('../../api',()=>({default:{get:async (path:string)=>({data:path==='/api/v1/etf'?{
   total:3,fund_date:funds.date,screened:true,date:'2026-12-18',latest:'2026-12-18',rules:{b1:'低吸',b2:'突破'},
   rows:[200,-100,null].map((flow,i)=>({code:['510300','159915','510500'][i],name:'ETF'+i,
-    flow,category:'宽基',hits:['b1','b2'],close:1,change:1,scale:1e9,amount:100,index:'000300',benchmark:'沪深300'})),
+    flow,premium:[0.2,-0.1,null][i],theme:i===0?'机器人':'',category:'宽基',hits:['b1','b2'],close:1,change:1,scale:1e9,amount:100,index:'000300',benchmark:'沪深300'})),
  }:{bars:[{close:1}]}})}}));
 
 it('separates dual confirmation, divergence and missing flow, and respects watchlist aliases',async()=>{
@@ -57,4 +57,18 @@ it('updates pending funds on return while retaining the quote date',async()=>{
   expect(await screen.findByText('资金日期 2026-12-18')).toBeInTheDocument();
   expect(screen.getByText('行情日期 2026-12-18')).toBeInTheDocument();
   expect(screen.queryByText('份额待更新')).toBeNull();
+});
+
+it('filters themes and keeps all same-index funds with missing premiums last',async()=>{
+  render(<MemoryRouter><EtfBoardPage/></MemoryRouter>);
+  await screen.findByRole('option',{name:'机器人'});
+  fireEvent.change(screen.getByLabelText('细分主题'),{target:{value:'机器人'}});
+  expect(within(screen.getByLabelText('ETF 排行列表')).queryByText('159915')).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:/同指数 3 只/}));
+  const table=within(screen.getByRole('table',{name:'同指数基金比较'}));
+  const sort=table.getByRole('button',{name:/收盘折溢价/});
+  fireEvent.click(sort);
+  fireEvent.click(sort);
+  expect(table.getAllByRole('row')[1]).toHaveTextContent('159915');
+  expect(table.getAllByRole('row')[3]).toHaveTextContent('510500');
 });

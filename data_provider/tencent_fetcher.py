@@ -446,3 +446,17 @@ def _extract_kline_rows(payload: dict[str, Any], *, symbol: str) -> list[dict[st
             }
         )
     return result
+
+
+def etf_closing_amounts(symbols, day):
+    """Only confirmed closing quotes, with amounts converted to yuan."""
+    fetcher = TencentFetcher()
+    for start in range(0, len(symbols), _QUOTE_BATCH_SIZE):
+        batch = symbols[start:start + _QUOTE_BATCH_SIZE]
+        result = fetcher._request_quotes(tuple(batch), timeout=(3, 6))
+        for symbol, payload in _QUOTE_ROW.findall(result):
+            if symbol not in batch:
+                continue
+            quote = _parse_market_quote(symbol, payload, day.replace("-", ""), require_close=True)
+            if quote and quote.change is not None:
+                yield symbol, float(payload.split("~")[3]), quote.amount_yuan

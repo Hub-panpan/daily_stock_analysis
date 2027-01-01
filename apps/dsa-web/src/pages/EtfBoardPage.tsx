@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowDown, ArrowUp, RefreshCw, Star } from 'lucide-react';
 import api from '../api';
@@ -10,11 +10,15 @@ import IndexChart, { type ChartSignal } from '../components/index-board/IndexCha
 import StrategyPanel, { type DiagnosisRule } from '../components/stock-diagnosis/StrategyPanel';
 import './etfBoard.css';
 
-type Row = {code:string; name:string; category:string; close:number; change:number|null; amount:number|null;
+type Row = {
+  theme?:string; premium?:number|null; nav?:number|null; nav_source?:string; amount_source?:string; quote_source?:string; adjusted?:boolean;
+  sector?:{name:string;kind:string;code:string;signals:string[];ready:boolean};
+  rotation?:{rank:number;corr20:number|null;corr60:number|null};
+  code:string; name:string; category:string; close:number; change:number|null; amount:number|null;
   scale:number|null; flow:number|null; estimated:boolean; index:string; benchmark:string; hits:string[]};
 type Board = {fund_date:string|null; rows:Row[]; latest:string; date:string; total:number; rules:Record<string,string>; screened:boolean;
   failed:number|null; insufficient:number|null};
-type Flow = {date:string; shares:number|null; delta:number|null; nav:number|null; flow:number|null; scale:number|null};
+type Flow = {split?:number;date:string; shares:number|null; delta:number|null; nav:number|null; flow:number|null; scale:number|null};
 type Holdings = {date?:string;source:string;items:{code:string;name:string;weight?:number|null}[]};
 type Detail = {signals?:{markers:{group:string;date:string;rules:string[]}[]};bars:IndexBar[];indicators:SeriesIndicator[];rules:DiagnosisRule[];date:string};
 const categories=['全部','宽基','行业/主题','债券','货币','跨境','商品','策略','增强'];
@@ -24,7 +28,7 @@ const format=(v:number|null)=>v==null?'—':Math.abs(v)>=1e8?(v/1e8).toFixed(2)+
 const pct=(v:number|null)=>v==null?'—':(v>0?'+':'')+v.toFixed(2)+'%';
 const tone=(v:number|null)=>!v?'':v>0?'et-up':'et-down';
 const indexFamily=(key:string)=>({'399300':'000300','399905':'000905'} as Record<string,string>)[key]??key;
-const tabs=['战法匹配','资金趋势','成分股','同标的'];
+const tabs=['战法匹配','资金趋势','成分股','同指数对比'];
 const columns={flow:'净申赎',change:'涨跌幅',scale:'规模',amount:'成交额'};
 type Sort=keyof typeof columns;
 const sum=(rows:Row[])=>rows.length?rows.reduce((v,r)=>v+(r.flow??0),0):null;
@@ -51,7 +55,7 @@ function Trend({day,code}:{day:string;code:string}) {
     </div>
     <div className="flex justify-between py-1 text-secondary-text"><span>{data[0].date}</span>净申赎估算 · 近 20 个交易日<span>{day}</span></div>
     <table><thead><tr>{['日期','份额','份额变化','单位净值','净申赎','规模'].map(x=><th key={x}>{x}</th>)}</tr></thead>
-      <tbody>{[...data].reverse().map(r=><tr key={r.date}><td>{r.date}</td><td>{format(r.shares)}</td><td className={tone(r.delta)}>{format(r.delta)}</td>
+      <tbody>{[...data].reverse().map(r=><tr key={r.date}><td>{r.date}{r.split && r.split!==1 ? <small className="block text-cyan">份额折算 ×{r.split}</small>:null}</td><td>{format(r.shares)}</td><td className={tone(r.delta)}>{format(r.delta)}</td>
         <td>{r.nav??'—'}</td><td className={tone(r.flow)}>{format(r.flow)}</td><td>{format(r.scale)}</td></tr>)}</tbody></table>
   </div>;
 }
@@ -78,9 +82,33 @@ function Constituents({code}:{code:string}) {
   </div>;
 }
 
+function PeerComparison({row,rows,select}:{row:Row;rows:Row[];select:(code:string)=>void}){
+  const [by,setBy]=useState<Sort|'premium'>('amount');
+  const [asc,setAsc]=useState(false);
+  if(!row.index)return <p className="p-3">暂无可核验的跟踪指数，暂不分组。</p>;
+  const peers=rows.filter(r=>indexFamily(r.index)===indexFamily(row.index)).sort((a,b)=>{
+    const x=a[by],y=b[by];
+    return x==null?(y==null?0:1):y==null?-1:asc?x-y:y-x;
+  });
+  const measures={amount:'成交额',scale:'规模',flow:'净申赎',premium:'收盘折溢价',change:'涨跌幅'};
+  return <div className="p-3 min-w-0">
+    <div className="et-row mb-2"><strong>{row.benchmark||row.index}</strong>
+      <span>有行情 {peers.length} 只</span><span className="text-secondary-text">含当前 ETF · 点击列名排序</span></div>
+    <div className="overflow-auto"><table aria-label="同指数基金比较" className="et-peers"><thead><tr><th>场内 ETF</th>
+      {(Object.keys(measures) as (keyof typeof measures)[]).map(k=><th key={k} aria-sort={by===k?(asc?'ascending':'descending'):'none'}>
+        <button onClick={()=>{setAsc(by===k?!asc:false);setBy(k);}}>{measures[k]} {by===k?(asc?'↑':'↓'):'↕'}</button></th>)}
+    </tr></thead><tbody>{peers.map(r=><tr key={r.code} className={r.code===row.code?'bg-primary/10':''}>
+      <td><button onClick={()=>select(r.code)} className="text-left">{r.name}<small className="block text-secondary-text">{r.code}</small></button></td>
+      <td>{format(r.amount)}</td><td>{format(r.scale)}</td><td className={tone(r.flow)}>{format(r.flow)}{r.estimated&&r.flow!=null?'*':''}</td>
+      <td className={tone(r.premium??null)}>{pct(r.premium??null)}</td><td className={tone(r.change)}>{pct(r.change)}</td>
+    </tr>)}</tbody></table></div>
+  </div>;
+}
+
 function DetailPane({row,next,board,select,watch,toggle,changing}:{row:Row;next?:string;board:Board;select:(code:string)=>void;
   watch:boolean;toggle:()=>void;changing:boolean}) {
   const [tab,setTab]=useState(tabs[0]);
+  const tabsRef=useRef<HTMLDivElement>(null);
   const [period,setPeriod]=useState('daily');
   const [markers,setMarkers]=useState(true);
   const [cache,setCache]=useState(()=>new Map<string,Detail>());
@@ -117,7 +145,13 @@ function DetailPane({row,next,board,select,watch,toggle,changing}:{row:Row;next?
       }).catch(()=>{ /* Selecting the symbol retries through the regular request. */ }),280);
     return ()=>{clearTimeout(timer);c.abort();};
   },[data,next,period,board.date,cache]);
-  const peers=board.rows.filter(r=>row.index && indexFamily(r.index)===indexFamily(row.index) && r.code!==row.code).sort((a,b)=>(b.amount??0)-(a.amount??0));
+  const peers = row.index ? board.rows.filter(r=>indexFamily(r.index)===indexFamily(row.index)) : [];
+  const rank = (k:'scale'|'amount') => {
+    const value=row[k];
+    const valid=peers.filter(r=>r[k]!=null);
+    if(value==null || valid.length<2)return '';
+    return ' · 第 '+(1+valid.filter(r=>r[k]! > value).length)+'/'+valid.length;
+  };
   return <section className="et-panel min-w-0 overflow-hidden">
     <header className="space-y-2 p-3">
       <div className="et-row">
@@ -127,8 +161,21 @@ function DetailPane({row,next,board,select,watch,toggle,changing}:{row:Row;next?
         <Link className="text-cyan" to={'/backtest?mode=rules&code='+row.code}>战法回测 ↗</Link>
       </div>
       <div className="et-row text-secondary-text"><span>{row.benchmark||'跟踪指数'} {row.index||'待补充'}</span>
-        <span>成交 {format(row.amount)}</span><span>规模 {format(row.scale)}</span>
-        <span>净申赎 <b className={tone(row.flow)}>{format(row.flow)}</b></span></div>
+        <span title={'成交额来源 '+(row.amount_source??'—')}>成交 {format(row.amount)}{rank('amount')}</span><span>规模 {format(row.scale)}{rank('scale')}</span>
+        <span>净申赎 <b className={tone(row.flow)}>{format(row.flow)}{row.estimated&&row.flow!=null?'*':''}</b></span></div>
+      <div className="et-row et-context">
+        <span title={row.nav_source}>单位净值 <b>{row.nav?.toFixed(4)??'—'}</b></span>
+        <span title="同日收盘价与单位净值之比减一，非盘中 IOPV">收盘折溢价 <b className={tone(row.premium??null)}>{pct(row.premium??null)}</b></span>
+        {row.index&&<button onClick={()=>{
+          setTab(tabs[3]);
+          requestAnimationFrame(()=>tabsRef.current?.scrollIntoView?.({block:'start'}));
+        }}>同指数 {peers.length} 只 ↘</button>}
+        {row.sector?<Link className="text-cyan" title="按主题推断，查看相关板块最新快照" to={'/sectors?kind='+row.sector.kind+'&code='+row.sector.code}>
+          相关板块 · {row.sector.name} {row.sector.ready?row.sector.signals.join('/')||'无信号':'样本不足'} ↗</Link>:row.theme&&<span>主题 · {row.theme}</span>}
+        {row.rotation&&<Link className="text-cyan" to="/rotation">轮动 #{row.rotation.rank} · 20日 {row.rotation.corr20?.toFixed(3)??'—'} / 60日 {row.rotation.corr60?.toFixed(3)??'—'} ↗</Link>}
+        {row.adjusted&&<span>区间已复权</span>}
+        {row.amount_source&&row.amount_source!==row.quote_source&&<span>{row.amount_source}补成交额</span>}
+      </div>
       <div className="et-row">{Object.entries({daily:'日K',weekly:'周K',monthly:'月K'}).map(([k,v])=>
         <button key={k} aria-pressed={period===k} onClick={()=>setPeriod(k)}>{v}</button>)}
         <button aria-pressed={trend} onClick={()=>setTrend(!trend)}>多空线</button>
@@ -144,15 +191,13 @@ function DetailPane({row,next,board,select,watch,toggle,changing}:{row:Row;next?
     </header>
     {data?.bars.length?<IndexChart key={'chart-'+id} replayMode initialWindowMonths={6} rightOffset={16} signals={signals} bars={data.bars} indicators={data.indicators} ma={false} trend={trend} subs={subs} unit="" regimes={false} brickVersion="original"/>:
       <div className="grid h-72 place-items-center">{detail?.id===id?detail.error||'暂无日线':'正在加载行情…'}</div>}
-    <div className="et-row border-y border-border p-2">{tabs.map(x=><button key={x} aria-pressed={x===tab} onClick={()=>setTab(x)}>{x}</button>)}</div>
+    <div ref={tabsRef} className="et-row border-y border-border p-2 scroll-mt-16">{tabs.map(x=><button key={x} aria-pressed={x===tab} onClick={()=>setTab(x)}>{x}</button>)}</div>
     {tab===tabs[0] && <StrategyPanel key={'diagnosis-'+id} embedded rules={data?.rules} date={data?.date} error={detail?.id===id?detail.error??'':''}/>}
     {tab===tabs[1] && (board.fund_date
       ? <Trend key={'flow-'+id+'-'+board.fund_date+'-'+row.flow} day={board.fund_date} code={row.code}/>
       : <p className="p-3">暂无完整资金区间</p>)}
     {tab===tabs[2] && <Constituents key={'holdings-'+row.code} code={row.code}/>}
-    {tab===tabs[3] && <div className="p-3">{!peers.length?'暂无同指数标的':peers.map(x=>
-      <button className="mb-1 flex w-full justify-between" key={x.code} onClick={()=>select(x.code)}><span>{x.name} · {x.code}</span>
-        <span className={tone(x.change)}>{pct(x.change)}</span>成交 {format(x.amount)}</button>)}</div>}
+    {tab===tabs[3] && <PeerComparison row={row} rows={board.rows} select={select}/>}
   </section>;
 }
 
@@ -161,6 +206,7 @@ export default function EtfBoardPage(){
   const [day,setDay]=useState('');
   const [period,setPeriod]=useState(1);
   const [revision,reload]=useState(0);
+  const [theme,setTheme]=useState('');
   const [category,setCategory]=useState('全部');
   const [query,setQuery]=useState('');
   const [related,setRelated]=useState<{q:string;codes:string[];coverage:number}>();
@@ -241,7 +287,7 @@ export default function EtfBoardPage(){
         sessionStorage.setItem('etf-scan',data.task_id);setTask(data.task_id);
       }else{
         const {data}=await api.post(url+'/refresh',null,{params,timeout:180000});
-        setMessage(data.errors.length?'部分数据源暂不可用，保留已有数据':'份额与净值已刷新');reload(n=>n+1);
+        setMessage(data.errors.length?'部分数据源暂不可用，保留已有数据':'资金、指数和成交额已刷新');reload(n=>n+1);
       }
     }catch(e){setMessage(getParsedApiError(e).message);}
     finally{setBusy(false);}
@@ -256,8 +302,8 @@ export default function EtfBoardPage(){
     finally{setChanging(false);}
   }
   const rows=board?.rows??[];
-  const scope=rows.filter(r=>(!mine||watched.has(r.code)) && (!minimum||(r.scale??0)>=minimum*1e8)
-    && (!term||(r.name+r.code+r.index+indexFamily(r.index)+r.benchmark).toUpperCase().includes(term)||(related?.q===term && related.codes.includes(r.code)))
+  const scope=rows.filter(r=>(!theme||r.theme===theme) && (!mine||watched.has(r.code)) && (!minimum||(r.scale??0)>=minimum*1e8)
+    && (!term||(r.name+r.code+r.index+indexFamily(r.index)+r.benchmark+(r.theme??'')).toUpperCase().includes(term)||(related?.q===term && related.codes.includes(r.code)))
     && (!rule||r.hits.includes(rule)) && (direction==='全部流向'||(direction==='净流入'?(r.flow??0)>0:(r.flow??0)<0)));
   const pool=scope.filter(r=>category==='全部'||r.category===category);
   const inflows=pool.filter(r=>(r.flow??0)>0);
@@ -292,7 +338,7 @@ export default function EtfBoardPage(){
     setCode(id);
   }
   function reset(){
-    setPage(0);setQuick('');setCategory('全部');setQuery('');setMine(false);setMinimum(0);setRule('');setDirection('全部流向');setCode('');
+    setPage(0);setQuick('');setCategory('全部');setTheme('');setQuery('');setMine(false);setMinimum(0);setRule('');setDirection('全部流向');setCode('');
   }
   function filter(key:string){setQuick(quick===key||key==='候选'?'':key);setPage(0);setCode('');}
   const known=pool.filter(x=>x.flow!=null);
@@ -306,7 +352,7 @@ export default function EtfBoardPage(){
       <span>有行情 {rows.length}</span><span>可估算 {rows.filter(r=>r.flow!=null).length}</span>
       <span className="ml-auto text-cyan" role="status">{message}</span>
       <button disabled={lock||!board} onClick={()=>update(true)}>计算战法</button>
-      <button disabled={lock||!board} onClick={()=>update(false)}><RefreshCw size={13}/>刷新份额</button>
+      <button disabled={lock||!board} onClick={()=>update(false)}><RefreshCw size={13}/>刷新数据</button>
     </header>
     <div className="et-row et-panel p-2">
       <input maxLength={32} className="min-w-40 flex-1" placeholder="搜 ETF、指数或已缓存成分股" value={query} onChange={e=>{setQuery(e.target.value);setPage(0);}}/>
@@ -314,6 +360,9 @@ export default function EtfBoardPage(){
         onChange={e=>{setDay(e.target.value);setBoard(undefined);setPage(0);setMessage('');setQuick('');setRule('');reload(n=>n+1);}}/>
       <select aria-label="统计区间" value={period} disabled={lock} onChange={e=>{setPeriod(Number(e.target.value));setBoard(undefined);setPage(0);}}>
         {[1,3,5,10,20].map(n=><option key={n} value={n}>近 {n} 日</option>)}</select>
+      <select aria-label="细分主题" value={theme} onChange={e=>{setTheme(e.target.value);setCategory('全部');setQuick('');setPage(0);setCode('');}}>
+        <option value="">全部主题</option>{[...new Set(rows.map(r=>r.theme).filter(Boolean))].sort().map(t=><option key={t} value={t}>{t}</option>)}
+      </select>
       <select aria-label="资金方向" value={direction} onChange={e=>{setDirection(e.target.value);setPage(0);setQuick('');}}>
         {['全部流向','净流入','净流出'].map(x=><option key={x}>{x}</option>)}</select>
       <select aria-label="基金规模" value={minimum} onChange={e=>{setMinimum(Number(e.target.value));setPage(0);}}>
@@ -374,7 +423,7 @@ export default function EtfBoardPage(){
         {selected?<DetailPane key={revision} next={list[list.indexOf(selected)+1]?.code} board={board} row={selected} select={choose} watch={watched.has(selected.code)} changing={changing} toggle={()=>toggle(selected.code)}/>:
           <div className="et-panel grid min-h-44 place-items-center">请选择 ETF</div>}
       </div>
-      <footer className="text-secondary-text">逐日份额变化 × 单位净值，* 表示区间内使用过收盘价估算。缺份额时显示 —。估算含各类持有人，拆分及合并可能影响结果。分类按名称推断，同标的按当前指数代码匹配。</footer>
+      <footer className="text-secondary-text">逐日份额变化 × 单位净值，* 表示区间内使用过收盘价估算。缺份额时显示 —。已剔除已知份额折算影响。收盘折溢价仅用同日净值。成交及规模名次按同指数有效数据计算。主题与相关板块按当前指数及基金名称推断。</footer>
     </>}
   </main>;
 }

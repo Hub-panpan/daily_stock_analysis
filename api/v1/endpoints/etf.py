@@ -18,7 +18,7 @@ def target(day):
 
 
 def validate(code):
-    names = {row["market"].lower()+row["code"] for row in service.load_etf_names() if row["code"] == code}
+    names = {row["market"].lower() + row["code"] for row in service.load_etf_names() if row["code"] == code}
     if not names:
         raise HTTPException(404, "未找到 ETF")
     return list(names)
@@ -33,9 +33,11 @@ def board(day: date | None = None, period: int = Query(1, ge=1, le=20), db=Depen
 
 
 @router.post("/refresh")
-def refresh(day: date | None = None, period: int = Query(1, ge=1, le=20)):
+def refresh(day: date | None = None, period: int = Query(1, ge=1, le=20), db=Depends(get_database_manager)):
     try:
-        return {"errors": service.refresh(target(day), period+1, force=True)}
+        selected = target(day)
+        errors = service.refresh(selected, period + 1, force=True)
+        return {"errors": errors + service.supplement(db, selected, force=True)}
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -45,7 +47,7 @@ def search(q: str = Query(min_length=2, max_length=32)):
     matches = []
     count = 0
     for row in service.load_etf_names():
-        data = service.read("holdings_"+row["code"])
+        data = service.read("holdings_" + row["code"])
         if not data.get("items"):
             continue
         count += 1

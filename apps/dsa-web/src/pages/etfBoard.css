@@ -34,3 +34,7 @@
   .et-list table {font-size:11px;letter-spacing:-.2px}
   .et-board .et-list :is(th,td) {padding-inline:2px}
 }
+.et-context {background:var(--et-active);border-radius:9px;padding:7px 10px;column-gap:14px}
+.et-context b {font-size:13px}
+.et-peers td:first-child {white-space:normal;min-width:110px}
+.et-peers tbody tr:hover {background:var(--et-active)}

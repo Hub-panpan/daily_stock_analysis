@@ -7,6 +7,7 @@ from datetime import date
 from src.services.index_board_service import CATALOG, IndexBoardService
 
 router = APIRouter()
+SectorKind = Literal["industry", "concept", "style", "region"]
 Key = Literal["sh", "sz", "star50", "growth", "amv"]
 Window = Literal["1y", "2y", "5y", "all"]
 
@@ -82,3 +83,41 @@ def rotation_preview():
     if not config.amv_rotation_group:
         raise HTTPException(409, detail="AMV_ROTATION_GROUP is not configured")
     return preview(config)
+
+
+@router.get("/sectors/{kind}")
+def sector_board(kind: SectorKind, code: str | None = Query(None, pattern=r"^[0-9]{6}$"),
+                 scanned: bool = False):
+    from src.services.sector_scan import snapshot
+    try:
+        return snapshot(kind, code)
+    except KeyError as exc:
+        raise HTTPException(404, detail="Missing or incomplete TDX history") from exc
+
+
+@router.post("/sectors/scan/start", status_code=202)
+def sector_scan_start():
+    from src.services.sector_scan import start
+    if not start():
+        raise HTTPException(409, detail="Scan already running")
+    return {"running": True}
+
+
+@router.get("/sectors/{kind}/report")
+def sector_report(kind: SectorKind, day: date | None = None):
+    from src.services.sector_scan import report
+    try:
+        return report(kind, day.isoformat() if day else None)
+    except ValueError as exc:
+        raise HTTPException(422, detail="Invalid trading day") from exc
+
+
+@router.get("/sectors/{kind}/members")
+def sector_members(kind: SectorKind, code: str = Query(pattern=r"^[0-9]{6}$")):
+    from src.services.sector_scan import members
+    if not any(item["code"] == code for item in sector_board(kind, None)["items"]):
+        raise HTTPException(404, detail="Unknown sector")
+    try:
+        return members(kind, code)
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(502, detail="Members unavailable") from exc
