@@ -19,6 +19,7 @@ interface ShareImageButtonProps {
   reportTitle: string;
   reportLanguage?: ReportLanguage;
   className?: string;
+  iconOnly?: boolean;
 }
 
 const safeFilenamePart = (value: string): string => {
@@ -40,6 +41,7 @@ export const ShareImageButton: React.FC<ShareImageButtonProps> = ({
   reportTitle,
   reportLanguage = 'zh',
   className = '',
+  iconOnly = false,
 }) => {
   const desktopRuntime = typeof window !== 'undefined' ? (window as DesktopWindow).dsaDesktop : undefined;
   const renderDesktopShareImage = desktopRuntime?.renderShareImage;
@@ -196,14 +198,14 @@ export const ShareImageButton: React.FC<ShareImageButtonProps> = ({
           type="button"
           onClick={() => void handleShare()}
           disabled={state === 'loading'}
-          className={`home-surface-button flex h-10 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-3 text-sm font-medium text-secondary-text hover:text-foreground disabled:opacity-50 ${className}`}
+          className={`home-surface-button flex h-10 shrink-0 items-center justify-center whitespace-nowrap rounded-lg text-sm font-medium text-secondary-text hover:text-foreground disabled:opacity-50 ${iconOnly ? 'w-10 gap-0 px-0' : 'gap-2 px-3'} ${className}`}
           aria-label={tooltipText}
         >
           {state === 'loading' ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" /> : null}
           {state === 'success' ? <Check className="h-5 w-5 text-success" aria-hidden="true" /> : null}
           {state === 'error' ? <TriangleAlert className="h-5 w-5 text-danger" aria-hidden="true" /> : null}
           {state === 'idle' || state === 'ready' ? <Share2 className="h-5 w-5" aria-hidden="true" /> : null}
-          <span>{tooltipText}</span>
+          {iconOnly ? null : <span>{tooltipText}</span>}
         </button>
       </span>
     </Tooltip>

@@ -95,6 +95,7 @@ export const getRequestedPhaseLabel = (
 export const getMarketPhaseSummaryLabel = (
   summary?: MarketPhaseSummary | null,
   language?: ReportLanguage | null,
+  options?: { includePrefix?: boolean },
 ): string | null => {
   if (!summary) {
     return null;
@@ -108,6 +109,9 @@ export const getMarketPhaseSummaryLabel = (
 
   const market = (summary.market || '').trim().toUpperCase();
   const value = market ? `${market} · ${phaseLabel}` : phaseLabel;
+  if (options?.includePrefix === false) {
+    return value;
+  }
   return `${TEXT[reportLanguage].finalPrefix}: ${value}`;
 };
 

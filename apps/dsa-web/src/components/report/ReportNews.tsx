@@ -150,6 +150,25 @@ export const ReportNews: React.FC<ReportNewsProps> = ({ recordId, limit = 8, lan
                 <div className="flex-1 min-w-0 text-left">
                   <p className="home-news-title text-sm font-medium leading-6 text-foreground text-left">
                     {item.title}
+                    {item.url && (
+                      <a
+                        href={item.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="home-accent-pill-link ml-1.5 inline-flex translate-y-[-2px] items-center gap-1 whitespace-nowrap px-2 py-0.5 align-middle text-xs"
+                        aria-label={text.openLink}
+                      >
+                        {text.openLink}
+                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeWidth={2}
+                            d="M14 3h7m0 0v7m0-7L10 14"
+                          />
+                        </svg>
+                      </a>
+                    )}
                   </p>
                   {item.snippet && (
                     <p className="home-news-snippet mt-2 text-sm leading-6 text-secondary-text text-left overflow-hidden [display:-webkit-box] [-webkit-line-clamp:3] [-webkit-box-orient:vertical]">
@@ -169,25 +188,6 @@ export const ReportNews: React.FC<ReportNewsProps> = ({ recordId, limit = 8, lan
                     </div>
                   )}
                 </div>
-                {item.url && (
-                  <a
-                    href={item.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="home-accent-pill-link shrink-0 whitespace-nowrap px-2.5 py-1 text-xs"
-                    aria-label={text.openLink}
-                  >
-                    {text.openLink}
-                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={2}
-                        d="M14 3h7m0 0v7m0-7L10 14"
-                      />
-                    </svg>
-                  </a>
-                )}
               </div>
             </div>
           ))}

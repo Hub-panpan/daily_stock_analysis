@@ -71,6 +71,27 @@ def test_bad_import_does_not_partially_write(db, tmp_path, mode):
         assert session.scalar(select(func.count()).select_from(MarketSeriesDaily)) == 0
 
 
+def test_read_and_api_replay_as_of(db, tmp_path):
+    import_amv(dump(tmp_path, [bar("2026-11-19"), bar("2026-11-20", 11)]), db)
+    service = IndexBoardService(db)
+    replayed = service.read("amv", window="all", as_of=date(2026, 11, 19))
+    assert replayed["coverage_end"] == "2026-11-19"
+    assert replayed["latest"]["close"] == 10
+    assert replayed["change_pct"] is None
+    assert [row["date"] for row in replayed["data"]] == ["2026-11-19"]
+    latest = service.read("amv", window="all", as_of=date(2027, 1, 4))
+    assert latest["coverage_end"] == "2026-11-20"
+    assert latest["change_pct"] == pytest.approx(10)
+
+    app = FastAPI(); app.include_router(router, prefix='/index-board')
+    client = ApiClient(app)
+    with patch('api.v1.endpoints.index_board.IndexBoardService', return_value=service):
+        payload = client.get('/index-board/amv?window=all&as_of=2026-11-19').json()
+        assert payload["coverage_end"] == "2026-11-19"
+        assert payload["latest"]["date"] == "2026-11-19"
+        assert client.get('/index-board/amv?as_of=not-a-date').status_code == 422
+
+
 def test_week_month_aggregation():
     rows = [bar("2026-10-30", 11), bar("2026-11-02", 9), bar("2026-11-03", 12)]
     weekly = aggregate_bars(rows, "weekly")

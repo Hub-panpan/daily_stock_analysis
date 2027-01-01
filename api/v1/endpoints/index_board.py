@@ -53,8 +53,14 @@ def signals(period: Literal['daily', 'weekly', 'monthly'] = 'daily',
 
 
 @router.get("/{key}")
-def history(key: Key, period: Literal["daily", "weekly", "monthly"] = "daily", window: Window = "1y"):
-    return IndexBoardService().read(key, period, window)
+def history(
+    key: Key,
+    period: Literal["daily", "weekly", "monthly"] = "daily",
+    window: Window = "1y",
+    as_of: date | None = None,
+):
+    """Read a board series; ``as_of`` replays the state frozen at a past date for historical reports."""
+    return IndexBoardService().read(key, period, window, as_of=as_of)
 
 
 @router.post("/{key}/refresh")

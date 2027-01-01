@@ -7,8 +7,10 @@ import { normalizeReportLanguage, getReportText } from '../../utils/reportLangua
 
 interface ScoreGaugeProps {
   score: number;
-  size?: 'sm' | 'md' | 'lg';
+  size?: 'xs' | 'sm' | 'md' | 'lg';
   showLabel?: boolean;
+  /** Whether to render the "fear & greed index" caption above the ring. */
+  showTitle?: boolean;
   className?: string;
   language?: ReportLanguage;
 }
@@ -31,6 +33,7 @@ export const ScoreGauge: React.FC<ScoreGaugeProps> = ({
   score,
   size = 'md',
   showLabel = true,
+  showTitle = true,
   className = '',
   language = 'zh',
 }) => {
@@ -82,6 +85,7 @@ export const ScoreGauge: React.FC<ScoreGaugeProps> = ({
 
   // Size configuration for each gauge variant.
   const sizeConfig = {
+    xs: { width: 64, stroke: 5, fontSize: 'text-base', labelSize: 'text-[9px]', gap: 4 },
     sm: { width: 100, stroke: 8, fontSize: 'text-2xl', labelSize: 'text-xs', gap: 6 },
     md: { width: 140, stroke: 10, fontSize: 'text-4xl', labelSize: 'text-sm', gap: 8 },
     lg: { width: 180, stroke: 12, fontSize: 'text-5xl', labelSize: 'text-base', gap: 10 },
@@ -146,7 +150,7 @@ export const ScoreGauge: React.FC<ScoreGaugeProps> = ({
 
   return (
     <div className={cn('flex flex-col items-center', className)}>
-      {showLabel && (
+      {showLabel && showTitle && (
         <span className="label-uppercase mb-3 text-secondary-text">
           {text.fearGreedIndex}
         </span>

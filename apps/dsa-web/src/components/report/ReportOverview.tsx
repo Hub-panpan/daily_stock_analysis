@@ -4,6 +4,7 @@ import type {
   ReportMeta,
   ReportSummary as ReportSummaryType,
 } from '../../types/analysis';
+import { getSentimentLabel } from '../../types/analysis';
 import { Badge, Button, Card, ScoreGauge } from '../common';
 import { formatDateTime } from '../../utils/format';
 import { getMarketPhaseSummaryLabel, getPartialBarLabel } from '../../utils/marketPhase';
@@ -12,8 +13,10 @@ import {
   getReportText,
   normalizeReportLanguage,
 } from '../../utils/reportLanguage';
+import { Star } from 'lucide-react';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import { ShareImageButton } from './ShareImageButton';
+import { AmvRegimeCard } from './AmvRegimeCard';
 
 interface ReportOverviewProps {
   meta: ReportMeta;
@@ -175,11 +178,12 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
   const { t } = useUiLanguage();
   const reportLanguage = normalizeReportLanguage(meta.reportLanguage);
   const text = getReportText(reportLanguage);
+  const sentimentLabel = getSentimentLabel(summary.sentimentScore, reportLanguage);
   const patternRows = getCandlestickRows(
     details?.candlestickPatterns,
     reportLanguage,
   );
-  const marketPhaseLabel = getMarketPhaseSummaryLabel(meta.marketPhaseSummary, reportLanguage);
+  const marketPhaseLabel = getMarketPhaseSummaryLabel(meta.marketPhaseSummary, reportLanguage, { includePrefix: false });
   const partialBarLabel = meta.marketPhaseSummary?.isPartialBar === true
     ? getPartialBarLabel(reportLanguage)
     : null;
@@ -187,6 +191,13 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
     .filter((board) => normalizeBoardName(board?.name).length > 0);
   const boardSignals = buildBoardSignalMaps(details);
   const preparedRelatedBoards = buildPreparedRelatedBoards(relatedBoards, boardSignals);
+  const showWatchlist = Boolean(
+    watchlist && meta.reportType !== 'market_review' && meta.assetType !== 'index',
+  );
+  const inWatchlist = showWatchlist && watchlist ? watchlist.isInWatchlist(meta.stockCode) : false;
+  // AMV is an A-share market indicator: show it for A-share stocks and A-share indices only.
+  const showAmvCard = /^(?:(?:SH|SZ|BJ)\d{6}|\d{6}(?:\.(?:SH|SZ|SS|BJ))?|CSI\d{6}|\d{6}\.CSI)$/i
+    .test((meta.stockCode ?? '').trim());
 
   const getPriceChangeStyle = (changePct: number | undefined): React.CSSProperties | undefined => {
     if (changePct === undefined || changePct === null) {
@@ -253,10 +264,10 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* 主信息区 - 两列布局 */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
+      {/* 主信息区 - 有右侧活跃市值卡时两列布局，否则整行 */}
+      <div className={`grid grid-cols-1 gap-5 items-start ${showAmvCard ? 'lg:grid-cols-3' : ''}`}>
         {/* 左侧：股票信息与结论 */}
-        <div className="lg:col-span-2 space-y-5">
+        <div className={`space-y-5 ${showAmvCard ? 'lg:col-span-2' : ''}`}>
           {/* 股票头部 */}
           <Card variant="gradient" padding="md" className="home-report-hero">
             <div className="mb-5 flex items-start justify-between gap-3">
@@ -291,7 +302,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
                       {partialBarLabel}
                     </Badge>
                   ) : null}
-                  <span className="text-xs text-muted-text flex items-center gap-1">
+                  <span className="text-xs text-muted-text flex items-center gap-1 whitespace-nowrap">
                     <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
                     </svg>
@@ -299,11 +310,39 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
                   </span>
                 </div>
               </div>
-              <ShareImageButton
-                recordId={meta.id}
-                reportTitle={`${meta.stockName || meta.stockCode}-${meta.stockCode}`}
-                reportLanguage={reportLanguage}
-              />
+              <div className="flex shrink-0 flex-col items-end gap-1">
+                <div className="flex items-center gap-2">
+                  <ShareImageButton
+                    recordId={meta.id}
+                    reportTitle={`${meta.stockName || meta.stockCode}-${meta.stockCode}`}
+                    reportLanguage={reportLanguage}
+                    iconOnly
+                  />
+                  {showWatchlist && watchlist && (() => {
+                    const label = inWatchlist ? t('report.removeFromWatchlist') : t('report.addToWatchlist');
+                    return (
+                      <Button
+                        variant={inWatchlist ? 'danger-subtle' : 'secondary'}
+                        size="sm"
+                        isLoading={watchlist.isActioning}
+                        onClick={() => watchlist.onToggle(meta.stockCode)}
+                        aria-label={label}
+                        title={label}
+                        className="h-10 w-10 whitespace-nowrap p-0"
+                      >
+                        {inWatchlist
+                          ? <Star className="h-4 w-4" fill="currentColor" aria-hidden="true" />
+                          : <Star className="h-4 w-4" aria-hidden="true" />}
+                      </Button>
+                    );
+                  })()}
+                </div>
+                {showWatchlist && watchlist?.actionMessage && (
+                  <p role="status" className="text-[11px] text-secondary-text animate-in fade-in">
+                    {watchlist.actionMessage}
+                  </p>
+                )}
+              </div>
             </div>
 
             {/* 关键结论 */}
@@ -343,13 +382,13 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
             </div>
           </Card>
 
-          <div className="grid grid-cols-2 gap-2 md:gap-4 md:items-start">
+          <div className="grid grid-cols-2 gap-2 md:grid-cols-4 md:gap-4 items-stretch">
             {/* 操作建议 */}
             <Card
               variant="bordered"
               padding="sm"
               hoverable
-              className="home-panel-card home-insight-card"
+              className="home-panel-card home-insight-card h-full"
               style={{ ['--home-insight-tone' as string]: 'var(--home-strategy-buy)' }}
             >
               <div className="flex items-start gap-1.5 sm:gap-3">
@@ -372,7 +411,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
               variant="bordered"
               padding="sm"
               hoverable
-              className="home-panel-card home-insight-card"
+              className="home-panel-card home-insight-card h-full"
               style={{ ['--home-insight-tone' as string]: 'var(--home-strategy-take)' }}
             >
               <div className="flex items-start gap-1.5 sm:gap-3">
@@ -389,54 +428,72 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
                 </div>
               </div>
             </Card>
-          </div>
 
-          {preparedRelatedBoards.length > 0 && (
-            <Card variant="bordered" padding="sm" className="home-panel-card min-w-0 max-w-full text-left">
-              <section aria-label={text.relatedBoards} className="min-w-0 max-w-full">
-                <div className="mb-3 flex min-w-0 items-baseline gap-2">
-                  <span className="label-uppercase">{text.boardLinkage}</span>
-                  <h3 className="mt-0.5 text-base font-semibold text-foreground">{text.relatedBoards}</h3>
+            {/* 市场情绪 */}
+            <Card
+              variant="bordered"
+              padding="sm"
+              hoverable
+              className="home-panel-card home-insight-card h-full"
+              style={{ ['--home-insight-tone' as string]: 'hsl(var(--color-purple))' }}
+            >
+              <div className="flex items-start gap-1.5 sm:gap-3">
+                <div className="home-insight-icon size-6 sm:size-8 rounded-lg bg-purple/10 flex items-center justify-center flex-shrink-0">
+                  <svg className="w-4 h-4 text-purple" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <circle cx="12" cy="12" r="9" strokeWidth={1.5} />
+                    <circle cx="12" cy="12" r="4" strokeWidth={1.5} />
+                  </svg>
                 </div>
-
-                <div className="home-related-board-list flex min-h-6 w-full min-w-0 max-w-full flex-nowrap items-center gap-2 overflow-x-auto overscroll-x-contain touch-pan-x pb-1">
-                  {preparedRelatedBoards.map(renderBoardChip)}
+                <div className="min-w-0 space-y-1.5 [overflow-wrap:anywhere]">
+                  <h4 className="home-insight-title text-[11px] font-medium uppercase tracking-[0.16em]">{text.marketSentiment}</h4>
+                  <p className="home-insight-body text-sm leading-6">{sentimentLabel}</p>
                 </div>
-              </section>
-            </Card>
-          )}
-        </div>
-
-        {/* 右侧：情绪指标 / 自选操作 */}
-        <div className="flex flex-col space-y-4">
-          {watchlist && meta.reportType !== 'market_review' && meta.assetType !== 'index' && (
-            <Card variant="bordered" padding="sm" className="home-panel-card">
-              <div className="text-center space-y-3">
-                <span className="label-uppercase">{t('report.watchlist')}</span>
-                <div className="text-xs text-muted-text font-mono">{meta.stockCode}</div>
-                <Button
-                  variant={watchlist.isInWatchlist(meta.stockCode) ? 'danger-subtle' : 'secondary'}
-                  size="sm"
-                  isLoading={watchlist.isActioning}
-                  onClick={() => watchlist.onToggle(meta.stockCode)}
-                  className="w-full text-xs"
-                >
-                  {watchlist.isInWatchlist(meta.stockCode) ? t('report.removeFromWatchlist') : t('report.addToWatchlist')}
-                </Button>
-                {watchlist.actionMessage && (
-                  <p className="text-[11px] text-secondary-text animate-in fade-in">{watchlist.actionMessage}</p>
-                )}
               </div>
             </Card>
-          )}
-          <Card variant="bordered" padding="md" className="home-panel-card home-rail-card !overflow-visible">
-            <div className="text-center">
-              <h3 className="mb-5 text-sm font-medium tracking-wide text-foreground">{text.marketSentiment}</h3>
-              <ScoreGauge score={summary.sentimentScore} size="lg" language={reportLanguage} />
-            </div>
-          </Card>
+
+            {/* 情绪圆环：仅图标与分数 */}
+            <Card
+              variant="bordered"
+              padding="sm"
+              hoverable
+              className="home-panel-card home-insight-card h-full"
+              style={{ ['--home-insight-tone' as string]: 'hsl(var(--color-purple))' }}
+            >
+              <div className="flex h-full items-center justify-center">
+                <ScoreGauge
+                  score={summary.sentimentScore}
+                  size="xs"
+                  showLabel={false}
+                  language={reportLanguage}
+                />
+              </div>
+            </Card>
+          </div>
         </div>
+
+        {/* 右侧：活跃市值（仅 A 股） */}
+        {showAmvCard && (
+          <div className="flex flex-col space-y-4">
+            <AmvRegimeCard language={reportLanguage} asOf={meta.createdAt} />
+          </div>
+        )}
       </div>
+
+      {/* 关联板块：整行通栏，向右延伸至页面边缘 */}
+      {preparedRelatedBoards.length > 0 && (
+        <Card variant="bordered" padding="sm" className="home-panel-card w-full min-w-0 max-w-full text-left">
+          <section aria-label={text.relatedBoards} className="w-full min-w-0 max-w-full">
+            <div className="mb-3 flex min-w-0 items-baseline gap-2">
+              <span className="label-uppercase">{text.boardLinkage}</span>
+              <h3 className="mt-0.5 text-base font-semibold text-foreground">{text.relatedBoards}</h3>
+            </div>
+
+            <div className="home-related-board-list flex min-h-6 w-full min-w-0 max-w-full flex-nowrap items-center gap-2 overflow-x-auto overscroll-x-contain touch-pan-x pb-1">
+              {preparedRelatedBoards.map(renderBoardChip)}
+            </div>
+          </section>
+        </Card>
+      )}
     </div>
   );
 };

@@ -1,6 +1,10 @@
-import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import { ReportOverview } from '../ReportOverview';
+
+vi.mock('../../../api/indexBoard', () => ({
+  indexBoardApi: { history: vi.fn(() => new Promise(() => {})) },
+}));
 
 const baseMeta = {
   queryId: 'q-1',
@@ -44,8 +48,8 @@ describe('ReportOverview', () => {
       />,
     );
 
-    expect(screen.getByLabelText('市场阶段: CN · 盘中')).toBeInTheDocument();
-    expect(screen.getByText('市场阶段: CN · 盘中')).toBeVisible();
+    expect(screen.getByLabelText('CN · 盘中')).toBeInTheDocument();
+    expect(screen.getByText('CN · 盘中')).toBeVisible();
     expect(screen.getByLabelText('日线未完成')).toBeInTheDocument();
   });
 
@@ -75,7 +79,7 @@ describe('ReportOverview', () => {
       />,
     );
 
-    expect(screen.getByLabelText('Market phase: US · Post-market')).toBeInTheDocument();
+    expect(screen.getByLabelText('US · Post-market')).toBeInTheDocument();
     expect(screen.getByLabelText('Partial bar')).toBeInTheDocument();
   });
 
@@ -104,7 +108,7 @@ describe('ReportOverview', () => {
       />,
     );
 
-    expect(screen.getByText('市场阶段: 阶段未知')).toBeVisible();
+    expect(screen.getByText('阶段未知')).toBeVisible();
     expect(screen.queryByText('日线未完成')).not.toBeInTheDocument();
   });
 
@@ -230,6 +234,10 @@ describe('ReportOverview', () => {
     const boardLists = container.querySelectorAll('.home-related-board-list');
 
     expect(actionAdviceTitle.compareDocumentPosition(relatedBoardsRegion) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // 板块联动卡片独立于主栅格整行通栏，向右延伸至页面边缘
+    const relatedBoardsCard = relatedBoardsRegion.parentElement;
+    expect(relatedBoardsCard).toHaveClass('w-full', 'max-w-full');
+    expect(relatedBoardsCard?.closest('.grid')).toBeNull();
     expect(screen.getByText('关联板块')).toBeInTheDocument();
     expect(screen.getByText('沪股通')).toBeInTheDocument();
     expect(boardLists[0]).toHaveClass(
@@ -324,7 +332,7 @@ describe('ReportOverview', () => {
     expect(screen.getByText('-2.50%')).toBeInTheDocument();
   });
 
-  it('hides the stock-only watchlist card for index reports', () => {
+  it('hides the watchlist toggle for index reports', () => {
     render(
       <ReportOverview
         meta={{ ...baseMeta, stockCode: 'sh000016', assetType: 'index' }}
@@ -338,29 +346,30 @@ describe('ReportOverview', () => {
       />,
     );
 
-    expect(screen.queryByText('自选')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /自选/ })).not.toBeInTheDocument();
   });
 
-  it('keeps the stock-only watchlist card for stock reports', () => {
+  it('shows the watchlist toggle next to share for stock reports', () => {
+    const onToggle = vi.fn();
     render(
       <ReportOverview
         meta={{ ...baseMeta, stockCode: '600519', assetType: 'stock' }}
         summary={baseSummary}
         watchlist={{
-          isInWatchlist: () => false,
-          onToggle: () => {},
+          isInWatchlist: () => true,
+          onToggle,
           isActioning: false,
-          actionMessage: null,
+          actionMessage: '已移出自选',
         }}
       />,
     );
 
-    expect(screen.getByText('自选')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '加入自选' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '从自选删除' }));
+    expect(onToggle).toHaveBeenCalledWith('600519');
+    expect(screen.getByText('已移出自选')).toBeInTheDocument();
   });
 
-  it('keeps the stock-only watchlist card when assetType is absent (legacy)', () => {
+  it('keeps the watchlist toggle when assetType is absent (legacy)', () => {
     render(
       <ReportOverview
         meta={{ ...baseMeta, stockCode: '600519' }}
@@ -374,7 +383,60 @@ describe('ReportOverview', () => {
       />,
     );
 
-    expect(screen.getByText('自选')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '加入自选' })).toBeInTheDocument();
+  });
+
+  it('renders advice, trend prediction, sentiment text and a standalone gauge card in one row', () => {
+    render(
+      <ReportOverview
+        meta={{ ...baseMeta, stockCode: '600519', assetType: 'stock' }}
+        summary={baseSummary}
+      />,
+    );
+    const advice = screen.getByRole('heading', { name: '操作建议' });
+    const trend = screen.getByRole('heading', { name: '趋势预测' });
+    const sentiment = screen.getByRole('heading', { name: '市场情绪' });
+    expect(advice.compareDocumentPosition(trend) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(trend.compareDocumentPosition(sentiment) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const row = sentiment.closest('.grid');
+    expect(row).not.toBeNull();
+    expect(row).toContainElement(advice);
+    expect(row).toContainElement(trend);
+    expect(row?.children).toHaveLength(4);
+    expect(row).toHaveTextContent('乐观');
+    const gaugeCard = row?.lastElementChild;
+    expect(gaugeCard?.querySelector('svg')).not.toBeNull();
+    expect(gaugeCard?.querySelector('h4')).toBeNull();
+  });
+
+  it('shows the active market value card for A-share stocks and indices', () => {
+    const { unmount } = render(
+      <ReportOverview
+        meta={{ ...baseMeta, stockCode: '600519', assetType: 'stock' }}
+        summary={baseSummary}
+      />,
+    );
+    expect(screen.getByRole('heading', { name: '活跃市值' })).toBeInTheDocument();
+    unmount();
+
+    render(
+      <ReportOverview
+        meta={{ ...baseMeta, stockCode: 'sh000016', assetType: 'index' }}
+        summary={baseSummary}
+      />,
+    );
+    expect(screen.getByRole('heading', { name: '活跃市值' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '市场情绪' })).toBeInTheDocument();
+  });
+
+  it('hides the active market value card for non A-share codes', () => {
+    render(
+      <ReportOverview
+        meta={{ ...baseMeta, stockCode: '00700', assetType: 'stock' }}
+        summary={baseSummary}
+      />,
+    );
+    expect(screen.queryByRole('heading', { name: '活跃市值' })).not.toBeInTheDocument();
   });
 
   it('renders validated candlestick patterns inline across zh, en, and ko', () => {

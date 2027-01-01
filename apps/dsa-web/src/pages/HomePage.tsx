@@ -2897,8 +2897,8 @@ const HomePage: React.FC = () => {
               >
                 <History className="h-5 w-5" aria-hidden="true" />
               </button>
-              <Link to="/watchlist" className="flex-shrink-0 rounded-lg border border-border px-2 py-2 text-xs md:px-3 md:text-sm text-secondary-text hover:bg-hover">{t('layout.nav.watchlist')}</Link>
-              <Link to="/indices" className="flex-shrink-0 rounded-lg border border-border px-2 py-2 text-xs md:px-3 md:text-sm text-secondary-text hover:bg-hover">{t('layout.nav.indices')}</Link>
+              <Link to="/watchlist" className="flex-shrink-0 rounded-lg border border-border px-2 py-2 text-xs md:px-3 text-secondary-text hover:bg-hover">{t('layout.nav.watchlist')}</Link>
+              <Link to="/indices" className="flex-shrink-0 rounded-lg border border-border px-2 py-2 text-xs md:px-3 text-secondary-text hover:bg-hover">{t('layout.nav.indices')}</Link>
               <div className="relative min-w-0 flex-1 max-md:order-1 max-md:basis-[calc(100%-8rem)]">
                 <StockAutocomplete
                   value={query}

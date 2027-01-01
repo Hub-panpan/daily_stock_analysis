@@ -42,8 +42,8 @@ export const indexBoardApi = {
   async applyImport(file: ImportPreview, allow_revisions = false) {
     return (await apiClient.post('/api/v1/index-board/imports/apply', { file: file.file, sha256: file.sha256, db_revision: file.db_revision, allow_revisions }, { timeout: 120000 })).data as { skipped: boolean; new: number; revised: number; signals: number };
   },
-  async history(key: IndexKey, period: Period, window: WindowRange, signal?: AbortSignal) {
-    return (await apiClient.get<IndexHistory>(`/api/v1/index-board/${key}`, { params: { period, window }, signal })).data;
+  async history(key: IndexKey, period: Period, window: WindowRange, signal?: AbortSignal, asOf?: string | null) {
+    return (await apiClient.get<IndexHistory>(`/api/v1/index-board/${key}`, { params: { period, window, as_of: asOf || undefined }, signal })).data;
   },
   async refresh(key: IndexKey, window: WindowRange, signal?: AbortSignal) {
     return apiClient.post(`/api/v1/index-board/${key}/refresh`, null, { params: { window }, timeout: 240000, signal });
