@@ -10,7 +10,7 @@ import { useStockIndex } from '../../hooks/useStockIndex';
 
 const { chartProps } = vi.hoisted(() => ({ chartProps: vi.fn() }));
 vi.mock('../../components/index-board/IndexChart', () => ({ default: (props: unknown) => { chartProps(props); return <div data-testid="chart" />; } }));
-vi.mock('../../api', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
+vi.mock('../../api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
 vi.mock('../../api/indexBoard', () => ({ indexBoardApi: { history: vi.fn(), refresh: vi.fn(), signals: vi.fn().mockResolvedValue([]), scanImports: vi.fn().mockResolvedValue([]), applyImport: vi.fn() } }));
 vi.mock('../../api/systemConfig', () => ({ systemConfigApi: { addToWatchlist: vi.fn() } }));
 vi.mock('../../api/analysis', () => ({ analysisApi: { analyzeAsync: vi.fn() }, DuplicateTaskError: class extends Error {} }));
@@ -47,6 +47,7 @@ describe('watchlist amv overlay', () => {
   beforeEach(() => {
     chartProps.mockClear();
     vi.mocked(api.get).mockReset();
+    vi.mocked(api.put).mockReset();
     vi.mocked(indexBoardApi.history).mockReset();
     vi.mocked(api.get).mockImplementation(async (url: string) => {
       if (url.includes('/stocks/diagnosis/')) return { data: detail };
@@ -177,5 +178,33 @@ describe('watchlist amv overlay', () => {
     await screen.findByTestId('chart');
     await waitFor(() => expect(screen.getAllByRole('status').some(node => node.textContent?.includes('活跃市值数据读取失败'))).toBe(true));
     expect(chartProps.mock.lastCall?.[0].regimes).toBe(false);
+  });
+
+  it('tags newly searched stocks with the 自由搜索 group', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: {} });
+    vi.mocked(api.put).mockResolvedValue({ data: {} });
+    vi.mocked(systemConfigApi.addToWatchlist).mockResolvedValue(['000001']);
+    renderPage();
+    const input = await screen.findByPlaceholderText('搜索代码或名称并加入');
+    fireEvent.change(input, { target: { value: '000001' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith(
+      '/api/v1/stocks/watchlist/observations/000001',
+      { group: '自由搜索', note: '', target: null, stop: null },
+    ));
+    await screen.findByText('标的已加入观察池。');
+  });
+
+  it('keeps the existing group when a watchlist stock is searched again', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: {} });
+    vi.mocked(api.put).mockResolvedValue({ data: {} });
+    vi.mocked(systemConfigApi.addToWatchlist).mockResolvedValue([observation.code]);
+    renderPage();
+    const input = await screen.findByPlaceholderText('搜索代码或名称并加入');
+    fireEvent.change(input, { target: { value: observation.code } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(systemConfigApi.addToWatchlist).toHaveBeenCalledWith(observation.code));
+    await screen.findByText('标的已加入观察池。');
+    expect(api.put).not.toHaveBeenCalled();
   });
 });

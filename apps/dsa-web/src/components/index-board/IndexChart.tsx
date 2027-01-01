@@ -40,7 +40,7 @@ function ReviewQuote({bar, previous, cost, signals}: {
 type Props = { pricePrecision?: number; review?: ReviewOptions; replayMode?: boolean; fitDesktopViewport?: boolean | 'all'; report?: ReportChartOptions; changeLabel?: string; showExtrema?: boolean; showGaps?: boolean; signals?: readonly ChartSignal[]; initialWindowMonths?: number; rightOffset?: number; showCrossovers?: boolean; levels?: { entry?: number; target: number | null; stop: number | null }; bars: IndexBar[]; ma: boolean | readonly number[]; subs: SubIndicator[]; unit: string; indicators: SeriesIndicator[]; trend: boolean | 'white' | 'yellow'; regimes: boolean; brickVersion: 'original' | 'optimized'; focusSignal?: {date: string; label: string} | null; amvBars?: readonly IndexBar[] };
 const maStyles = [[5, '#d99b23'], [10, '#7c83f5'], [20, '#2b9ec4'], [60, '#cf6eaf']] as const;
 const up = '#ef4444'; const down = '#16a085';
-export default function IndexChart({ pricePrecision, review, replayMode, bars, ma, subs, unit, indicators, trend, regimes, brickVersion, focusSignal, levels, showCrossovers, initialWindowMonths, rightOffset = 5, signals, showExtrema, showGaps, changeLabel, amvBars, report, fitDesktopViewport }: Props) {
+export default function IndexChart({ pricePrecision, review, replayMode, bars, ma, subs, unit, indicators, trend, regimes, brickVersion, focusSignal, levels, showCrossovers, initialWindowMonths, rightOffset = 15, signals, showExtrema, showGaps, changeLabel, amvBars, report, fitDesktopViewport }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const { resolvedTheme } = useTheme();
   const [hover, setHover] = useState<IndexBar | null>(null);

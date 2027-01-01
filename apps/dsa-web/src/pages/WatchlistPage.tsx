@@ -44,6 +44,7 @@ function readDiagnosis(code: string, period: Period, asOf: string, signal: Abort
 
 const signalGroups: SignalGroup[] = ['S1', 'B1', 'B2', 'B3'];
 const endpoint = '/api/v1/stocks/watchlist/observations';
+const searchGroup = '自由搜索';
 const subIndicators: [SubIndicator, string][] = [
   ['volume', 'VOL'], ['macd', 'MACD'], ['kdj', 'KDJ'], ['brick', '砖形图'],
 ];
@@ -306,7 +307,18 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
           </div>
         </div>
         <StockAutocomplete value={query} onChange={setQuery} disabled={busy} onSubmit={symbol => void act(async () => {
-          await systemConfigApi.addToWatchlist(symbol);
+          const existed = rows.some(row => normalizeStockCode(row.code) === normalizeStockCode(symbol));
+          const codes = await systemConfigApi.addToWatchlist(symbol);
+          if (!existed) {
+            const member = codes.find(item => normalizeStockCode(item) === normalizeStockCode(symbol)) ?? symbol;
+            try {
+              await api.put(`${endpoint}/${encodeURIComponent(member)}`, {
+                group: searchGroup, note: '', target: null, stop: null,
+              });
+            } catch {
+              // Group is best-effort: keep the stock added even if tagging fails.
+            }
+          }
           setQuery(''); setCode(symbol);
           await refreshOne(symbol);
         }, '标的已加入观察池。')} placeholder="搜索代码或名称并加入" />
@@ -367,7 +379,7 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
     <Drawer isOpen={mobileListOpen} onClose={() => setMobileListOpen(false)} title="选择自选证券" width="max-w-md" zIndex={80}>
       <div className="space-y-3">{watchlistContent(false)}</div>
     </Drawer>
-    <div className="grid min-w-0 gap-2 xl:grid-cols-[232px_minmax(0,1fr)_minmax(280px,22%)]">
+    <div className="grid min-w-0 gap-2 xl:grid-cols-[216px_minmax(0,1fr)_minmax(280px,22%)]">
       <aside className="hidden min-w-0 space-y-3 rounded-xl border border-border bg-card p-3 lg:block">
         {watchlistContent(true)}
       </aside>
@@ -454,7 +466,7 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
           {pendingSignals.join('、')}的部分规则口径待核实，暂不绘制对应命中。
         </p>}
         {current?.bars.length ? <IndexChart fitDesktopViewport bars={displayBars} ma={ma} subs={subcharts} unit="" indicators={current.indicators ?? emptyIndicators}
-          trend={white ? (yellow ? true : 'white') : (yellow ? 'yellow' : false)} regimes={showRegimeBg && !!amvBars?.length} amvBars={showAmv && amvLineBars?.length ? amvLineBars : undefined} brickVersion={brickVersion} levels={current} showCrossovers={showCrossovers} signals={allChartSignals} initialWindowMonths={6} rightOffset={18} showExtrema={showExtrema} showGaps={showGaps} />
+          trend={white ? (yellow ? true : 'white') : (yellow ? 'yellow' : false)} regimes={showRegimeBg && !!amvBars?.length} amvBars={showAmv && amvLineBars?.length ? amvLineBars : undefined} brickVersion={brickVersion} levels={current} showCrossovers={showCrossovers} signals={allChartSignals} initialWindowMonths={6} rightOffset={15} showExtrema={showExtrema} showGaps={showGaps} />
           : <p role={detailError ? 'alert' : 'status'} className="p-8 text-center text-secondary-text">
             {!code ? '请先选择一个标的。' : detailError || (currentDetail ? '暂无本地 K 线，可更新行情后再查看。' : '正在读取本地 K 线…')}
           </p>}

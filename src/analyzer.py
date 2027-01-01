@@ -2662,7 +2662,7 @@ class GeminiAnalyzer:
         }
     },
 
-    "analysis_summary": "100字综合分析摘要",
+    "analysis_summary": "150字综合分析摘要",
     "key_points": "3-5个核心看点，逗号分隔",
     "risk_warning": "风险提示",
     "buy_reason": "操作理由，引用交易理念",
@@ -2850,7 +2850,7 @@ class GeminiAnalyzer:
         }
     },
 
-    "analysis_summary": "100字综合分析摘要",
+    "analysis_summary": "150字综合分析摘要",
     "key_points": "3-5个核心看点，逗号分隔",
     "risk_warning": "风险提示",
     "buy_reason": "操作理由，引用激活技能或风险框架",
@@ -3013,7 +3013,7 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
         }
     },
 
-    "analysis_summary": "Overall analysis summary (about 100 words)",
+    "analysis_summary": "Overall analysis summary (about 150 words)",
     "key_points": "3-5 key points, comma separated",
     "risk_warning": "Risk warning",
     "buy_reason": "BUY_REASON_PLACEHOLDER",

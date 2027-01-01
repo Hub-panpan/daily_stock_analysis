@@ -159,7 +159,7 @@ LEGACY_DEFAULT_AGENT_SYSTEM_PROMPT = """你是一位专注于趋势交易的{mar
             "strongest_bearish_signal": "最强看空信号名称"
         }}
     }},
-    "analysis_summary": "100字综合分析摘要",
+    "analysis_summary": "150字综合分析摘要",
     "key_points": "3-5个核心看点，逗号分隔",
     "risk_warning": "风险提示",
     "buy_reason": "操作理由，引用交易理念",
@@ -315,7 +315,7 @@ AGENT_SYSTEM_PROMPT = """你是一位{market_role}投资分析 Agent，拥有数
             "strongest_bearish_signal": "最强看空信号名称"
         }}
     }},
-    "analysis_summary": "100字综合分析摘要",
+    "analysis_summary": "150字综合分析摘要",
     "key_points": "3-5个核心看点，逗号分隔",
     "risk_warning": "风险提示",
     "buy_reason": "操作理由，引用激活技能或风险框架",

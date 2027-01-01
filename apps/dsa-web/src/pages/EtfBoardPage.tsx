@@ -200,7 +200,7 @@ function DetailPane({row,next,board,select,watch,toggle,changing}:{row:Row;next?
         </div>
       </div>
     </header>
-    {data?.bars.length?<IndexChart key={'chart-'+id} replayMode initialWindowMonths={6} rightOffset={16} signals={signals} bars={data.bars} indicators={data.indicators} ma={false} trend={trend} subs={subs} unit="" regimes={false} brickVersion="original"/>:
+    {data?.bars.length?<IndexChart key={'chart-'+id} replayMode initialWindowMonths={6} rightOffset={15} signals={signals} bars={data.bars} indicators={data.indicators} ma={false} trend={trend} subs={subs} unit="" regimes={false} brickVersion="original"/>:
       <div className="grid h-72 place-items-center">{detail?.id===id?detail.error||'暂无日线':'正在加载行情…'}</div>}
     <div ref={tabsRef} className="et-row border-y border-border p-2 scroll-mt-16">{tabs.map(x=><button key={x} aria-pressed={x===tab} onClick={()=>setTab(x)}>{x}</button>)}</div>
     {tab===tabs[0] && <StrategyPanel key={'diagnosis-'+id} embedded rules={data?.rules} date={data?.date} error={detail?.id===id?detail.error??'':''}/>}

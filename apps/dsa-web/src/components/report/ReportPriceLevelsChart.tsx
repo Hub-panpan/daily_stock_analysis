@@ -989,7 +989,7 @@ export const ReportPriceLevelsChart: React.FC<ReportPriceLevelsChartProps> = ({
       {sharedChart ? (
         <div data-testid="report-candlestick-chart">
           <IndexChart bars={candleBars} ma={false} subs={sharedSubs} unit="" indicators={[]}
-            trend={false} regimes={false} brickVersion="original" rightOffset={8}
+            trend={false} regimes={false} brickVersion="original" rightOffset={15}
             signals={reportSignals} report={sharedOptions} />
           {subPanelMeta && !subPanelMeta.hasData && (
             <p role="status" data-testid={`quant-subpanel-${subPanel}`} className="mt-2 text-xs text-muted-text">
