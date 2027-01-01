@@ -22,12 +22,18 @@
 .et-list tbody tr[aria-selected=true] {box-shadow:inset 3px 0 #3886e4}
 .et-board .et-up {color:#ef5350}
 .et-board .et-down {color:#10b88a}
+.et-flow {background:currentColor;opacity:.88;transition:opacity .12s ease}
+.et-flow.et-up {border-radius:3px 3px 0 0;background:linear-gradient(to top,#ef5350,color-mix(in srgb,#ef5350 45%,transparent))}
+.et-flow.et-down {border-radius:0 0 3px 3px;background:linear-gradient(to bottom,#10b88a,color-mix(in srgb,#10b88a 45%,transparent))}
+.et-flows:hover .et-flow {opacity:.35}
+.et-flows .et-flow:hover {opacity:1}
 @media(max-width:1100px){.et-grid{grid-template-columns:minmax(0,1fr)}.et-list{height:320px}.et-board{padding:8px}.et-row{gap:5px}}
 .et-list {container-type:inline-size}
 @container (max-width:520px) {
-  .et-board .et-list :is(th,td) {padding:6px 3px}
-  .et-board .et-list :is(th,td):first-child {padding-left:6px;width:30%;white-space:normal;overflow-wrap:anywhere}
-  .et-board .et-list td:first-child button {display:block;white-space:normal;text-align:left;overflow-wrap:anywhere}
+  .et-board .et-list table {table-layout:fixed}
+  .et-board .et-list :is(th,td) {padding:6px 3px;overflow:hidden;text-overflow:ellipsis}
+  .et-board .et-list :is(th,td):first-child {padding-left:6px;width:30%;white-space:nowrap}
+  .et-board .et-list td:first-child button {display:block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
   .et-board .et-list th button {gap:1px}
 }
 @container (max-width:380px) {

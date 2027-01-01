@@ -40,6 +40,8 @@ export default function IndexBoardPage() {
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
   const [focusSignal, setFocusSignal] = useState<{date: string; label: string} | null>(null);
+  // 手机端默认折叠指标工具行（宽度 <1024px），桌面端默认展开
+  const [showTools, setShowTools] = useState(() => globalThis.matchMedia?.('(min-width: 1024px)').matches ?? true);
   const chartPanel = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -136,24 +138,28 @@ export default function IndexBoardPage() {
           </>}
         </div>
       </header>
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-1">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border px-3 py-1">
         <div className="flex gap-1" role="group" aria-label="K线周期">{([['daily', '日K'], ['weekly', '周K'], ['monthly', '月K']] as const).map(([id, name]) => <button className={`${button} ${period === id ? 'selection-control font-medium' : 'text-secondary-text'}`} aria-pressed={period === id} key={id} onClick={() => setPeriod(id)}>{name}</button>)}</div>
         <div className="flex gap-1" role="group" aria-label="历史范围">{([['1y', '近1年'], ['5y', '近5年'], ['all', '全部']] as const).map(([id, name]) => <button className={`${button} ${window === id ? 'selection-control font-medium' : 'text-secondary-text'}`} aria-pressed={window === id} key={id} onClick={() => setWindow(id)}>{name}</button>)}</div>
-        <div className="flex flex-wrap items-center gap-1"><div className="flex gap-1" role="group" aria-label="均线指标">
+        <div className="ml-auto flex items-center gap-1">
+          {key !== 'amv' && <button className={`${button} flex items-center gap-2`} aria-label="更新行情" disabled={syncing || loading} onClick={() => void refresh()}><RefreshCw size={15} className={syncing ? 'animate-spin' : ''} />{syncing ? <span>正在下载…</span> : <span className="max-sm:hidden">更新行情</span>}</button>}
+          <button className={button} aria-label="全屏图表" onClick={() => { void chartPanel.current?.requestFullscreen().catch(() => setError('浏览器暂不支持全屏，请放大窗口查看。')); }}><Maximize2 size={16} /></button>
+          <button className={`${button} ${showTools ? 'selection-control font-medium' : 'text-secondary-text'}`} aria-expanded={showTools} onClick={() => setShowTools(v => !v)}>指标{showTools ? ' ▲' : ' ▼'}</button>
+        </div>
+      </div>
+      {showTools && <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-1">
+        <div className="flex gap-1" role="group" aria-label="均线指标">
           {(isAmv ? amvMaPeriods : indexMaPeriods).map(n => <button key={n} className={`${button} ${ma.includes(n) ? 'selection-control' : 'text-secondary-text'}`}
             aria-pressed={ma.includes(n)} onClick={() => setMaByKey(current => ({ ...current, [key]: ma.includes(n) ? ma.filter(value => value !== n) : [...ma, n] }))}>MA{n}</button>)}
         </div>
-          <div className="flex gap-1" role="group" aria-label="副图指标">{([['volume', 'VOL'], ['macd', 'MACD'], ['kdj', 'KDJ'], ...(isAmv ? [['brick', '砖形图'] as const] : [])] as const).map(([id, label]) => <button key={id} className={`${button} ${subs.includes(id) ? 'selection-control' : 'text-secondary-text'}`} aria-pressed={subs.includes(id)} onClick={() => setSubs(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id])}>{label}</button>)}</div>
-          <button className={`${button} ${trend ? 'selection-control' : ''}`} aria-pressed={trend} onClick={() => setTrendByKey(current => ({ ...current, [key]: !current[key] }))}>白黄线</button>
-          {isAmv && <><button className={`${button} ${regimes ? 'selection-control' : ''}`} aria-pressed={regimes} onClick={() => setRegimes(v => !v)}>多空背景</button><button className={`${button} ${showTurns ? 'selection-control' : ''}`}
-            aria-pressed={showTurns} onClick={() => setShowTurns(v => !v)}>B / S（MA10）</button>
-            {subs.includes('brick') && <select aria-label="砖形图版本" className="rounded-lg border border-border bg-card px-2 py-2 text-sm" value={brickVersion} onChange={event => setBrickVersion(event.target.value as typeof brickVersion)}><option value="original">原版砖形</option><option value="optimized">优化版砖形</option></select>}
-          </>}
-          {focusSignal && <button className={button} onClick={() => setFocusSignal(null)}>清除定位</button>}
-          <button className={button} aria-label="全屏图表" onClick={() => { void chartPanel.current?.requestFullscreen().catch(() => setError('浏览器暂不支持全屏，请放大窗口查看。')); }}><Maximize2 size={16} /></button>
-          {key !== 'amv' && <button className={`${button} flex items-center gap-2`} disabled={syncing || loading} onClick={() => void refresh()}><RefreshCw size={15} className={syncing ? 'animate-spin' : ''} />{syncing ? '正在下载…' : '更新行情'}</button>}
-        </div>
-      </div>
+        <div className="flex gap-1" role="group" aria-label="副图指标">{([['volume', 'VOL'], ['macd', 'MACD'], ['kdj', 'KDJ'], ...(isAmv ? [['brick', '砖形图'] as const] : [])] as const).map(([id, label]) => <button key={id} className={`${button} ${subs.includes(id) ? 'selection-control' : 'text-secondary-text'}`} aria-pressed={subs.includes(id)} onClick={() => setSubs(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id])}>{label}</button>)}</div>
+        <button className={`${button} ${trend ? 'selection-control' : ''}`} aria-pressed={trend} onClick={() => setTrendByKey(current => ({ ...current, [key]: !current[key] }))}>白黄线</button>
+        {isAmv && <><button className={`${button} ${regimes ? 'selection-control' : ''}`} aria-pressed={regimes} onClick={() => setRegimes(v => !v)}>多空背景</button><button className={`${button} ${showTurns ? 'selection-control' : ''}`}
+          aria-pressed={showTurns} onClick={() => setShowTurns(v => !v)}>B / S（MA10）</button>
+          {subs.includes('brick') && <select aria-label="砖形图版本" className="rounded-lg border border-border bg-card px-2 py-2 text-sm" value={brickVersion} onChange={event => setBrickVersion(event.target.value as typeof brickVersion)}><option value="original">原版砖形</option><option value="optimized">优化版砖形</option></select>}
+        </>}
+        {focusSignal && <button className={button} onClick={() => setFocusSignal(null)}>清除定位</button>}
+      </div>}
       {loading ? <div role="status" className="flex h-[55vh] items-center justify-center text-secondary-text">正在读取本地行情…</div> : data?.data.length ? <IndexChart fitDesktopViewport bars={data.data} ma={ma} subs={subs.filter(sub => isAmv || sub !== 'brick')} unit={data.unit} indicators={data.indicators ?? []} trend={trend} signals={turnMarkers} regimes={isAmv && regimes} brickVersion={brickVersion} focusSignal={focusSignal} rightOffset={15} changeLabel={isAmv ? (period === 'daily' ? '当日涨跌幅' : period === 'weekly' ? '本周涨跌幅' : '本月涨跌幅') : undefined} /> : <div className="flex h-[55vh] flex-col items-center justify-center gap-4 px-4 text-center"><p className="text-secondary-text">{key === 'amv' ? '所选范围暂无活跃市值数据，请检查导入文件或切换范围。' : '所选范围暂无本地行情，下载后即可离线查看。'}</p>{key !== 'amv' && <button className="btn-primary" disabled={syncing} onClick={() => void refresh()}>{syncing ? '正在下载历史，请稍候…' : '下载历史行情'}</button>}</div>}
       <p className="px-4 pb-3 text-xs text-secondary-text">图表支持拖动、缩放和十字线。周／月K的最后一根可能尚未完成；指标按所选周期计算。图表由 <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer" className="underline">TradingView Lightweight Charts™</a> 提供。Copyright © 2026 TradingView, Inc. Apache-2.0.</p>
     </section>

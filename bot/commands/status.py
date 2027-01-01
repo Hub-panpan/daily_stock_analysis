@@ -19,46 +19,47 @@ from bot.models import BotMessage, BotResponse
 class StatusCommand(BotCommand):
     """
     状态命令
-    
+
     显示系统运行状态，包括：
     - 服务状态
     - 配置信息
     - 可用功能
     """
-    
+
     @property
     def name(self) -> str:
         return "status"
-    
+
     @property
     def aliases(self) -> List[str]:
         return ["s", "状态", "info"]
-    
+
     @property
     def description(self) -> str:
         return "显示系统状态"
-    
+
     @property
     def usage(self) -> str:
         return "/status"
-    
+
     def execute(self, message: BotMessage, args: List[str]) -> BotResponse:
         """执行状态命令"""
         from src.config import get_config
-        
+
         config = get_config()
-        
+
         # 收集状态信息
         status_info = self._collect_status(config)
-        
+
         # 格式化输出
         text = self._format_status(status_info, message.platform)
-        
+
         return BotResponse.markdown_response(text)
-    
+
     def _collect_status(self, config) -> dict:
         """收集系统状态信息"""
         from src.config import _uses_direct_env_provider, get_configured_llm_models
+        from src.notification_contracts import is_feishu_app_bot_configured
 
         status = {
             "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -67,7 +68,7 @@ class StatusCommand(BotCommand):
             "stock_count": len(config.stock_list),
             "stock_list": config.stock_list[:5],  # 只显示前5个
         }
-        
+
         # AI 配置状态
         llm_channels = getattr(config, "llm_channels", []) or []
         llm_model_list = getattr(config, "llm_model_list", []) or []
@@ -102,7 +103,7 @@ class StatusCommand(BotCommand):
             llm_model
             and (has_direct_env_model or (llm_model_list and primary_model_reachable))
         )
-        
+
         # 搜索服务状态
         status["search_bocha"] = len(config.bocha_api_keys) > 0
         status["search_tavily"] = len(config.tavily_api_keys) > 0
@@ -110,10 +111,15 @@ class StatusCommand(BotCommand):
         status["search_serpapi"] = len(config.serpapi_keys) > 0
         status["search_minimax"] = len(config.minimax_api_keys) > 0
         status["search_searxng"] = config.has_searxng_enabled()
-        
+
         # 通知渠道状态
-        status["notify_wechat"] = bool(config.wechat_webhook_url)
-        status["notify_feishu"] = bool(config.feishu_webhook_url)
+        status["notify_wechat"] = bool((config.wechat_webhook_url or "").strip())
+        feishu_webhook = bool((getattr(config, "feishu_webhook_url", "") or "").strip())
+        feishu_app = is_feishu_app_bot_configured(config)
+        status["notify_feishu"] = feishu_webhook or feishu_app
+        status["notify_feishu_modes"] = [
+            mode for mode, enabled in (("Webhook", feishu_webhook), ("App 机器人", feishu_app)) if enabled
+        ]
         status["notify_telegram"] = bool(config.telegram_bot_token and config.telegram_chat_id)
         status["notify_email"] = bool(config.email_sender and config.email_password)
         status["notify_custom"] = bool(getattr(config, "custom_webhook_urls", []))
@@ -139,15 +145,24 @@ class StatusCommand(BotCommand):
             )
             or (getattr(config, "serverchan3_sendkey", None) or "").strip()
         )
-        
+
+        status["notify_configured_count"] = sum(
+            status[key] for key in (
+                "notify_wechat", "notify_feishu", "notify_telegram", "notify_email",
+                "notify_custom", "notify_discord", "notify_slack", "notify_push",
+            )
+        )
         return status
-    
+
     def _format_status(self, status: dict, platform: str) -> str:
         """格式化状态信息"""
         # 状态图标
         def icon(enabled: bool) -> str:
             return "✅" if enabled else "❌"
-        
+
+        def configured(enabled: bool) -> str:
+            return "已配置" if enabled else "未配置"
+
         lines = [
             "📊 **股票分析助手 - 系统状态**",
             "",
@@ -160,13 +175,13 @@ class StatusCommand(BotCommand):
             "**📈 自选股配置**",
             f"• 股票数量: {status['stock_count']} 只",
         ]
-        
+
         if status['stock_list']:
             stocks_preview = ", ".join(status['stock_list'])
             if status['stock_count'] > 5:
                 stocks_preview += f" ... 等 {status['stock_count']} 只"
             lines.append(f"• 股票列表: {stocks_preview}")
-        
+
         lines.extend([
             "",
             "**🤖 AI 分析服务**",
@@ -189,29 +204,29 @@ class StatusCommand(BotCommand):
             f"• SearXNG: {icon(status['search_searxng'])}",
             "",
             "**📢 通知渠道**",
-            f"• 企业微信: {icon(status['notify_wechat'])}",
-            f"• 飞书: {icon(status['notify_feishu'])}",
-            f"• Telegram: {icon(status['notify_telegram'])}",
-            f"• 邮件: {icon(status['notify_email'])}",
-            f"• 自定义 Webhook: {icon(status['notify_custom'])}",
-            f"• Discord: {icon(status['notify_discord'])}",
-            f"• Slack: {icon(status['notify_slack'])}",
-            f"• PushPlus/Pushover/Server酱3: {icon(status['notify_push'])}",
+            f"• 企业微信: {configured(status['notify_wechat'])}",
+            f"• 飞书: {configured(status['notify_feishu'])}"
+            + (f" · {'、'.join(status['notify_feishu_modes'])}" if status['notify_feishu'] else ""),
+            f"• Telegram: {configured(status['notify_telegram'])}",
+            f"• 邮件: {configured(status['notify_email'])}",
+            f"• 自定义 Webhook: {configured(status['notify_custom'])}",
+            f"• Discord: {configured(status['notify_discord'])}",
+            f"• Slack: {configured(status['notify_slack'])}",
+            f"• PushPlus/Pushover/Server酱3: {configured(status['notify_push'])}",
         ])
-        
-        # AI 服务总体状态
+
+        lines.extend(["", "---"])
         if status["ai_available"]:
-            lines.extend([
-                "",
-                "---",
-                "✅ **系统就绪，可以开始分析！**",
-            ])
+            lines.append("✅ **AI 模型配置完整，可尝试分析**")
         else:
             lines.extend([
-                "",
-                "---",
-                "⚠️ **AI 服务未配置，分析功能不可用**",
+                "⚠️ **AI 模型未配置，分析功能不可用**",
                 "请配置 LITELLM_MODEL、LLM_CHANNELS、LITELLM_CONFIG 或任一 provider API Key",
             ])
-        
+        lines.append(
+            f"📢 **通知渠道：{status['notify_configured_count']} 个已配置**"
+            if status["notify_configured_count"]
+            else "📢 **通知渠道：尚未配置**"
+        )
+
         return "\n".join(lines)

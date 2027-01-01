@@ -1,4 +1,5 @@
 """Index board endpoints use the application's existing authentication boundary."""
+import logging
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query
@@ -85,6 +86,32 @@ def rotation_preview():
     return preview(config)
 
 
+@router.get("/sectors/tree")
+def sector_tree(kind: Literal["industry", "concept"] = "industry"):
+    """Tongdaxin sector hierarchy for drill-down (must precede /sectors/{kind})."""
+    from src.services.sector_tree import tree
+    try:
+        return tree(kind)
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from exc
+    except Exception as exc:
+        logger = logging.getLogger(__name__)
+        logger.info("Sector tree unavailable: %s", exc)
+        raise HTTPException(502, detail="板块层级暂不可用，可稍后重试") from exc
+
+
+@router.get("/sectors/stock-boards")
+def sector_stock_boards(code: str = Query(pattern=r"^[0-9]{6}$")):
+    """Stock's local TDX industry (levelled) and concept boards (must precede /sectors/{kind})."""
+    from src.services.sector_moneyflow_self import stock_boards
+    try:
+        return stock_boards(code)
+    except Exception as exc:
+        logger = logging.getLogger(__name__)
+        logger.info("Stock boards unavailable: %s", exc)
+        raise HTTPException(502, detail="板块归属暂不可用，可稍后重试") from exc
+
+
 @router.get("/sectors/{kind}")
 def sector_board(kind: SectorKind, code: str | None = Query(None, pattern=r"^[0-9]{6}$"),
                  scanned: bool = False):
@@ -110,6 +137,35 @@ def sector_report(kind: SectorKind, day: date | None = None):
         return report(kind, day.isoformat() if day else None)
     except ValueError as exc:
         raise HTTPException(422, detail="Invalid trading day") from exc
+
+
+@router.get("/sectors/{kind}/moneyflow")
+def sector_moneyflow(kind: Literal["industry", "concept"],
+                     period: Literal["today", "d5", "d10"] = "today"):
+    from src.services.sector_moneyflow import rank
+    try:
+        return rank(kind, period)
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from exc
+    except Exception as exc:
+        logger = logging.getLogger(__name__)
+        logger.info("Sector moneyflow unavailable: %s", exc)
+        raise HTTPException(502, detail="资金流数据获取失败，可稍后重试") from exc
+
+
+@router.get("/sectors/{kind}/moneyflow-self")
+def sector_moneyflow_self(kind: Literal["industry", "concept"],
+                          period: Literal["today", "d5", "d10"] = "today"):
+    """TDX 自算口径：新浪个股资金流按通达信板块聚合，信号与下钻按板块代码原生联动。"""
+    from src.services.sector_moneyflow_self import rank
+    try:
+        return rank(kind, period)
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from exc
+    except Exception as exc:
+        logger = logging.getLogger(__name__)
+        logger.info("Self sector moneyflow unavailable: %s", exc)
+        raise HTTPException(502, detail="自算资金流数据获取失败，可稍后重试") from exc
 
 
 @router.get("/sectors/{kind}/members")

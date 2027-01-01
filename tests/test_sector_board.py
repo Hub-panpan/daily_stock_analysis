@@ -57,10 +57,10 @@ def test_report_scope_and_unavailable(monkeypatch, tmp_path):
         scan.report("industry", "2027-01-01")
 
 
-def test_six_month_window_month_end_and_leap_year():
-    assert board.window_start(date(2027, 1, 31)) == date(2026, 7, 31)
-    assert board.window_start(date(2024, 8, 31)) == date(2024, 2, 29)
-    rows = [{"date": d} for d in ("2026-06-30", "2026-07-01", "2027-01-01", "2027-01-02")]
+def test_twelve_month_window_month_end_and_leap_year():
+    assert board.window_start(date(2027, 1, 31)) == date(2026, 1, 31)
+    assert board.window_start(date(2024, 8, 31)) == date(2023, 8, 31)
+    rows = [{"date": d} for d in ("2025-12-31", "2026-01-01", "2027-01-01", "2027-01-02")]
     assert board.trim(rows, date(2027, 1, 1)) == rows[1:3]
 
 

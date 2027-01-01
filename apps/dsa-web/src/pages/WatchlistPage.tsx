@@ -454,7 +454,7 @@ export default function WatchlistPage({ diagnosis = false }: { diagnosis?: boole
           {pendingSignals.join('、')}的部分规则口径待核实，暂不绘制对应命中。
         </p>}
         {current?.bars.length ? <IndexChart fitDesktopViewport bars={displayBars} ma={ma} subs={subcharts} unit="" indicators={current.indicators ?? emptyIndicators}
-          trend={white ? (yellow ? true : 'white') : (yellow ? 'yellow' : false)} regimes={showRegimeBg && !!amvBars?.length} amvBars={showAmv && amvLineBars?.length ? amvLineBars : undefined} brickVersion={brickVersion} levels={current} showCrossovers={showCrossovers} signals={allChartSignals} initialWindowMonths={6} rightOffset={15} showExtrema={showExtrema} showGaps={showGaps} />
+          trend={white ? (yellow ? true : 'white') : (yellow ? 'yellow' : false)} regimes={showRegimeBg && !!amvBars?.length} amvBars={showAmv && amvLineBars?.length ? amvLineBars : undefined} brickVersion={brickVersion} levels={current} showCrossovers={showCrossovers} signals={allChartSignals} initialWindowMonths={6} rightOffset={18} showExtrema={showExtrema} showGaps={showGaps} />
           : <p role={detailError ? 'alert' : 'status'} className="p-8 text-center text-secondary-text">
             {!code ? '请先选择一个标的。' : detailError || (currentDetail ? '暂无本地 K 线，可更新行情后再查看。' : '正在读取本地 K 线…')}
           </p>}

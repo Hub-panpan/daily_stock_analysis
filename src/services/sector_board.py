@@ -5,8 +5,8 @@ from datetime import date
 
 
 def window_start(day):
-    """First retained date, six calendar months before the target session."""
-    index = day.year * 12 + day.month - 1 - 6
+    """First retained date, twelve calendar months before the target session."""
+    index = day.year * 12 + day.month - 1 - 12
     year, month = divmod(index, 12)
     month += 1
     return date(year, month, min(day.day, monthrange(year, month)[1]))

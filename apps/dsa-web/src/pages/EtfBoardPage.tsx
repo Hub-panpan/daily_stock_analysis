@@ -36,6 +36,7 @@ const sum=(rows:Row[])=>rows.length?rows.reduce((v,r)=>v+(r.flow??0),0):null;
 function Trend({day,code}:{day:string;code:string}) {
   const [data,setData]=useState<Flow[]>([]);
   const [error,setError]=useState('');
+  const [hover,setHover]=useState('');
   useEffect(()=>{
     const c=new AbortController();
     api.get<Flow[]>(url+'/'+code+'/flow',{params:{day},signal:c.signal}).then(r=>setData(r.data))
@@ -44,13 +45,23 @@ function Trend({day,code}:{day:string;code:string}) {
   },[day,code]);
   const scale=Math.max(...data.map(d=>Math.abs(d.flow??0)),1);
   if(!data.length)return <p className="p-3">{error||'正在读取份额…'}</p>;
+  const active=data.find(r=>r.date===hover);
+  const total=data.reduce((v,r)=>v+(r.flow??0),0);
   return <div className="overflow-auto p-3">
-    <div className="flex h-28 items-center gap-1 border-b border-border">
-      {data.map(r=><div key={r.date} className="relative h-full flex-1" title={r.date+' · '+format(r.flow)}>
-        <div className="absolute top-1/2 w-full border-t border-border"/>
-        {r.flow==null?<span className="absolute top-1/2 text-secondary-text">—</span>:
-          <div className={tone(r.flow)+' absolute w-full rounded-sm'} style={{height:Math.max(1,48*Math.abs(r.flow)/scale)+'%',
-            background:'currentColor',...(r.flow>0?{bottom:'50%'}:{top:'50%'})}}/>}
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3 py-1 text-xs text-secondary-text">
+      <span>近 20 个交易日 · 合计 <b className={tone(total)}>{format(total)}</b></span>
+      <span className="tabular-nums">{active
+        ? <>{active.date} · 净申赎 <b className={tone(active.flow)}>{format(active.flow)}</b> · 份额变化 <b className={tone(active.delta)}>{format(active.delta)}</b></>
+        : '悬停柱形查看单日明细'}</span>
+    </div>
+    <div className="et-flows relative flex h-32 items-stretch gap-px border-y border-border" onMouseLeave={()=>setHover('')}>
+      <span className="pointer-events-none absolute left-1 top-0.5 z-10 text-[10px] text-secondary-text">+{format(scale)}</span>
+      <span className="pointer-events-none absolute bottom-0.5 left-1 z-10 text-[10px] text-secondary-text">-{format(scale)}</span>
+      {data.map(r=><div key={r.date} className="relative h-full flex-1" onMouseEnter={()=>setHover(r.date)}>
+        <div className="absolute left-0 right-0 top-1/2 border-t border-border"/>
+        {r.flow==null?<span className="absolute top-1/2 w-full -translate-y-1/2 text-center text-secondary-text">—</span>:
+          <div aria-hidden className={`et-flow ${tone(r.flow)}`} style={{height:Math.max(2,46*Math.abs(r.flow)/scale)+'%',
+            ...(r.flow>0?{bottom:'50%'}:{top:'50%'})}}/>}
       </div>)}
     </div>
     <div className="flex justify-between py-1 text-secondary-text"><span>{data[0].date}</span>净申赎估算 · 近 20 个交易日<span>{day}</span></div>
@@ -409,7 +420,7 @@ export default function EtfBoardPage(){
             <table><thead><tr><th>名称 / 战法</th>{Object.entries(columns).map(([k,v])=><th key={k}>
               <button onClick={()=>{setAsc(sort===k?!asc:false);setSort(k as Sort);setPage(0);setCode('');}}>{v}{sort===k&&(asc?<ArrowUp size={11}/>:<ArrowDown size={11}/>)}</button></th>)}</tr></thead>
               <tbody>{visible.map(r=><tr key={r.code} id={'et-'+r.code} aria-selected={selected?.code===r.code} onClick={()=>setCode(r.code)}>
-                <td><button onClick={()=>setCode(r.code)}>{watched.has(r.code)&&'★ '}{r.name}</button>
+                <td><button onClick={()=>setCode(r.code)} className="block max-w-full truncate text-left" title={r.name}>{watched.has(r.code)&&'★ '}{r.name}</button>
                   <div className="text-secondary-text">{r.code}</div>
                   {r.hits.length>0&&<div className="max-w-44 whitespace-normal text-cyan">
                     {r.hits.map(key=>board.rules[key]||key).join('、')}

@@ -736,34 +736,40 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
   const activityValue = regime && (regime.kind === 0 || regime.kind === 1) && Number.isInteger(regime.days) && regime.days > 0
     ? marketReviewText.activityRegime(regime.kind, regime.days) + (amv?.stale ? ` · ${marketReviewText.staleActivity}` : '')
     : marketReviewText.noActivityRegime;
+  // 涨红跌绿：多头=红、空头=绿（A股惯例）
+  const activityTone: 'bull' | 'bear' | null = regime?.kind === 1 ? 'bull' : regime?.kind === 0 ? 'bear' : null;
 
   const insightCards = useMemo(() => [
     {
       icon: FileText,
       label: marketReviewText.reviewSummary,
       value: summary?.analysisSummary || marketReviewText.noReviewSummary,
+      tone: null,
     },
     {
       icon: Gauge,
       label: marketReviewText.activitySentiment,
       value: activityValue,
+      tone: activityTone,
     },
     {
       icon: Layers,
       label: marketReviewText.rotationAndFunds,
       value: summary?.operationAdvice || marketReviewText.noRotationView,
+      tone: null,
     },
     {
       icon: ShieldAlert,
       label: marketReviewText.riskAndWatch,
       value: summary?.trendPrediction || marketReviewText.noRiskWatch,
+      tone: null,
     },
-  ], [activityValue, marketReviewText, summary]);
+  ], [activityValue, activityTone, marketReviewText, summary]);
 
   return (
     <div className={`animate-fade-in space-y-4 pb-8 ${className}`}>
       <Card variant="gradient" padding="md" className="home-report-hero text-left">
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
           <div className="min-w-0">
             <div className="mb-2 inline-flex items-center gap-2 text-xs font-semibold text-secondary-text">
               <BarChart3 className="h-4 w-4" aria-hidden="true" />
@@ -776,11 +782,11 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
               {meta?.stockCode ? (
                 <span className="home-accent-chip px-2 py-0.5 font-mono">{meta.stockCode}</span>
               ) : null}
-              {meta?.createdAt ? <span>{new Date(meta.createdAt).toLocaleString()}</span> : null}
+              {meta?.createdAt ? <span className="whitespace-nowrap">{new Date(meta.createdAt).toLocaleString()}</span> : null}
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:justify-end">
             <ShareImageButton
               recordId={recordId}
               reportTitle={displayTitle}
@@ -856,7 +862,7 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
 
       {summary || amv ? (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
-          {insightCards.filter(card => summary || card.label === marketReviewText.activitySentiment).map(({ icon: Icon, label, value }) => (
+          {insightCards.filter(card => summary || card.label === marketReviewText.activitySentiment).map(({ icon: Icon, label, value, tone }) => (
             <Card key={label} variant="bordered" padding="sm" className="home-panel-card text-left">
               <div className="flex items-start gap-3">
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
@@ -864,7 +870,7 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
                 </div>
                 <div className="min-w-0">
                   <p className="label-uppercase">{label}</p>
-                  <p className="mt-2 line-clamp-4 text-sm leading-6 text-foreground">{value}</p>
+                  <p className={`mt-2 line-clamp-4 text-sm leading-6 ${tone === 'bull' ? 'font-semibold text-red-500' : tone === 'bear' ? 'font-semibold text-emerald-500' : 'text-foreground'}`}>{value}</p>
                 </div>
               </div>
             </Card>
