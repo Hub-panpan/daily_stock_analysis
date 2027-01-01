@@ -194,3 +194,30 @@ def test_single_needle_cannot_be_submitted():
     assert 'single_needle' not in RULE_NAMES
     with pytest.raises(ValidationError):
         RuleScreenRequest(as_of=date(2026, 12, 30), rules=['single_needle'])
+
+
+def test_rule_screen_history_pagination(tmp_path):
+    import inspect
+    from api.v1.endpoints.screening import rule_screen_history
+
+    signature = inspect.signature(rule_screen_history)
+    assert signature.parameters["limit"].default.default == 12
+    assert signature.parameters["offset"].default.default == 0
+
+    db = DatabaseManager(db_url=f"sqlite:///{tmp_path / 'history-page.db'}")
+    for index in range(25):
+        assert db.save_screening_run({
+            "run_id": f"rule-{index}", "strategy": "rule_screening",
+            "market": "rule_local", "candidate_count": index,
+        })
+    assert db.save_screening_run({"run_id": "other-1", "strategy": "dual_low", "market": "cn"})
+
+    first = rule_screen_history(limit=12, offset=0, db=db)
+    assert len(first["runs"]) == 12
+    assert first["total"] == 25 and first["limit"] == 12 and first["offset"] == 0
+    second = rule_screen_history(limit=12, offset=12, db=db)
+    assert len(second["runs"]) == 12
+    assert set(run["run_id"] for run in first["runs"]).isdisjoint(
+        run["run_id"] for run in second["runs"])
+    last = rule_screen_history(limit=12, offset=24, db=db)
+    assert [run["run_id"] for run in last["runs"]] == ["rule-0"]

@@ -53,6 +53,7 @@ type PromoteResult = {
 };
 const endpoint = '/api/v1/screening/rules';
 const sessionKey = 'dsa-rule-screening-task';
+const historyPageSize = 12;
 const input = 'rounded-md border border-border bg-card px-2 py-1.5';
 const compactButton = 'rounded-md border border-border px-2 py-1 text-xs hover:bg-hover disabled:opacity-50';
 
@@ -80,6 +81,8 @@ export default function RuleScreeningPage() {
   const [task, setTask] = useState<Task>();
   const [error, setError] = useState('');
   const [history, setHistory] = useState<HistoryRow[]>([]);
+  const [historyTotal, setHistoryTotal] = useState(0);
+  const [historyPage, setHistoryPage] = useState(0);
   const [historyError, setHistoryError] = useState('');
   const [ruleFilter, setRuleFilter] = useState<{ run: string; keys: string[] }>({ run: '', keys: [] });
   const [industry, setIndustry] = useState('');
@@ -115,14 +118,18 @@ export default function RuleScreeningPage() {
   useEffect(() => {
     const controller = new AbortController();
     if (running) return;
-    api.get<{ runs: HistoryRow[] }>(`${endpoint}/history`, { signal: controller.signal }).then(({ data }) => {
+    api.get<{ runs: HistoryRow[]; total?: number }>(`${endpoint}/history`, {
+      params: { limit: historyPageSize, offset: historyPage * historyPageSize },
+      signal: controller.signal,
+    }).then(({ data }) => {
       if (!controller.signal.aborted) {
         setHistory(data.runs);
+        setHistoryTotal(data.total ?? data.runs.length);
         setHistoryError('');
       }
     }).catch(() => { if (!controller.signal.aborted) setHistoryError('历史记录读取失败。'); });
     return () => controller.abort();
-  }, [running, lastRun, historyOpen]);
+  }, [running, lastRun, historyOpen, historyPage]);
 
   useEffect(() => {
     if (!running) return;
@@ -222,8 +229,13 @@ export default function RuleScreeningPage() {
       if (result && selectedRuns.includes(result.run_id)) {
         setResult(undefined);
       }
-      const { data } = await api.get<{ runs: HistoryRow[] }>(`${endpoint}/history`);
+      const targetPage = selectedRuns.length >= history.length && historyPage > 0 ? historyPage - 1 : historyPage;
+      const { data } = await api.get<{ runs: HistoryRow[]; total?: number }>(`${endpoint}/history`, {
+        params: { limit: historyPageSize, offset: targetPage * historyPageSize },
+      });
       setHistory(data.runs);
+      setHistoryTotal(data.total ?? data.runs.length);
+      setHistoryPage(targetPage);
       setSelectedRuns([]);
       setDeleteConfirmOpen(false);
     } catch {
@@ -365,16 +377,18 @@ export default function RuleScreeningPage() {
       {history.length > 0 && <div className="mt-2 overflow-x-auto">
         <table className="w-full text-left">
           <thead className="text-secondary-text"><tr>
-            <th key="pick" className="w-8 px-2 py-2"><input type="checkbox" aria-label="全选历史"
-              checked={selectedRuns.length === history.length}
+            <th key="pick" className="w-8 px-2 py-2"><input type="checkbox" aria-label="全选历史" title="全选本页"
+              checked={history.length > 0 && selectedRuns.length === history.length}
               onChange={event => setSelectedRuns(event.target.checked ? history.map(row => row.run_id) : [])} /></th>
-            {['范围', '运行时间', '筛选日', '命中', '操作'].map(label => <th key={label}
+            {['范围', '运行时间', '筛选日', '命中'].map(label => <th key={label}
               className="whitespace-nowrap px-3 py-2 font-medium">{label}</th>)}
           </tr></thead>
           <tbody>{history.map(row => {
             const time = runTime(row.created_at) ?? '—';
-            return <tr key={row.run_id} className="border-t border-border">
-              <td className="px-2 py-2"><input type="checkbox" aria-label={`选择 ${time}`}
+            return <tr key={row.run_id} aria-label={`打开 ${time}`}
+              className={`border-t border-border ${busy ? '' : 'cursor-pointer hover:bg-hover'}`}
+              onClick={() => { if (!busy) void openHistory(row.run_id); }}>
+              <td className="px-2 py-2" onClick={event => event.stopPropagation()}><input type="checkbox" aria-label={`选择 ${time}`}
                 checked={selectedRuns.includes(row.run_id)}
                 onChange={event => setSelectedRuns(items => event.target.checked ? [...items, row.run_id] : items.filter(item => item !== row.run_id))} /></td>
               <td className="whitespace-nowrap px-3 py-2">{row.run_id.startsWith('close-') && <span
@@ -383,11 +397,16 @@ export default function RuleScreeningPage() {
               <td className="whitespace-nowrap px-3 py-2 tabular-nums">{time}</td>
               <td className="whitespace-nowrap px-3 py-2 tabular-nums">{row.as_of ?? '—'}</td>
               <td className="px-3 py-2 tabular-nums">{row.candidate_count} 只</td>
-              <td className="whitespace-nowrap px-3 py-2"><button className="text-cyan underline disabled:opacity-50"
-                aria-label={`打开 ${time}`} disabled={busy} onClick={() => void openHistory(row.run_id)}>打开</button></td>
             </tr>;
           })}</tbody>
         </table>
+      </div>}
+      {historyTotal > historyPageSize && <div className="flex flex-wrap items-center justify-end gap-2 pt-2 text-xs text-secondary-text">
+        <span className="tabular-nums">共 {historyTotal} 条 · 第 {historyPage + 1} / {Math.ceil(historyTotal / historyPageSize)} 页</span>
+        <button type="button" className={compactButton} disabled={historyPage === 0}
+          onClick={() => { setSelectedRuns([]); setHistoryPage(value => value - 1); }}>上一页</button>
+        <button type="button" className={compactButton} disabled={(historyPage + 1) * historyPageSize >= historyTotal}
+          onClick={() => { setSelectedRuns([]); setHistoryPage(value => value + 1); }}>下一页</button>
       </div>}
   </section>;
 

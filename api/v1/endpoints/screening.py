@@ -285,8 +285,17 @@ def rule_screen_status(task_id: str):
 
 
 @router.get("/rules/history")
-def rule_screen_history(db=Depends(get_database_manager)):
-    return {"runs": db.list_screening_runs(limit=10, market="rule_local")}
+def rule_screen_history(
+    limit: int = Query(12, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    db=Depends(get_database_manager),
+):
+    return {
+        "runs": db.list_screening_runs(limit=limit, offset=offset, market="rule_local"),
+        "total": db.count_screening_runs(market="rule_local"),
+        "limit": limit,
+        "offset": offset,
+    }
 
 
 @router.get("/rules/history/{run_id}")

@@ -3680,30 +3680,54 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             )
             return 0
 
+    @staticmethod
+    def _screening_run_statement(
+        strategy: Optional[str] = None,
+        market: Optional[str] = None,
+    ):
+        statement = select(ScreeningRun)
+        if strategy:
+            statement = statement.where(ScreeningRun.strategy == str(strategy).strip())
+        if market:
+            statement = statement.where(ScreeningRun.market == str(market).strip())
+        else:
+            statement = statement.where(ScreeningRun.market != "rule_local")
+        return statement
+
     def list_screening_runs(
         self,
         *,
         limit: int = 20,
+        offset: int = 0,
         strategy: Optional[str] = None,
         market: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """List recent screening runs as compact summaries."""
         normalized_limit = max(0, min(int(limit), 100))
+        normalized_offset = max(0, int(offset))
         if normalized_limit <= 0:
             return []
 
         with self.get_session() as session:
-            statement = select(ScreeningRun)
-            if strategy:
-                statement = statement.where(ScreeningRun.strategy == str(strategy).strip())
-            if market:
-                statement = statement.where(ScreeningRun.market == str(market).strip())
-            else:
-                statement = statement.where(ScreeningRun.market != "rule_local")
+            statement = self._screening_run_statement(strategy, market)
             rows = session.execute(
-                statement.order_by(desc(ScreeningRun.created_at), desc(ScreeningRun.id)).limit(normalized_limit)
+                statement.order_by(desc(ScreeningRun.created_at), desc(ScreeningRun.id))
+                .offset(normalized_offset).limit(normalized_limit)
             ).scalars().all()
             return [self._screening_run_to_dict(row, include_result=False) for row in rows]
+
+    def count_screening_runs(
+        self,
+        *,
+        strategy: Optional[str] = None,
+        market: Optional[str] = None,
+    ) -> int:
+        """Count screening runs matching the same filters as ``list_screening_runs``."""
+        with self.get_session() as session:
+            statement = self._screening_run_statement(strategy, market)
+            return int(session.execute(
+                select(func.count()).select_from(statement.subquery())
+            ).scalar() or 0)
 
     def get_screening_run(self, run_id: str) -> Optional[Dict[str, Any]]:
         """Load a completed screening run by its stable run id."""

@@ -85,7 +85,7 @@ describe('RuleScreeningPage', () => {
 
   it('shows the run time and the saved screening date separately', async () => {
     await openHistorySection();
-    const row = screen.getByRole('button', { name: '打开 2026-11-28 21:24' }).closest('tr')!;
+    const row = screen.getByLabelText('打开 2026-11-28 21:24');
     expect(row).toHaveTextContent('2026-11-28 21:24');
     expect(row).toHaveTextContent('2026-11-25');
     expect(row).toHaveTextContent('237 只');
@@ -106,7 +106,7 @@ describe('RuleScreeningPage', () => {
     });
     apiPost.mockResolvedValueOnce({ data: { added: [], grouped: [], preserved_groups: [] } });
     await openHistorySection();
-    fireEvent.click(screen.getByRole('button', { name: '打开 2026-11-28 21:24' }));
+    fireEvent.click(screen.getByLabelText('打开 2026-11-28 21:24'));
     const filters = await screen.findByRole('button', { name: '过滤' });
     expect(filters).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByLabelText('结果下限（亿）')).toBeNull();
@@ -140,7 +140,7 @@ describe('RuleScreeningPage', () => {
     apiPost.mockResolvedValueOnce({ data: { stock_codes: ['600519'] } });
     apiPost.mockResolvedValueOnce({ data: { stock_codes: [] } });
     await openHistorySection();
-    fireEvent.click(screen.getByRole('button', { name: '打开 2026-11-28 21:24' }));
+    fireEvent.click(screen.getByLabelText('打开 2026-11-28 21:24'));
     const star = await screen.findByRole('button', { name: '加入自选' });
     expect(star.querySelector('svg')).toHaveAttribute('fill', 'none');
     fireEvent.click(star);
@@ -156,7 +156,7 @@ describe('RuleScreeningPage', () => {
   it('queues analysis without leaving the screening result', async () => {
     vi.mocked(analysisApi.analyzeAsync).mockResolvedValue({ taskId: 'task', status: 'pending', message: 'queued' });
     await openHistorySection();
-    fireEvent.click(screen.getByRole('button', { name: '打开 2026-11-28 21:24' }));
+    fireEvent.click(screen.getByLabelText('打开 2026-11-28 21:24'));
     fireEvent.click(await screen.findByRole('button', { name: '自动分析' }));
     await screen.findByText(/已提交分析/);
     expect(analysisApi.analyzeAsync).toHaveBeenCalledWith(expect.objectContaining({ stockCode: '600519', homeSingle: true }));
@@ -208,7 +208,7 @@ describe('RuleScreeningPage', () => {
   it('clears the currently viewed result when its run is deleted', async () => {
     await openHistorySection();
 
-    fireEvent.click(screen.getByRole('button', { name: '打开 2026-11-28 21:24' }));
+    fireEvent.click(screen.getByLabelText('打开 2026-11-28 21:24'));
     await screen.findByText('筛选结果');
 
     fireEvent.click(screen.getByRole('button', { name: '战法筛选历史' }));
@@ -230,5 +230,47 @@ describe('RuleScreeningPage', () => {
 
     expect(await screen.findByText('删除失败，请稍后重试。')).toBeInTheDocument();
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('pages history 12 rows at a time using server-side offsets', async () => {
+    const allRuns = Array.from({ length: 15 }, (_, index) => ({
+      run_id: `run-${index}`, created_at: `2026-11-${String(30 - index).padStart(2, '0')}T00:00:00Z`,
+      as_of: '2026-11-28', candidate_count: index,
+    }));
+    apiGet.mockImplementation((url: string, config?: { params?: { offset?: number; limit?: number } }) => {
+      if (url === '/api/v1/screening/rules') {
+        return Promise.resolve({ data: { latest_session: '2026-11-28', rules: { b1: '规则B1' } } });
+      }
+      if (url === '/api/v1/screening/rules/history') {
+        const offset = config?.params?.offset ?? 0;
+        return Promise.resolve({ data: {
+          runs: allRuns.slice(offset, offset + (config?.params?.limit ?? 12)),
+          total: allRuns.length, limit: 12, offset,
+        } });
+      }
+      if (url.startsWith('/api/v1/screening/rules/history/')) {
+        return Promise.resolve({ data: resultFor(url.split('/').pop() ?? 'run-1') });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    render(<MemoryRouter initialEntries={["/screening"]}><RuleScreeningPage /></MemoryRouter>);
+    const history = await screen.findByLabelText('筛选历史记录');
+    expect(within(history).getAllByRole('row')).toHaveLength(13);
+    expect(screen.getByText('共 15 条 · 第 1 / 2 页')).toBeInTheDocument();
+    expect(apiGet).toHaveBeenCalledWith('/api/v1/screening/rules/history', expect.objectContaining({
+      params: { limit: 12, offset: 0 },
+    }));
+
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+    expect(await screen.findByText('共 15 条 · 第 2 / 2 页')).toBeInTheDocument();
+    expect(within(history).getAllByRole('row')).toHaveLength(4);
+    expect(apiGet).toHaveBeenCalledWith('/api/v1/screening/rules/history', expect.objectContaining({
+      params: { limit: 12, offset: 12 },
+    }));
+    expect(screen.getByRole('button', { name: '下一页' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: '上一页' }));
+    expect(await screen.findByText('共 15 条 · 第 1 / 2 页')).toBeInTheDocument();
   });
 });
