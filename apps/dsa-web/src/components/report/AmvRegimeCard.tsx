@@ -45,6 +45,15 @@ export const AmvRegimeCard: React.FC<{
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  // Delay the skeleton so fast responses render data directly without a flash.
+  const [skeletonKey, setSkeletonKey] = useState<number | null>(null);
+  const showSkeleton = loading && skeletonKey === reloadKey;
+
+  useEffect(() => {
+    if (!loading) return;
+    const timer = window.setTimeout(() => setSkeletonKey(reloadKey), 150);
+    return () => window.clearTimeout(timer);
+  }, [loading, reloadKey]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -87,10 +96,42 @@ export const AmvRegimeCard: React.FC<{
         <h3 className="text-sm font-medium tracking-wide text-foreground">{text.title}</h3>
 
         {loading && (
-          <div className="space-y-2" aria-hidden="true">
-            <div className="h-7 w-2/3 animate-pulse rounded bg-muted" />
-            <div className="h-5 w-1/2 animate-pulse rounded bg-muted" />
-            <div className="h-5 w-full animate-pulse rounded bg-muted" />
+          <div
+            data-testid="amv-skeleton"
+            aria-hidden="true"
+            className={`space-y-3 transition-opacity duration-150 ${showSkeleton ? 'opacity-100' : 'opacity-0'}`}
+          >
+            <div className="amv-skeleton-sweep space-y-3">
+              <div className="flex items-baseline justify-between gap-2">
+                <div className="amv-skeleton-pulse h-7 w-3/5 rounded-md bg-muted" />
+                <div className="amv-skeleton-pulse h-4 w-12 rounded bg-muted" style={{ animationDelay: '120ms' }} />
+              </div>
+              <div className="amv-skeleton-pulse h-7 w-full rounded-lg bg-muted" style={{ animationDelay: '60ms' }} />
+              <div className="amv-skeleton-pulse h-4 w-2/5 rounded bg-muted" style={{ animationDelay: '180ms' }} />
+            </div>
+            <div>
+              <div className="amv-skeleton-pulse mb-1.5 h-3 w-1/3 rounded bg-muted" />
+              <div className="flex h-5 items-stretch gap-px overflow-hidden rounded">
+                {Array.from({ length: STRIP_DAYS }, (_, index) => (
+                  <span
+                    key={index}
+                    className="amv-skeleton-pulse min-w-0 flex-1 rounded-[1px] bg-muted"
+                    style={{ animationDelay: `${index * 22}ms` }}
+                  />
+                ))}
+              </div>
+            </div>
+            <div>
+              <div className="amv-skeleton-pulse mb-1 h-3 w-1/3 rounded bg-muted" />
+              <div className="pt-4">
+                <div className="amv-skeleton-pulse h-2.5 w-full rounded bg-muted" />
+              </div>
+              <div className="mt-1 flex justify-between gap-2">
+                <div className="amv-skeleton-pulse h-3 w-1/4 rounded bg-muted" />
+                <div className="amv-skeleton-pulse h-3 w-1/4 rounded bg-muted" style={{ animationDelay: '120ms' }} />
+              </div>
+              <div className="amv-skeleton-pulse mt-1.5 h-3 w-2/5 rounded bg-muted" style={{ animationDelay: '180ms' }} />
+            </div>
           </div>
         )}
 
@@ -116,7 +157,7 @@ export const AmvRegimeCard: React.FC<{
         )}
 
         {!loading && !failed && latest && (
-          <>
+          <div className="amv-card-enter space-y-3">
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
               <span className="text-2xl font-medium leading-none tabular-nums text-foreground">
                 {latest.close.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -228,7 +269,7 @@ export const AmvRegimeCard: React.FC<{
                 </div>
               </div>
             )}
-          </>
+          </div>
         )}
       </div>
     </Card>

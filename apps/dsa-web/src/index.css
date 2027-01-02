@@ -2968,3 +2968,91 @@ textarea {
 .watchlist-link:is(:hover, :focus-visible) svg {
   opacity: 1;
 }
+
+@keyframes amv-skeleton-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@keyframes amv-skeleton-sweep {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(360%);
+  }
+}
+
+@keyframes amv-card-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.amv-skeleton-pulse {
+  animation: amv-skeleton-pulse 1.5s ease-in-out infinite;
+}
+
+.amv-skeleton-sweep {
+  position: relative;
+  overflow: hidden;
+}
+
+.amv-skeleton-sweep::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 28%;
+  background: linear-gradient(90deg, transparent 0%, hsl(var(--foreground) / 0.09) 50%, transparent 100%);
+  transform: translateX(-120%);
+  animation: amv-skeleton-sweep 1.7s linear infinite;
+  pointer-events: none;
+}
+
+.amv-card-enter {
+  animation: amv-card-enter 220ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .amv-skeleton-pulse,
+  .amv-skeleton-sweep::after,
+  .amv-card-enter {
+    animation: none;
+  }
+
+  .amv-skeleton-sweep::after {
+    display: none;
+  }
+
+  .amv-card-enter {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Trend emoji (🟢/🔴/⚪) in report tables: keep inline with text but smaller and optically centered. */
+.trend-marker {
+  display: inline-block;
+  font-size: 0.64em;
+  line-height: 1;
+  vertical-align: 0.04em;
+}
+
+/* Trend emoji (🟢/🔴/⚪) in report tables: keep inline with text but smaller and optically centered. */
+.trend-marker {
+  display: inline-block;
+  font-size: 0.64em;
+  line-height: 1;
+  vertical-align: 0.04em;
+}

@@ -81,6 +81,51 @@ describe('MarketReviewReportView clipboard fallback', () => {
     expect(copiedValues[1]).not.toContain('**');
   });
 
+  it('strips the frozen AMV section from copied markdown and plain text', async () => {
+    const copiedValues: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: undefined,
+    });
+    Object.defineProperty(document, 'execCommand', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(() => {
+        const textarea = document.body.querySelector('textarea');
+        if (textarea) {
+          copiedValues.push(textarea.value);
+        }
+        return true;
+      }),
+    });
+
+    render(
+      <MarketReviewReportView
+        payload={sampleMarketReviewPayload}
+        content={'# 大盘复盘\n\n### 盘面总览\n指数上涨。\n\n### 活跃市值多空判断\n- 活跃市值收盘（亿元）：133,615.98\n\n### 明日交易计划\n保持均衡。'}
+        recordId={10}
+        reportLanguage="zh"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '复制 Markdown 源码' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '已复制' })).toBeInTheDocument();
+    });
+    expect(copiedValues[0]).toContain('### 盘面总览');
+    expect(copiedValues[0]).toContain('### 明日交易计划');
+    expect(copiedValues[0]).not.toContain('活跃市值多空判断');
+    expect(copiedValues[0]).not.toContain('133,615.98');
+
+    fireEvent.click(screen.getByRole('button', { name: '复制纯文本' }));
+    await waitFor(() => {
+      expect(copiedValues).toHaveLength(2);
+    });
+    expect(copiedValues[1]).toContain('指数上涨。');
+    expect(copiedValues[1]).not.toContain('活跃市值多空判断');
+    expect(copiedValues[1]).not.toContain('133,615.98');
+  });
+
   it('surfaces failure state and aborts pending fallback on unmount', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     let rejectWrite: ((err: Error) => void) | null = null;

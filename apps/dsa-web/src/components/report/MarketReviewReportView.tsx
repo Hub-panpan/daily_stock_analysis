@@ -14,6 +14,7 @@ import { markdownToPlainText } from '../../utils/markdown';
 import { getReportText, normalizeReportLanguage } from '../../utils/reportLanguage';
 import { Card } from '../common';
 import { Tooltip } from '../common/Tooltip';
+import { AmvRegimeCard } from './AmvRegimeCard';
 import { ReportMarkdownBody } from './ReportMarkdownBody';
 import { ShareImageButton } from './ShareImageButton';
 
@@ -47,6 +48,8 @@ type MarketReviewSection = {
   title: string;
   content: string;
   icon: typeof FileText;
+  /** Frozen AMV evidence section replaced by the live AMV card (text kept as collapsible details). */
+  amvCard?: boolean;
 };
 type StructuredMarketData = {
   id: string;
@@ -70,6 +73,46 @@ const SECTION_HEADING_PATTERN = /^(#{2,3})\s+(.+?)\s*$/gm;
 
 const normalizeHeading = (value: string): string =>
   value.trim().replace(/\s+/g, ' ').toLowerCase();
+
+// Titles produced by format_amv_context(): zh, en and ko payloads (ko uses the English title).
+const AMV_SECTION_TITLE_PATTERN = /^(?:活跃市值多空判断|amv regime evidence|활성\s*시가?총액(?:\s*다중\s*판단)?)$/;
+
+const isAmvSectionTitle = (title: string): boolean => {
+  const normalized = normalizeHeading(title);
+  const leaf = normalized.split(' / ').pop()?.trim() ?? normalized;
+  return AMV_SECTION_TITLE_PATTERN.test(leaf);
+};
+
+/** Remove the frozen AMV evidence section so copy buttons match the rendered card. */
+const stripAmvSection = (markdown: string): string => {
+  if (!markdown || !/活跃市值多空判断|amv regime evidence|활성\s*시가?총액/i.test(markdown)) {
+    return markdown;
+  }
+  const kept: string[] = [];
+  let removed = false;
+  let skipLevel = 0;
+  for (const line of markdown.split(/\r?\n/)) {
+    const heading = line.match(/^(#{1,6})\s+(.+?)\s*$/);
+    if (heading) {
+      const level = heading[1].length;
+      if (isAmvSectionTitle(heading[2])) {
+        removed = true;
+        skipLevel = level;
+        continue;
+      }
+      if (skipLevel > 0 && level <= skipLevel) {
+        skipLevel = 0;
+      }
+    }
+    if (skipLevel === 0) {
+      kept.push(line);
+    }
+  }
+  if (!removed) {
+    return markdown;
+  }
+  return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+};
 
 const stripTopHeading = (markdown: string, title?: string): string => {
   const match = markdown.match(TOP_HEADING_PATTERN);
@@ -373,6 +416,7 @@ const MARKET_REVIEW_TEXT: Record<ReportLanguage, {
   reviewSummary: string;
   noReviewSummary: string;
   activitySentiment: string;
+  amvDetailsLabel: string;
   noActivityRegime: string;
   activityRegime: (kind: 0 | 1, days: number) => string;
   staleActivity: string;
@@ -417,6 +461,7 @@ const MARKET_REVIEW_TEXT: Record<ReportLanguage, {
     reviewSummary: '复盘摘要',
     noReviewSummary: '暂无摘要',
     activitySentiment: '市场活跃情绪',
+    amvDetailsLabel: '查看明细',
     noActivityRegime: '暂无活跃市值区间',
     activityRegime: (kind, days) => `${kind === 1 ? '多头区间' : '空头区间'} · 已持续 ${days} 个交易日`,
     staleActivity: '数据滞后',
@@ -460,6 +505,7 @@ const MARKET_REVIEW_TEXT: Record<ReportLanguage, {
     reviewSummary: 'Review Summary',
     noReviewSummary: 'No review summary yet',
     activitySentiment: 'Market Activity Sentiment',
+    amvDetailsLabel: 'View details',
     noActivityRegime: 'No market activity regime data',
     activityRegime: (kind, days) => `${kind === 1 ? 'Bullish regime' : 'Bearish regime'} · ${days} trading ${days === 1 ? 'day' : 'days'}`,
     staleActivity: 'Stale data',
@@ -503,6 +549,7 @@ const MARKET_REVIEW_TEXT: Record<ReportLanguage, {
     reviewSummary: '리뷰 요약',
     noReviewSummary: '요약 없음',
     activitySentiment: '시장 활성도 심리',
+    amvDetailsLabel: '상세 보기',
     noActivityRegime: '시장 활성도 구간 데이터 없음',
     activityRegime: (kind, days) => `${kind === 1 ? '강세 구간' : '약세 구간'} · ${days}거래일 지속`,
     staleActivity: '데이터 지연',
@@ -584,10 +631,10 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
     () => stripTopHeading(content, displayTitle),
     [content, displayTitle],
   );
-  const sections = useMemo(
+  const { sections, hasAmvSection } = useMemo(
     () => {
       const payloadSections = getPayloadSections(marketReviewPayload);
-      return payloadSections.length > 0
+      const rawSections = payloadSections.length > 0
         ? payloadSections
         : splitMarketReviewSections(
           stripInvalidSavedRankingTables(
@@ -596,6 +643,11 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
           ),
           marketReviewText,
         );
+      const hasAmv = rawSections.some((section) => isAmvSectionTitle(section.title));
+      const marked = rawSections.map((section) => (
+        isAmvSectionTitle(section.title) ? { ...section, amvCard: true } : section
+      ));
+      return { sections: marked, hasAmvSection: hasAmv };
     },
     [marketReviewPayload, marketReviewText, structuredContent],
   );
@@ -679,7 +731,8 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
 
     let ok = false;
     try {
-      const value = type === 'markdown' ? content : markdownToPlainText(content);
+      const copySource = stripAmvSection(content);
+      const value = type === 'markdown' ? copySource : markdownToPlainText(copySource);
       ok = await copyTextToClipboard(value, {
         shouldFallback: isAttemptCurrent,
       });
@@ -732,45 +785,32 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
         : text.copyPlainText;
 
   const amv = marketReviewPayload?.amvContext ?? marketReviewPayload?.markets?.cn?.amvContext;
-  const regime = amv?.regime;
-  const activityValue = regime && (regime.kind === 0 || regime.kind === 1) && Number.isInteger(regime.days) && regime.days > 0
-    ? marketReviewText.activityRegime(regime.kind, regime.days) + (amv?.stale ? ` · ${marketReviewText.staleActivity}` : '')
-    : marketReviewText.noActivityRegime;
-  // 涨红跌绿：多头=红、空头=绿（A股惯例）
-  const activityTone: 'bull' | 'bear' | null = regime?.kind === 1 ? 'bull' : regime?.kind === 0 ? 'bear' : null;
+  const showAmvCard = hasAmvSection && Boolean(amv);
+  const amvSection = showAmvCard ? sections.find((section) => section.amvCard) : undefined;
 
   const insightCards = useMemo(() => [
     {
       icon: FileText,
       label: marketReviewText.reviewSummary,
       value: summary?.analysisSummary || marketReviewText.noReviewSummary,
-      tone: null,
-    },
-    {
-      icon: Gauge,
-      label: marketReviewText.activitySentiment,
-      value: activityValue,
-      tone: activityTone,
     },
     {
       icon: Layers,
       label: marketReviewText.rotationAndFunds,
       value: summary?.operationAdvice || marketReviewText.noRotationView,
-      tone: null,
     },
     {
       icon: ShieldAlert,
       label: marketReviewText.riskAndWatch,
       value: summary?.trendPrediction || marketReviewText.noRiskWatch,
-      tone: null,
     },
-  ], [activityValue, activityTone, marketReviewText, summary]);
+  ], [marketReviewText, summary]);
 
   return (
     <div className={`animate-fade-in space-y-4 pb-8 ${className}`}>
       <Card variant="gradient" padding="md" className="home-report-hero text-left">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
-          <div className="min-w-0">
+        <div className="flex items-start justify-between gap-2 sm:gap-3">
+          <div className="min-w-0 flex-1">
             <div className="mb-2 inline-flex items-center gap-2 text-xs font-semibold text-secondary-text">
               <BarChart3 className="h-4 w-4" aria-hidden="true" />
               <span>MARKET REVIEW</span>
@@ -786,11 +826,12 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:justify-end">
+          <div className="grid shrink-0 grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center sm:justify-end">
             <ShareImageButton
               recordId={recordId}
               reportTitle={displayTitle}
               reportLanguage={reportLanguage}
+              iconOnly
             />
             {canOpenRunFlow ? (
               <Tooltip content={runFlowText['runFlow.open']}>
@@ -860,9 +901,26 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
         </div>
       </Card>
 
-      {summary || amv ? (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
-          {insightCards.filter(card => summary || card.label === marketReviewText.activitySentiment).map(({ icon: Icon, label, value, tone }) => (
+      {amvSection ? (
+        <div className="space-y-2">
+          <AmvRegimeCard language={reportLanguage} asOf={meta?.createdAt} />
+          <details className="home-panel-card rounded-xl border border-subtle px-4 py-3 text-xs">
+            <summary className="cursor-pointer select-none font-medium text-secondary-text hover:text-foreground">
+              {marketReviewText.amvDetailsLabel}
+            </summary>
+            <div className="mt-3">
+              <ReportMarkdownBody
+                content={amvSection.content}
+                className="market-review-markdown"
+              />
+            </div>
+          </details>
+        </div>
+      ) : null}
+
+      {summary ? (
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          {insightCards.map(({ icon: Icon, label, value }) => (
             <Card key={label} variant="bordered" padding="sm" className="home-panel-card text-left">
               <div className="flex items-start gap-3">
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
@@ -870,7 +928,7 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
                 </div>
                 <div className="min-w-0">
                   <p className="label-uppercase">{label}</p>
-                  <p className={`mt-2 line-clamp-4 text-sm leading-6 ${tone === 'bull' ? 'font-semibold text-red-500' : tone === 'bear' ? 'font-semibold text-emerald-500' : 'text-foreground'}`}>{value}</p>
+                  <p className="mt-2 line-clamp-4 text-sm leading-6 text-foreground">{value}</p>
                 </div>
               </div>
             </Card>
@@ -1183,20 +1241,25 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
         </Card>
       ) : (
         <div data-testid="market-review-report" className="space-y-4">
-          {sections.map(({ id, title, content: sectionContent, icon: Icon }) => (
-            <Card key={id} variant="bordered" padding="md" className="home-panel-card text-left">
-              <div className="mb-3 flex items-center gap-2">
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                  <Icon className="h-4 w-4" aria-hidden="true" />
-                </span>
-                <h3 className="text-base font-semibold text-foreground">{title}</h3>
-              </div>
-              <ReportMarkdownBody
-                content={sectionContent}
-                className="market-review-markdown"
-              />
-            </Card>
-          ))}
+          {sections.map(({ id, title, content: sectionContent, icon: Icon, amvCard }) => {
+            if (amvCard && showAmvCard) {
+              return null;
+            }
+            return (
+              <Card key={id} variant="bordered" padding="md" className="home-panel-card text-left">
+                <div className="mb-3 flex items-center gap-2">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                    <Icon className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <h3 className="text-base font-semibold text-foreground">{title}</h3>
+                </div>
+                <ReportMarkdownBody
+                  content={sectionContent}
+                  className="market-review-markdown"
+                />
+              </Card>
+            );
+          })}
         </div>
       )}
     </div>

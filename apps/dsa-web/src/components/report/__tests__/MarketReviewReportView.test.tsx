@@ -1,11 +1,18 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { indexBoardApi } from '../../../api/indexBoard';
 import type { AnalysisReport, MarketReviewPayload } from '../../../types/analysis';
 import { MarketReviewReportView } from '../MarketReviewReportView';
 
 vi.mock('../../../api/history', () => ({
   historyApi: {
     getMarkdown: vi.fn(),
+  },
+}));
+
+vi.mock('../../../api/indexBoard', () => ({
+  indexBoardApi: {
+    history: vi.fn(() => new Promise(() => {})),
   },
 }));
 
@@ -117,9 +124,6 @@ describe('MarketReviewReportView', () => {
 
     expect(screen.getByText('Review Summary')).toBeInTheDocument();
     expect(screen.getByText('No review summary yet')).toBeInTheDocument();
-    expect(screen.getByText('Market Activity Sentiment')).toBeInTheDocument();
-    expect(screen.getByText('No market activity regime data')).toBeInTheDocument();
-    expect(screen.queryByText('50 / 100')).not.toBeInTheDocument();
     expect(screen.getByText('Rotation & Funds')).toBeInTheDocument();
     expect(screen.getByText('No rotation view yet')).toBeInTheDocument();
     expect(screen.getByText('Risks & Watchlist')).toBeInTheDocument();
@@ -278,7 +282,7 @@ describe('MarketReviewReportView', () => {
       />,
     );
 
-    expect(screen.getByText('Bearish regime · 11 trading days')).toBeInTheDocument();
+    expect(screen.queryByText('Market Activity Sentiment')).not.toBeInTheDocument();
     expect(screen.getByText('36822.50 bn')).toBeInTheDocument();
     expect(screen.getByText('4112.45')).toBeInTheDocument();
     expect(screen.getByText('0.44%')).toBeInTheDocument();
@@ -575,4 +579,115 @@ describe('MarketReviewReportView enhanced structured fields (issue #1584)', () =
     expect(withIntro.getByText('Sector Rotation')).toBeInTheDocument();
     expect(withIntro.queryByText('复盘概览')).not.toBeInTheDocument();
   });
+  it('places the AMV card right below the header card and keeps the frozen text in details', () => {
+    const historyMock = vi.mocked(indexBoardApi.history);
+    historyMock.mockClear();
+    const payload: MarketReviewPayload = {
+      version: 1,
+      kind: 'market_review',
+      region: 'cn',
+      language: 'zh',
+      rootTitle: '大盘复盘',
+      amvContext: {
+        stale: false,
+        regime: { kind: 0, days: 11, start: '2026-11-06', asOf: '2026-12-31' },
+      },
+      sections: [
+        { key: 'overview', title: '盘面总览', markdown: '指数普遍上涨。' },
+        {
+          key: 'amv',
+          title: '活跃市值多空判断',
+          markdown: '- **网站择时（两日优先）**：两日涨跌幅相加 +3.10%，无新触发。\n- 活跃市值收盘（亿元）：133,615.98',
+        },
+        { key: 'plan', title: '明日交易计划', markdown: '保持均衡。' },
+      ],
+    };
+
+    render(
+      <MarketReviewReportView
+        report={{ ...englishMarketReviewReport, meta: { ...englishMarketReviewReport.meta!, createdAt: '2027-01-02T08:00:00+08:00' } }}
+        payload={payload}
+        content="# 大盘复盘"
+        reportLanguage="zh"
+      />,
+    );
+
+    expect(screen.getAllByRole('heading', { level: 3 }).map((node) => node.textContent)).toEqual([
+      '活跃市值',
+      '盘面总览',
+      '明日交易计划',
+    ]);
+    expect(historyMock).toHaveBeenCalledWith('amv', 'daily', '1y', expect.any(AbortSignal), '2027-01-02');
+
+    const details = screen.getByText('查看明细').closest('details');
+    expect(details).not.toBeNull();
+    expect(details).not.toHaveAttribute('open');
+    expect(details?.textContent).toContain('133,615.98');
+  });
+
+  it('filters the prefixed AMV section in multi-market payloads and renders the card once', () => {
+    const payload: MarketReviewPayload = {
+      version: 1,
+      kind: 'market_review',
+      region: 'cn,hk',
+      language: 'zh',
+      rootTitle: '大盘复盘',
+      markets: {
+        cn: {
+          title: 'A股市场',
+          amvContext: {
+            stale: false,
+            regime: { kind: 0, days: 11, start: '2026-11-06', asOf: '2026-12-31' },
+          },
+          sections: [
+            { key: 'amv', title: '活跃市值多空判断', markdown: '活跃市值收盘（亿元）：133,615.98' },
+          ],
+        },
+        hk: {
+          title: '港股市场',
+          sections: [
+            { key: 'review', title: '盘面总览', markdown: '港股窄幅震荡。' },
+          ],
+        },
+      },
+    } as MarketReviewPayload;
+
+    render(
+      <MarketReviewReportView
+        payload={payload}
+        content="# 大盘复盘"
+        reportLanguage="zh"
+      />,
+    );
+
+    expect(screen.getAllByText('活跃市值')).toHaveLength(1);
+    expect(screen.queryByText('A股市场 / 活跃市值多空判断')).not.toBeInTheDocument();
+    expect(screen.getByText('港股市场 / 盘面总览')).toBeInTheDocument();
+  });
+
+  it('keeps the AMV text section when the payload has no amvContext', () => {
+    const payload: MarketReviewPayload = {
+      version: 1,
+      kind: 'market_review',
+      region: 'cn',
+      language: 'zh',
+      rootTitle: '大盘复盘',
+      sections: [
+        { key: 'amv', title: '活跃市值多空判断', markdown: '历史报告未保存活跃市值上下文。' },
+      ],
+    };
+
+    render(
+      <MarketReviewReportView
+        payload={payload}
+        content="# 大盘复盘"
+        reportLanguage="zh"
+      />,
+    );
+
+    expect(screen.getByRole('heading', { level: 3, name: '活跃市值多空判断' })).toBeInTheDocument();
+    expect(screen.queryByText('活跃市值')).not.toBeInTheDocument();
+    expect(screen.queryByText('查看明细')).not.toBeInTheDocument();
+  });
+
 });

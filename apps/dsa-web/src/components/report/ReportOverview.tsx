@@ -471,9 +471,9 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
           </div>
         </div>
 
-        {/* 右侧：活跃市值（仅 A 股） */}
+        {/* 右侧：活跃市值（仅 A 股）；移动端单列时提到最前 */}
         {showAmvCard && (
-          <div className="flex flex-col space-y-4">
+          <div className="flex flex-col space-y-4 max-lg:order-first">
             <AmvRegimeCard language={reportLanguage} asOf={meta.createdAt} />
           </div>
         )}

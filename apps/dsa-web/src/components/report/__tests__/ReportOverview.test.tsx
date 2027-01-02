@@ -417,6 +417,7 @@ describe('ReportOverview', () => {
       />,
     );
     expect(screen.getByRole('heading', { name: '活跃市值' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '活跃市值' }).closest('.max-lg\\:order-first')).not.toBeNull();
     unmount();
 
     render(

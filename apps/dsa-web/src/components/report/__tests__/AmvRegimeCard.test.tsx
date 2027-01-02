@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { indexBoardApi } from '../../../api/indexBoard';
 import type { IndexHistory } from '../../../api/indexBoard';
@@ -121,5 +121,31 @@ describe('AmvRegimeCard', () => {
 
     expect(await screen.findByText('多头区间')).toBeInTheDocument();
     expect(indexBoardApi.history).toHaveBeenCalledWith('amv', 'daily', '1y', expect.any(AbortSignal), null);
+  });
+
+  it('delays the layout skeleton so fast responses do not flash', () => {
+    vi.useFakeTimers();
+    vi.mocked(indexBoardApi.history).mockReturnValue(new Promise(() => {}));
+    render(<AmvRegimeCard language="zh" />);
+
+    const skeleton = screen.getByTestId('amv-skeleton');
+    expect(skeleton).toHaveClass('opacity-0');
+    expect(skeleton.querySelectorAll('span.amv-skeleton-pulse')).toHaveLength(40);
+    expect(skeleton.querySelector('.amv-skeleton-sweep')).not.toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(160);
+    });
+    expect(skeleton).toHaveClass('opacity-100');
+    vi.useRealTimers();
+  });
+
+  it('fades the loaded card in once and removes the skeleton', async () => {
+    vi.mocked(indexBoardApi.history).mockResolvedValue(makeHistory());
+    render(<AmvRegimeCard language="zh" />);
+
+    const value = await screen.findByText('122,625.60');
+    expect(value.closest('.amv-card-enter')).not.toBeNull();
+    expect(screen.queryByTestId('amv-skeleton')).not.toBeInTheDocument();
   });
 });

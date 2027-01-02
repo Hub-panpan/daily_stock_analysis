@@ -1,5 +1,5 @@
 import type React from 'react';
-import Markdown from 'react-markdown';
+import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 interface ReportMarkdownBodyProps {
@@ -7,6 +7,44 @@ interface ReportMarkdownBodyProps {
   className?: string;
   testId?: string;
 }
+
+// Market review tables prefix percentage changes with these emoji; shrink them so the
+// colored circle does not dominate the cell text.
+const TREND_MARKER_SPLIT_RE = /(🟢|🔴|⚪)/;
+const TREND_MARKER_RE = /^(?:🟢|🔴|⚪)$/;
+
+const renderTrendMarkers = (children: React.ReactNode): React.ReactNode => {
+  if (typeof children === 'string') {
+    const parts = children.split(TREND_MARKER_SPLIT_RE);
+    if (parts.length === 1) {
+      return children;
+    }
+    return parts.map((part, index) =>
+      TREND_MARKER_RE.test(part)
+        ? <span key={`trend-${index}`} className="trend-marker">{part}</span>
+        : part
+    );
+  }
+  if (Array.isArray(children)) {
+    return children.map(renderTrendMarkers);
+  }
+  return children;
+};
+
+// react-markdown passes an AST `node` prop that must not reach the DOM.
+const withoutNode = <T extends { node?: unknown }>(props: T): Omit<T, 'node'> => {
+  const rest = { ...props };
+  delete rest.node;
+  return rest;
+};
+
+const markdownComponents: Components = {
+  p: (props) => <p {...withoutNode(props)}>{renderTrendMarkers(props.children)}</p>,
+  li: (props) => <li {...withoutNode(props)}>{renderTrendMarkers(props.children)}</li>,
+  td: (props) => <td {...withoutNode(props)}>{renderTrendMarkers(props.children)}</td>,
+  th: (props) => <th {...withoutNode(props)}>{renderTrendMarkers(props.children)}</th>,
+  strong: (props) => <strong {...withoutNode(props)}>{renderTrendMarkers(props.children)}</strong>,
+};
 
 export const ReportMarkdownBody: React.FC<ReportMarkdownBodyProps> = ({
   content,
@@ -33,7 +71,7 @@ export const ReportMarkdownBody: React.FC<ReportMarkdownBodyProps> = ({
       ${className}
     `}
   >
-    <Markdown remarkPlugins={[remarkGfm]}>
+    <Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
       {content}
     </Markdown>
   </div>
