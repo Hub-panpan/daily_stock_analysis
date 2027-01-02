@@ -272,7 +272,7 @@ const WatchlistRowItem: React.FC<{
 
   return (
     <div
-      className={`home-subpanel group grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-2 px-3 py-2.5 text-left transition-colors ${
+      className={`home-subpanel group relative grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-2 px-3 py-2.5 text-left transition-colors max-sm:block ${
         selected
           ? 'border-primary/35 bg-primary/10'
           : 'hover:border-subtle-hover hover:bg-base/65'
@@ -290,14 +290,14 @@ const WatchlistRowItem: React.FC<{
               ? t('watchlist.latestDetailUnavailableAria', { code: row.code })
             : t('watchlist.noLatestDetailAria', { code: row.code })}
         aria-describedby={signalDescriptionId}
-        className="grid min-w-0 cursor-pointer gap-2 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan/30"
+        className="grid w-full min-w-0 cursor-pointer gap-2 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan/30"
         onClick={handleOpenDetail}
       >
         <span id={signalDescriptionId} className="sr-only">
           {signalDescription}
         </span>
         <div className="min-w-0">
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 items-center gap-2 max-sm:pr-24">
             <span className="truncate text-sm font-semibold text-foreground">
               {truncateStockName(stockName)}
             </span>
@@ -348,7 +348,7 @@ const WatchlistRowItem: React.FC<{
           ) : null}
         </div>
       </button>
-      <div className="flex shrink-0 items-start gap-1.5">
+      <div className="flex shrink-0 items-start gap-1.5 max-sm:absolute max-sm:right-3 max-sm:top-2.5">
         <ScoreBadge item={item} />
         <Button
           type="button"

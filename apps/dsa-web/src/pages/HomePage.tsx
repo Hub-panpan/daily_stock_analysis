@@ -3069,6 +3069,7 @@ const HomePage: React.FC = () => {
               <div className="page-drawer-overlay absolute inset-0" />
               <div
                 className="dashboard-card absolute bottom-0 left-0 top-0 flex w-72 flex-col overflow-hidden !rounded-none !rounded-r-xl p-3 shadow-2xl"
+                style={{ position: 'absolute', borderRadius: '0 1rem 1rem 0', backgroundColor: 'hsl(var(--card) / 0.97)' }}
                 onClick={(event) => event.stopPropagation()}
               >
                 {sidebarContent}
