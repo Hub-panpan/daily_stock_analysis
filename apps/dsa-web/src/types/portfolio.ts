@@ -126,6 +126,7 @@ export interface PortfolioDrawdownBlock {
   currentDrawdownPct: number;
   alert: boolean;
   fxStale: boolean;
+  fxFallback?: boolean;
 }
 
 export interface PortfolioStopLossItem {
