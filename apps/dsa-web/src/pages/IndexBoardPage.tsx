@@ -40,8 +40,8 @@ export default function IndexBoardPage() {
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
   const [focusSignal, setFocusSignal] = useState<{date: string; label: string} | null>(null);
-  // 手机端默认折叠指标工具行（宽度 <1024px），桌面端默认展开
-  const [showTools, setShowTools] = useState(() => globalThis.matchMedia?.('(min-width: 1024px)').matches ?? true);
+  // 默认折叠指标工具行，点击头部「指标」按钮后展开
+  const [showTools, setShowTools] = useState(false);
   const chartPanel = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -103,7 +103,6 @@ export default function IndexBoardPage() {
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border px-3 py-2 sm:px-5">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <h2 className="text-sm text-secondary-text">{data?.name ?? indices.find(i => i[0] === key)?.[1]} <span className="ml-2 text-xs">{data?.code}</span></h2>
             {isAmv && (currentRegime ? <>
               <span className={`inline-flex items-center gap-2 rounded-lg border px-2 py-1 text-xs leading-tight ${currentRegime.kind === 1
                 ? 'border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300'
@@ -123,19 +122,18 @@ export default function IndexBoardPage() {
           </p>
           <p>{data?.source ?? '等待数据'}{data?.updated_at ? ` · 更新 ${data.updated_at.replace('T', ' ').slice(0, 19)}` : ''}</p>
           <p>{data?.coverage_start ? `本地覆盖 ${data.coverage_start} — ${data.coverage_end}` : ''}{data?.data.length ? ` / ${data.data.length} 根` : ''}</p>
-          {isAmv && <>
-            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 sm:justify-end">
-              {latestIndicator?.yellow != null && <span>{latestIndicator.white > latestIndicator.yellow ? '白线在黄线上' : latestIndicator.white < latestIndicator.yellow ? '白线在黄线下' : '白黄线相等'} <span className="text-xs text-secondary-text">（{period === 'daily' ? '日' : period === 'weekly' ? '周' : '月'}线）</span></span>}
-              <details>
-                <summary className="cursor-pointer rounded-md border border-border px-2 py-1 font-medium text-foreground hover:bg-muted">规则</summary>
-                <div className="absolute right-0 top-full z-20 mt-1 w-64 max-w-[calc(100vw-3rem)] rounded-lg border border-border bg-card p-3 text-left leading-relaxed shadow-soft-card max-sm:left-0 max-sm:right-auto">
-                  {currentRegime && <p className="mb-1">自 {currentRegime.start} · 日线状态截至 {currentRegime.as_of}</p>}
-                  <p>{currentRegime ? `多头：单日 ≥ ${(currentRegime.thresholds.long_daily * 100).toFixed(1)}% 或连续两日涨跌幅相加 ≥ ${(currentRegime.thresholds.long_2d * 100).toFixed(1)}%；空头：单日 ≤ ${(currentRegime.thresholds.short_daily * 100).toFixed(1)}%；未触发时延续状态。` : '导入带区间和阈值的 dashboard 文件后显示历史多空背景。'}{period !== 'daily' && '背景取周期末日线状态，周期内可能发生切换。'}</p>
-                </div>
-              </details>
-              <ImportLatest current={data?.coverage_end} disabled={loading || !!error} onImported={() => setRevision(value => value + 1)} />
-            </div>
-          </>}
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 sm:justify-end">
+            {isAmv && latestIndicator?.yellow != null && <span>{latestIndicator.white > latestIndicator.yellow ? '白线在黄线上' : latestIndicator.white < latestIndicator.yellow ? '白线在黄线下' : '白黄线相等'} <span className="text-xs text-secondary-text">（{period === 'daily' ? '日' : period === 'weekly' ? '周' : '月'}线）</span></span>}
+            {isAmv && <details>
+              <summary className="cursor-pointer rounded-md border border-border px-2 py-1 font-medium text-foreground hover:bg-muted">规则</summary>
+              <div className="absolute right-0 top-full z-20 mt-1 w-64 max-w-[calc(100vw-3rem)] rounded-lg border border-border bg-card p-3 text-left leading-relaxed shadow-soft-card max-sm:left-0 max-sm:right-auto">
+                {currentRegime && <p className="mb-1">自 {currentRegime.start} · 日线状态截至 {currentRegime.as_of}</p>}
+                <p>{currentRegime ? `多头：单日 ≥ ${(currentRegime.thresholds.long_daily * 100).toFixed(1)}% 或连续两日涨跌幅相加 ≥ ${(currentRegime.thresholds.long_2d * 100).toFixed(1)}%；空头：单日 ≤ ${(currentRegime.thresholds.short_daily * 100).toFixed(1)}%；未触发时延续状态。` : '导入带区间和阈值的 dashboard 文件后显示历史多空背景。'}{period !== 'daily' && '背景取周期末日线状态，周期内可能发生切换。'}</p>
+              </div>
+            </details>}
+            <button className={`${button} ${showTools ? 'selection-control font-medium' : 'text-secondary-text'}`} aria-expanded={showTools} onClick={() => setShowTools(v => !v)}>指标{showTools ? ' ▲' : ' ▼'}</button>
+            {isAmv && <ImportLatest current={data?.coverage_end} disabled={loading || !!error} onImported={() => setRevision(value => value + 1)} />}
+          </div>
         </div>
       </header>
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border px-3 py-1">
@@ -144,7 +142,6 @@ export default function IndexBoardPage() {
         <div className="ml-auto flex items-center gap-1">
           {key !== 'amv' && <button className={`${button} flex items-center gap-2`} aria-label="更新行情" disabled={syncing || loading} onClick={() => void refresh()}><RefreshCw size={15} className={syncing ? 'animate-spin' : ''} />{syncing ? <span>正在下载…</span> : <span className="max-sm:hidden">更新行情</span>}</button>}
           <button className={button} aria-label="全屏图表" onClick={() => { void chartPanel.current?.requestFullscreen().catch(() => setError('浏览器暂不支持全屏，请放大窗口查看。')); }}><Maximize2 size={16} /></button>
-          <button className={`${button} ${showTools ? 'selection-control font-medium' : 'text-secondary-text'}`} aria-expanded={showTools} onClick={() => setShowTools(v => !v)}>指标{showTools ? ' ▲' : ' ▼'}</button>
         </div>
       </div>
       {showTools && <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-1">
@@ -152,15 +149,14 @@ export default function IndexBoardPage() {
           {(isAmv ? amvMaPeriods : indexMaPeriods).map(n => <button key={n} className={`${button} ${ma.includes(n) ? 'selection-control' : 'text-secondary-text'}`}
             aria-pressed={ma.includes(n)} onClick={() => setMaByKey(current => ({ ...current, [key]: ma.includes(n) ? ma.filter(value => value !== n) : [...ma, n] }))}>MA{n}</button>)}
         </div>
-        <div className="flex gap-1" role="group" aria-label="副图指标">{([['volume', 'VOL'], ['macd', 'MACD'], ['kdj', 'KDJ'], ...(isAmv ? [['brick', '砖形图'] as const] : [])] as const).map(([id, label]) => <button key={id} className={`${button} ${subs.includes(id) ? 'selection-control' : 'text-secondary-text'}`} aria-pressed={subs.includes(id)} onClick={() => setSubs(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id])}>{label}</button>)}</div>
+        <div className="flex gap-1" role="group" aria-label="副图指标">{([['volume', 'VOL'], ['macd', 'MACD'], ['kdj', 'KDJ'], ['brick', '砖形图']] as const).map(([id, label]) => <button key={id} className={`${button} ${subs.includes(id) ? 'selection-control' : 'text-secondary-text'}`} aria-pressed={subs.includes(id)} onClick={() => setSubs(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id])}>{label}</button>)}</div>
         <button className={`${button} ${trend ? 'selection-control' : ''}`} aria-pressed={trend} onClick={() => setTrendByKey(current => ({ ...current, [key]: !current[key] }))}>白黄线</button>
         {isAmv && <><button className={`${button} ${regimes ? 'selection-control' : ''}`} aria-pressed={regimes} onClick={() => setRegimes(v => !v)}>多空背景</button><button className={`${button} ${showTurns ? 'selection-control' : ''}`}
-          aria-pressed={showTurns} onClick={() => setShowTurns(v => !v)}>B / S（MA10）</button>
-          {subs.includes('brick') && <select aria-label="砖形图版本" className="rounded-lg border border-border bg-card px-2 py-2 text-sm" value={brickVersion} onChange={event => setBrickVersion(event.target.value as typeof brickVersion)}><option value="original">原版砖形</option><option value="optimized">优化版砖形</option></select>}
-        </>}
+          aria-pressed={showTurns} onClick={() => setShowTurns(v => !v)}>B / S（MA10）</button></>}
+        {subs.includes('brick') && <select aria-label="砖形图版本" className="rounded-lg border border-border bg-card px-2 py-2 text-sm" value={brickVersion} onChange={event => setBrickVersion(event.target.value as typeof brickVersion)}><option value="original">原版砖形</option><option value="optimized">优化版砖形</option></select>}
         {focusSignal && <button className={button} onClick={() => setFocusSignal(null)}>清除定位</button>}
       </div>}
-      {loading ? <div role="status" className="flex h-[55vh] items-center justify-center text-secondary-text">正在读取本地行情…</div> : data?.data.length ? <IndexChart fitDesktopViewport bars={data.data} ma={ma} subs={subs.filter(sub => isAmv || sub !== 'brick')} unit={data.unit} indicators={data.indicators ?? []} trend={trend} signals={turnMarkers} regimes={isAmv && regimes} brickVersion={brickVersion} focusSignal={focusSignal} rightOffset={15} changeLabel={isAmv ? (period === 'daily' ? '当日涨跌幅' : period === 'weekly' ? '本周涨跌幅' : '本月涨跌幅') : undefined} /> : <div className="flex h-[55vh] flex-col items-center justify-center gap-4 px-4 text-center"><p className="text-secondary-text">{key === 'amv' ? '所选范围暂无活跃市值数据，请检查导入文件或切换范围。' : '所选范围暂无本地行情，下载后即可离线查看。'}</p>{key !== 'amv' && <button className="btn-primary" disabled={syncing} onClick={() => void refresh()}>{syncing ? '正在下载历史，请稍候…' : '下载历史行情'}</button>}</div>}
+      {loading ? <div role="status" className="flex h-[55vh] items-center justify-center text-secondary-text">正在读取本地行情…</div> : data?.data.length ? <IndexChart fitDesktopViewport bars={data.data} ma={ma} subs={subs} unit={data.unit} indicators={data.indicators ?? []} trend={trend} signals={turnMarkers} regimes={isAmv && regimes} brickVersion={brickVersion} focusSignal={focusSignal} rightOffset={15} changeLabel={isAmv ? (period === 'daily' ? '当日涨跌幅' : period === 'weekly' ? '本周涨跌幅' : '本月涨跌幅') : undefined} /> : <div className="flex h-[55vh] flex-col items-center justify-center gap-4 px-4 text-center"><p className="text-secondary-text">{key === 'amv' ? '所选范围暂无活跃市值数据，请检查导入文件或切换范围。' : '所选范围暂无本地行情，下载后即可离线查看。'}</p>{key !== 'amv' && <button className="btn-primary" disabled={syncing} onClick={() => void refresh()}>{syncing ? '正在下载历史，请稍候…' : '下载历史行情'}</button>}</div>}
       <p className="px-4 pb-3 text-xs text-secondary-text">图表支持拖动、缩放和十字线。周／月K的最后一根可能尚未完成；指标按所选周期计算。图表由 <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer" className="underline">TradingView Lightweight Charts™</a> 提供。Copyright © 2026 TradingView, Inc. Apache-2.0.</p>
     </section>
     {isAmv && <MarketSeriesRecords period={period} revision={revision} onFocus={signal => {

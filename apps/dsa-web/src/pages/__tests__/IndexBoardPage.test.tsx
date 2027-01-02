@@ -13,6 +13,8 @@ describe('index board', () => {
     await screen.findByTestId('chart');
     expect(within(screen.getByRole('group', { name: '指数切换' })).getAllByRole('button').map(button => button.textContent)).toEqual(['活跃市值', '上证', '深证', '科创50', '创业板']);
     expect(indexBoardApi.history).toHaveBeenCalledWith('amv', 'daily', '1y', expect.any(AbortSignal));
+    expect(screen.queryByRole('button', { name: /^MACD$/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^指标/ }));
     expect(screen.getByRole('button', { name: /^MACD$/ })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('button', { name: /^KDJ$/ })).toHaveAttribute('aria-pressed', 'true');
     expect(chartProps.mock.lastCall?.[0].subs).toEqual(['volume', 'macd', 'kdj', 'brick']);
@@ -37,8 +39,10 @@ describe('index board', () => {
     await screen.findByTestId('chart');
     vi.mocked(indexBoardApi.history).mockResolvedValue({ ...history, key: 'sh', name: '上证指数' } as never);
     fireEvent.click(screen.getByRole('button', { name: /^上证$/ }));
-    await screen.findByRole('heading', { name: /上证指数/ });
-    expect(chartProps.mock.lastCall?.[0]).toMatchObject({ ma: [], trend: true });
+    await waitFor(() => expect(chartProps.mock.lastCall?.[0]).toMatchObject({ ma: [], trend: true }));
+    fireEvent.click(screen.getByRole('button', { name: /^指标/ }));
+    expect(screen.getByRole('button', { name: '砖形图' })).toHaveAttribute('aria-pressed', 'true');
+    expect(chartProps.mock.lastCall?.[0].subs).toEqual(['volume', 'macd', 'kdj', 'brick']);
     fireEvent.click(screen.getByRole('button', { name: 'MA10' }));
     expect(chartProps.mock.lastCall?.[0].ma).toEqual([10]);
     fireEvent.click(screen.getByRole('button', { name: '更新行情' }));
