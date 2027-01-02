@@ -3,7 +3,7 @@ import './portfolio-entry.css';
 import type React from 'react';
 import { WatchlistLink } from '../components/common/WatchlistLink';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, Minus, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import { Pie, PieChart, ResponsiveContainer, Tooltip, Legend, Cell } from 'recharts';
 import { decisionSignalsApi } from '../api/decisionSignals';
 import { portfolioApi } from '../api/portfolio';
@@ -470,18 +470,21 @@ const PortfolioRiskFlagCard: React.FC<{
   flag: PortfolioRiskFlag;
   text: RiskDashboardText;
 }> = ({ flag, text }) => (
-  <div className="rounded-xl border border-border/70 bg-surface/55 px-3 py-2.5">
-    <div className="flex min-w-0 items-center justify-between gap-2">
-      <div className="flex min-w-0 items-center gap-2">
-        <StatusDot tone={flag.tone} className="h-2 w-2" />
-        <span className="truncate text-sm font-semibold text-foreground">{flag.label}</span>
+  <div className="min-w-0 rounded-xl border border-border/70 bg-surface/55 px-2 py-2 sm:px-3 sm:py-2.5">
+    <div className="flex min-w-0 items-center justify-between gap-1.5 sm:gap-2">
+      <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+        <StatusDot tone={flag.tone} className="h-1.5 w-1.5 shrink-0 sm:h-2 sm:w-2" />
+        <span className="truncate text-[13px] font-semibold text-foreground sm:text-sm">{flag.label}</span>
       </div>
-      <Badge variant={riskFlagBadgeVariant(flag.tone)}>
+      <Badge
+        variant={riskFlagBadgeVariant(flag.tone)}
+        className="shrink-0 px-1.5 text-[10px] sm:px-2 sm:text-xs"
+      >
         {flag.tone === 'success' ? text.stable : flag.tone === 'neutral' ? text.unavailable : text.active}
       </Badge>
     </div>
-    <div className="mt-2 text-lg font-semibold text-foreground">{flag.value}</div>
-    <div className="mt-1 truncate text-xs text-secondary">{flag.detail}</div>
+    <div className="mt-1 text-base font-semibold leading-tight text-foreground sm:mt-2 sm:text-lg">{flag.value}</div>
+    <div className="mt-0.5 truncate text-[11px] text-secondary sm:mt-1 sm:text-xs">{flag.detail}</div>
   </div>
 );
 
@@ -2005,15 +2008,15 @@ const PortfolioPage: React.FC = () => {
 
   return (
     <div className="portfolio-page min-h-screen space-y-4 p-4 md:p-6">
-      <section className="flex flex-wrap items-center justify-between gap-3">
+      <section className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
         <h1 className="text-xl font-semibold text-foreground" title={text.description}>{text.title}</h1>
         {hasAccounts ? (
-          <div className="ml-auto min-w-0 max-w-full">
-            <div className="flex flex-wrap items-center justify-end gap-2 [&_select]:!h-9 [&_select]:!py-0 [&_select]:!pr-6 [&_select]:!text-sm [&_button]:!h-9 [&_button]:!px-3 [&_button]:!py-0 [&_button]:!text-sm">
+          <div className="min-w-0 sm:ml-auto">
+            <div className="flex min-w-0 flex-nowrap items-center gap-1.5 sm:justify-end sm:gap-2 [&_select]:!h-9 [&_select]:!py-0 [&_select]:!pr-6 [&_select]:!pl-2.5 [&_select]:!text-sm sm:[&_select]:!pl-4">
               <div className="min-w-0 flex-1 sm:w-56 sm:flex-none" title={text.accountView}>
                 {accountPicker(text.accountView)}
               </div>
-              <div className="w-40 max-w-full" title={text.costMethod}>
+              <div className="w-[5.75rem] shrink-0 sm:w-40" title={text.costMethod}>
                 <select
                   aria-label={text.costMethod}
                   value={costMethod}
@@ -2024,33 +2027,41 @@ const PortfolioPage: React.FC = () => {
                   <option value="avg">{text.avg}</option>
                 </select>
               </div>
-              <div className="flex flex-wrap justify-end gap-2 whitespace-nowrap">
+              <div className="flex shrink-0 flex-nowrap items-center justify-end gap-1 whitespace-nowrap sm:gap-2">
                 <button
                   type="button"
-                  className="btn-secondary text-sm"
+                  className="btn-secondary inline-flex !h-9 w-9 shrink-0 items-center justify-center !px-0 !py-0 !text-sm sm:!w-auto sm:!px-3"
                   onClick={() => {
                     setShowCreateAccount((prev) => !prev);
                     setAccountCreateError(null);
                     setAccountCreateSuccess(null);
                   }}
+                  title={showCreateAccount ? text.collapseCreate : text.createAccount}
                 >
-                  {showCreateAccount ? text.collapseCreate : text.createAccount}
+                  {showCreateAccount
+                    ? <Minus className="h-4 w-4 sm:hidden" aria-hidden="true" />
+                    : <Plus className="h-4 w-4 sm:hidden" aria-hidden="true" />}
+                  <span className="sr-only sm:not-sr-only">{showCreateAccount ? text.collapseCreate : text.createAccount}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleRefresh()}
                   disabled={isLoading || fxRefreshing}
-                  className="btn-secondary text-sm"
+                  className="btn-secondary inline-flex !h-9 !w-9 shrink-0 items-center justify-center !px-0 !py-0"
+                  title={isLoading ? text.refreshing : text.refreshData}
                 >
-                  {isLoading ? text.refreshing : text.refreshData}
+                  <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  <span className="sr-only">{isLoading ? text.refreshing : text.refreshData}</span>
                 </button>
                 <button
                   type="button"
                   onClick={openAccountDeleteDialog}
                   disabled={!canDeleteSelectedAccount}
-                  className="btn-secondary text-sm border-red-400/40 text-red-100 hover:bg-red-500/15 disabled:border-white/10 disabled:text-secondary"
+                  className="btn-secondary inline-flex !h-9 w-9 shrink-0 items-center justify-center !px-0 !py-0 !text-sm sm:!w-auto sm:!px-3 border-red-400/40 text-red-100 hover:bg-red-500/15 disabled:border-white/10 disabled:text-secondary"
+                  title={accountDeleteLoading ? text.deletingAccount : text.deleteAccount}
                 >
-                  {accountDeleteLoading ? text.deletingAccount : text.deleteAccount}
+                  <Trash2 className="h-4 w-4 sm:hidden" aria-hidden="true" />
+                  <span className="sr-only sm:not-sr-only">{accountDeleteLoading ? text.deletingAccount : text.deleteAccount}</span>
                 </button>
               </div>
             </div>
@@ -2216,32 +2227,32 @@ const PortfolioPage: React.FC = () => {
         />
       ) : null}
 
-      <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
-        <Card variant="gradient" padding="md">
-          <p className="text-xs text-secondary">{text.totalEquity}</p>
-          <p className="mt-1 text-xl font-semibold text-foreground">{formatMoney(snapshot?.totalEquity, snapshot?.currency || 'CNY')}</p>
+      <section className="grid grid-cols-2 gap-2 md:gap-3 xl:grid-cols-4">
+        <Card variant="gradient" padding="none" className="min-w-0 [&_.gradient-border-card-inner]:p-3 md:[&_.gradient-border-card-inner]:p-4">
+          <p className="text-[11px] text-secondary md:text-xs">{text.totalEquity}</p>
+          <p className="mt-1 text-base font-semibold leading-tight text-foreground tabular-nums md:text-xl">{formatMoney(snapshot?.totalEquity, snapshot?.currency || 'CNY')}</p>
         </Card>
-        <Card variant="gradient" padding="md">
-          <p className="text-xs text-secondary">{text.totalMarketValue}</p>
-          <p className="mt-1 text-xl font-semibold text-foreground">{formatMoney(snapshot?.totalMarketValue, snapshot?.currency || 'CNY')}</p>
+        <Card variant="gradient" padding="none" className="min-w-0 [&_.gradient-border-card-inner]:p-3 md:[&_.gradient-border-card-inner]:p-4">
+          <p className="text-[11px] text-secondary md:text-xs">{text.totalMarketValue}</p>
+          <p className="mt-1 text-base font-semibold leading-tight text-foreground tabular-nums md:text-xl">{formatMoney(snapshot?.totalMarketValue, snapshot?.currency || 'CNY')}</p>
         </Card>
-        <Card variant="gradient" padding="md">
-          <p className="text-xs text-secondary">{text.totalCash}</p>
-          <p className="mt-1 text-xl font-semibold text-foreground">{formatMoney(snapshot?.totalCash, snapshot?.currency || 'CNY')}</p>
+        <Card variant="gradient" padding="none" className="min-w-0 [&_.gradient-border-card-inner]:p-3 md:[&_.gradient-border-card-inner]:p-4">
+          <p className="text-[11px] text-secondary md:text-xs">{text.totalCash}</p>
+          <p className="mt-1 text-base font-semibold leading-tight text-foreground tabular-nums md:text-xl">{formatMoney(snapshot?.totalCash, snapshot?.currency || 'CNY')}</p>
         </Card>
-        <Card variant="gradient" padding="md">
-          <div className="flex items-start justify-between gap-3">
-            <p className="text-xs text-secondary">{text.fxStatus}</p>
+        <Card variant="gradient" padding="none" className="min-w-0 [&_.gradient-border-card-inner]:p-3 md:[&_.gradient-border-card-inner]:p-4">
+          <div className="flex items-center justify-between gap-1.5 md:gap-3">
+            <p className="min-w-0 truncate text-[11px] text-secondary md:text-xs">{text.fxStatus}</p>
             <button
               type="button"
-              className="btn-secondary !px-3 !py-1 !text-xs shrink-0"
+              className="btn-secondary shrink-0 whitespace-nowrap !px-2 !py-0.5 !text-[11px] md:!px-3 md:!py-1 md:!text-xs"
               onClick={() => void handleRefreshFx()}
               disabled={!hasAccounts || isLoading || fxRefreshing}
             >
               {fxRefreshing ? text.refreshing : text.refreshFx}
             </button>
           </div>
-          <div className="mt-2">{snapshot?.fxStale === true
+          <div className="mt-1.5 md:mt-2">{snapshot?.fxStale === true
             ? <Badge variant="warning">{text.stale}</Badge>
             : snapshot?.fxStale === false
               ? <Badge variant="success">{text.latest}</Badge>
@@ -2258,8 +2269,8 @@ const PortfolioPage: React.FC = () => {
       </section>
 
       <section className="grid grid-cols-1 gap-3 lg:grid-cols-4">
-        <Card className="min-w-0 lg:col-span-3" padding="md">
-          <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <Card className="min-w-0 p-4 md:p-5 lg:col-span-3" padding="none">
+          <div className="mb-3 flex flex-col gap-2 sm:mb-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-cyan" />
               <h2 className="text-sm font-semibold text-foreground">{riskDashboardText.title}</h2>
@@ -2275,7 +2286,7 @@ const PortfolioPage: React.FC = () => {
                 <AlertTriangle className="h-3.5 w-3.5 text-warning" />
                 {riskDashboardText.riskFlags}
               </div>
-              <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+              <div className="grid grid-cols-2 gap-2 xl:grid-cols-3">
                 {portfolioRiskFlags.map((flag) => (
                   <PortfolioRiskFlagCard key={flag.key} flag={flag} text={riskDashboardText} />
                 ))}
@@ -2433,40 +2444,40 @@ const PortfolioPage: React.FC = () => {
         />
       ) : null}
 
-      <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
-        <Card padding="md">
-          <h3 className="text-sm font-semibold text-foreground mb-2">{text.drawdownMonitor}</h3>
-          <div className="text-xs text-secondary space-y-1">
+      <section className="grid grid-cols-2 gap-2 md:gap-3 xl:grid-cols-4">
+        <Card padding="none" className="min-w-0 p-3 md:p-4">
+          <h3 className="mb-1.5 truncate text-xs font-semibold text-foreground md:mb-2 md:text-sm">{text.drawdownMonitor}</h3>
+          <div className="space-y-0.5 text-[11px] text-secondary md:space-y-1 md:text-xs">
             <div>{text.maxDrawdown}: {riskAvailability.drawdown ? formatPct(risk?.drawdown?.maxDrawdownPct) : '--'}</div>
             <div>{text.currentDrawdown}: {riskAvailability.drawdown ? formatPct(risk?.drawdown?.currentDrawdownPct) : '--'}</div>
             <div>{text.alert}: {riskAvailability.drawdown ? (risk?.drawdown?.alert ? text.yes : text.no) : riskDashboardText.unavailable}</div>
           </div>
         </Card>
-        <Card padding="md">
-          <h3 className="text-sm font-semibold text-foreground mb-2">{text.stopLossWarning}</h3>
-          <div className="text-xs text-secondary space-y-1">
+        <Card padding="none" className="min-w-0 p-3 md:p-4">
+          <h3 className="mb-1.5 truncate text-xs font-semibold text-foreground md:mb-2 md:text-sm">{text.stopLossWarning}</h3>
+          <div className="space-y-0.5 text-[11px] text-secondary md:space-y-1 md:text-xs">
             <div>{text.triggeredCount}: {riskAvailability.stopLoss ? (risk?.stopLoss?.triggeredCount ?? 0) : '--'}</div>
             <div>{text.nearCount}: {riskAvailability.stopLoss ? (risk?.stopLoss?.nearCount ?? 0) : '--'}</div>
             <div>{text.alert}: {riskAvailability.stopLoss ? (risk?.stopLoss?.nearAlert ? text.yes : text.no) : riskDashboardText.unavailable}</div>
           </div>
         </Card>
-        <Card padding="md">
-          <h3 className="text-sm font-semibold text-foreground mb-2">{text.scope}</h3>
-          <div className="text-xs text-secondary space-y-1">
+        <Card padding="none" className="min-w-0 p-3 md:p-4">
+          <h3 className="mb-1.5 truncate text-xs font-semibold text-foreground md:mb-2 md:text-sm">{text.scope}</h3>
+          <div className="space-y-0.5 text-[11px] text-secondary md:space-y-1 md:text-xs">
             <div>{text.accountCount}: {snapshot?.accountCount ?? '--'}</div>
             <div>{text.currency}: {snapshot?.currency || '--'}</div>
             <div>{text.costMethodShort}: {(snapshot?.costMethod || costMethod).toUpperCase()}</div>
           </div>
         </Card>
-        <Card padding="md">
-          <h3 className="text-sm font-semibold text-foreground mb-2">{text.aiRiskSignals}</h3>
-          <div className="text-xs text-secondary space-y-1">
+        <Card padding="none" className="min-w-0 p-3 md:p-4">
+          <h3 className="mb-1.5 truncate text-xs font-semibold text-foreground md:mb-2 md:text-sm">{text.aiRiskSignals}</h3>
+          <div className="space-y-0.5 text-[11px] text-secondary md:space-y-1 md:text-xs">
             {!riskAvailability.decisionSignalRisk ? (
               <div className="text-warning">{text.aiRiskUnavailable}</div>
             ) : (
               <>
                 <div>{text.aiRiskTotal}: {risk?.decisionSignalRisk?.total ?? 0}</div>
-                <div>
+                <div className="text-[10px] md:text-xs">
                   {text.sellSignals}: {risk?.decisionSignalRisk?.actions?.sell ?? 0} · {text.reduceSignals}: {risk?.decisionSignalRisk?.actions?.reduce ?? 0} · {text.alertSignals}: {risk?.decisionSignalRisk?.actions?.alert ?? 0}
                 </div>
                 {decisionSignalRiskPreviewItems.length > 0 ? (
