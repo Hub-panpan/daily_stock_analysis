@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowDown, ArrowUp, RefreshCw, Star } from 'lucide-react';
+import { ArrowDown, ArrowUp, Flame, RefreshCw, Star } from 'lucide-react';
 import api from '../api';
 import { getParsedApiError } from '../api/error';
 import { systemConfigApi } from '../api/systemConfig';
@@ -10,13 +10,18 @@ import IndexChart, { type ChartSignal } from '../components/index-board/IndexCha
 import StrategyPanel, { type DiagnosisRule } from '../components/stock-diagnosis/StrategyPanel';
 import './etfBoard.css';
 
+const ranks={fund:'资金榜',hotRank:'热度榜',t0:'T+0榜',twenty:'20%涨跌',cross:'跨境榜',commodity:'商品榜'};
+type Rank=keyof typeof ranks;
+type Heat={name:string;rank:number;heat:number;move:number|null;new:boolean;trend:(number|null)[];streak:number};
+type Ranking={size:number;captured:string;stale:boolean;rows:Record<string,Heat>};
 type Row = {
+  heat?:Heat;
   theme?:string; premium?:number|null; nav?:number|null; nav_source?:string; amount_source?:string; quote_source?:string; adjusted?:boolean;
   sector?:{name:string;kind:string;code:string;signals:string[];ready:boolean};
   rotation?:{rank:number;corr20:number|null;corr60:number|null};
-  code:string; name:string; category:string; close:number; change:number|null; amount:number|null;
+  code:string; name:string; category:string; close:number|null; change:number|null; amount:number|null;
   scale:number|null; flow:number|null; estimated:boolean; index:string; benchmark:string; hits:string[]};
-type Board = {fund_date:string|null; rows:Row[]; latest:string; date:string; total:number; rules:Record<string,string>; screened:boolean;
+type Board = {rankings?:Partial<Record<Rank,Ranking>>;fund_date:string|null; rows:Row[]; latest:string; date:string; total:number; rules:Record<string,string>; screened:boolean;
   failed:number|null; insufficient:number|null};
 type Flow = {split?:number;date:string; shares:number|null; delta:number|null; nav:number|null; flow:number|null; scale:number|null};
 type Holdings = {date?:string;source:string;items:{code:string;name:string;weight?:number|null}[]};
@@ -167,7 +172,7 @@ function DetailPane({row,next,board,select,watch,toggle,changing}:{row:Row;next?
     <header className="space-y-2 p-3">
       <div className="et-row">
         <strong className="text-[16px]">{row.name}</strong><span className="text-secondary-text">{row.code}</span>
-        <strong className={'text-[16px] '+tone(row.change)}>{row.close.toFixed(3)}{' · '}{pct(row.change)}</strong>
+        <strong className={'text-[16px] '+tone(row.change)}>{row.close?.toFixed(3)??'—'}{' · '}{pct(row.change)}</strong>
         <button className="ml-auto" disabled={changing} onClick={toggle} aria-pressed={watch}><Star size={14} fill={watch?'currentColor':'none'}/>{watch?'移出自选':'加入自选'}</button>
         <Link className="text-cyan" to={'/backtest?mode=rules&code='+row.code}>战法回测 ↗</Link>
       </div>
@@ -184,6 +189,7 @@ function DetailPane({row,next,board,select,watch,toggle,changing}:{row:Row;next?
         {row.sector?<Link className="text-cyan" title="按主题推断，查看相关板块最新快照" to={'/sectors?kind='+row.sector.kind+'&code='+row.sector.code}>
           相关板块 · {row.sector.name} {row.sector.ready?row.sector.signals.join('/')||'无信号':'样本不足'} ↗</Link>:row.theme&&<span>主题 · {row.theme}</span>}
         {row.rotation&&<Link className="text-cyan" to="/rotation">轮动 #{row.rotation.rank} · 20日 {row.rotation.corr20?.toFixed(3)??'—'} / 60日 {row.rotation.corr60?.toFixed(3)??'—'} ↗</Link>}
+        {row.heat&&row.heat.trend.some((v,i)=>i<4&&v!=null)&&<span>近5日热度 {row.heat.trend.map(x=>x==null?'—':format(x)).join(' → ')}</span>}
         {row.adjusted&&<span>区间已复权</span>}
         {row.amount_source&&row.amount_source!==row.quote_source&&<span>{row.amount_source}补成交额</span>}
       </div>
@@ -217,6 +223,9 @@ export default function EtfBoardPage(){
   const [day,setDay]=useState('');
   const [period,setPeriod]=useState(1);
   const [revision,reload]=useState(0);
+  const [rank,setRank]=useState<Rank>('fund');
+  const [expanded,setExpanded]=useState(false);
+  const [rankOrder,setRankOrder]=useState(true);
   const [theme,setTheme]=useState('');
   const [category,setCategory]=useState('全部');
   const [query,setQuery]=useState('');
@@ -291,14 +300,18 @@ export default function EtfBoardPage(){
   },[task]);
   async function update(scan:boolean){
     if(!board)return;
-    setBusy(true);setMessage(scan?'提交战法计算…':'更新份额与净值…');
+    setBusy(true);setMessage(scan?'提交战法计算…':'正在刷新 ETF 数据和热榜…');
     try{
       if(scan){
         const {data}=await api.post('/api/v1/screening/rules/tasks',{as_of:board.date,scope:'local_etf',match:'any',rules:Object.keys(board.rules)});
         sessionStorage.setItem('etf-scan',data.task_id);setTask(data.task_id);
       }else{
         const {data}=await api.post(url+'/refresh',null,{params,timeout:180000});
-        setMessage(data.errors.length?'部分数据源暂不可用，保留已有数据':'资金、指数和成交额已刷新');reload(n=>n+1);
+        const failed:Rank[]=data.heat_failed??[];
+        const status=data.errors.length>failed.length?'部分 ETF 数据未更新':'ETF 数据已刷新';
+        const heat=failed.length?failed.map(k=>ranks[k]).join('、')+'未更新':day?'已采集最新热榜，历史视图不变':'五个热榜已更新';
+        setMessage(status+' · '+heat);
+        reload(n=>n+1);
       }
     }catch(e){setMessage(getParsedApiError(e).message);}
     finally{setBusy(false);}
@@ -313,7 +326,18 @@ export default function EtfBoardPage(){
     finally{setChanging(false);}
   }
   const rows=board?.rows??[];
-  const scope=rows.filter(r=>(!theme||r.theme===theme) && (!mine||watched.has(r.code)) && (!minimum||(r.scale??0)>=minimum*1e8)
+  const ranked=rank!=='fund';
+  const snapshot=board?.rankings?.[rank];
+  const entries=useMemo<Row[]>(()=>{
+    if(!ranked)return board?.rows??[];
+    const local=new Map(board?.rows.map(r=>[r.code,r]));
+    return Object.entries(snapshot?.rows??{}).sort((a,b)=>a[1].rank-b[1].rank).map(([id,heat])=>{
+      const row=local.get(id);
+      return row?{...row,heat}:{code:id,name:heat.name,heat,category:'',close:null,change:null,amount:null,scale:null,flow:null,
+        estimated:false,index:'',benchmark:'',hits:[]};
+    });
+  },[board,ranked,snapshot]);
+  const scope=entries.filter(r=>(!theme||r.theme===theme) && (!mine||watched.has(r.code)) && (!minimum||(r.scale??0)>=minimum*1e8)
     && (!term||(r.name+r.code+r.index+indexFamily(r.index)+r.benchmark+(r.theme??'')).toUpperCase().includes(term)||(related?.q===term && related.codes.includes(r.code)))
     && (!rule||r.hits.includes(rule)) && (direction==='全部流向'||(direction==='净流入'?(r.flow??0)>0:(r.flow??0)<0)));
   const pool=scope.filter(r=>category==='全部'||r.category===category);
@@ -321,7 +345,14 @@ export default function EtfBoardPage(){
   const outflows=pool.filter(r=>(r.flow??0)<0);
   const hits=pool.filter(r=>r.hits.length);
   const groups:Record<string,Row[]>={'候选':pool,'流入':inflows,'战法':hits,'双确认':inflows.filter(r=>r.hits.length),'背离':outflows.filter(r=>r.hits.length)};
-  const list=[...(groups[quick]??pool)].sort((a,b)=>{
+  const shortcuts:Record<string,Row[]>=ranked?{
+    '排名上升':pool.filter(r=>(r.heat?.move??0)>0),
+    '热度＋资金':inflows,
+    '热度＋战法':pool.filter(r=>r.hits.some(h=>h==='b1'||h==='b2')),
+    '热度背离':pool.filter(r=>r.heat?.move!=null&&r.heat.move>0&&(r.flow??0)<0),
+  }:{};
+  const list=[...(shortcuts[quick]??groups[quick]??pool)].sort((a,b)=>{
+    if(ranked&&rankOrder)return (a.heat?.rank??0)-(b.heat?.rank??0);
     const x=a[sort],y=b[sort];
     return x==null?(y==null?0:1):y==null?-1:asc?x-y:y-x;
   });
@@ -342,7 +373,7 @@ export default function EtfBoardPage(){
   function choose(id:string){
     const index=list.findIndex(r=>r.code===id);
     if(index>=0)setPage(Math.floor(index/size));
-    else {reset();setSort('flow');setAsc(false);
+    else {reset();setRank('fund');setSort('flow');setAsc(false);
       const pos=[...rows].sort((a,b)=>(b.flow??-Infinity)-(a.flow??-Infinity)).findIndex(r=>r.code===id);
       setPage(Math.max(0,Math.floor(pos/size)));
     }
@@ -355,7 +386,8 @@ export default function EtfBoardPage(){
   const known=pool.filter(x=>x.flow!=null);
   const active=!!board?.screened;
   const lock=busy||!!task;
-  return <main className="et-board">
+  const comparable=entries.some(r=>r.heat?.move!=null||r.heat?.new);
+  return <main className={'et-board'+(ranked?' et-ranked':'')+(expanded?'':' et-compact')}>
     <header className="et-row">
       <h1>ETF 专区</h1><span>行情日期 {board?.date??'—'}</span>
       <span title="净申赎和规模按资金日期计算">资金日期 {board?.fund_date??'—'}</span>
@@ -365,8 +397,20 @@ export default function EtfBoardPage(){
       <button disabled={lock||!board} onClick={()=>update(true)}>计算战法</button>
       <button disabled={lock||!board} onClick={()=>update(false)}><RefreshCw size={13}/>刷新数据</button>
     </header>
-    <div className="et-row et-panel p-2">
+    <div className="et-ranking et-panel">
+      <nav aria-label="ETF 榜单">
+        {(Object.keys(ranks) as Rank[]).map(k=><button key={k} aria-pressed={rank===k} onClick={()=>{
+          setRank(k);setExpanded(false);setRankOrder(true);setSort('flow');setAsc(false);reset();
+        }}>{k==='hotRank'&&<Flame size={15} aria-hidden/>}{ranks[k]}</button>)}
+      </nav>
+      {ranked&&snapshot&&<span className={snapshot.stale?'text-amber-500':'text-secondary-text'}>
+        同花顺 · 24h 热度 · {entries.length}/{snapshot.size} 只 · {snapshot.captured.slice(0,16).replace('T',' ')} {snapshot.stale?'历史缓存':'采集'}
+      </span>}
+    </div>
+    <div className="et-row et-panel p-2 et-filters">
       <input maxLength={32} className="min-w-40 flex-1" placeholder="搜 ETF、指数或已缓存成分股" value={query} onChange={e=>{setQuery(e.target.value);setPage(0);}}/>
+      {ranked&&<button className="et-expand" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{expanded?'收起':'筛选'} {expanded?'−':'＋'}</button>}
+      {ranked&&day&&<button className="et-latest" onClick={()=>{setDay('');setBoard(undefined);setPage(0);}}>最新榜单</button>}
       <input aria-label="交易日" type="date" max={board?.latest} value={day||board?.date||''} disabled={lock}
         onChange={e=>{setDay(e.target.value);setBoard(undefined);setPage(0);setMessage('');setQuick('');setRule('');reload(n=>n+1);}}/>
       <select aria-label="统计区间" value={period} disabled={lock} onChange={e=>{setPeriod(Number(e.target.value));setBoard(undefined);setPage(0);}}>
@@ -387,7 +431,7 @@ export default function EtfBoardPage(){
     </div>
     {term && related?.q===term && <p>成分检索覆盖已缓存的 {related.coverage} 只 ETF，采用最新清单或披露重仓股。</p>}
     {error?<p role="alert">{error} <button onClick={()=>{setDay('');setError('');setQuick('');setRule('');reload(n=>n+1);}}>回到最新交易日</button></p>:!board?<p>读取本地行情…</p>:<>
-      <div className="grid gap-2 lg:grid-cols-[2fr_3fr]">
+      <div className="et-overview grid gap-2 lg:grid-cols-[2fr_3fr]">
         <section className="et-panel et-row px-3 py-2">
           <div className="mr-auto"><strong>净申赎估算</strong><p className="text-secondary-text">近 {period} 日 · {known.length}/{pool.length} 只</p></div>
           <div>净额<b className={tone(sum(known))}>{format(sum(known))}</b></div>
@@ -401,14 +445,20 @@ export default function EtfBoardPage(){
             onClick={()=>filter(k)}>{k} <strong>{!active&&i>=2?'—':items.length}</strong></button>)}
         </section>
       </div>
-      <div className="et-row">{categories.map(x=><button key={x} aria-pressed={category===x}
+      {ranked&&snapshot&&<div className="et-row et-shortcuts">
+        {Object.entries(shortcuts).map(([key,items])=><button key={key} aria-pressed={quick===key} onClick={()=>filter(key)}
+          disabled={key==='热度＋战法'?!active:!comparable&&['排名上升','热度背离'].includes(key)} title={({排名上升:'较昨日同榜名次上升','热度＋资金':'上榜且区间净申购为正','热度＋战法':'上榜且本地日线 B1 或 B2 命中',热度背离:'较昨日排名上升且区间净赎回'})[key]}>
+          {key} <b>{(key==='热度＋战法'?!active:!comparable&&['排名上升','热度背离'].includes(key))?'—':items.length}</b></button>)}
+        <span className="text-secondary-text">{comparable?'名次变化对比昨日同榜 · 近5日热度':'暂无昨日可比排名'} · 本地行情 {entries.filter(r=>r.close!=null).length}/{entries.length}</span>
+      </div>}
+      <div className="et-row et-categories">{categories.map(x=><button key={x} aria-pressed={category===x}
         onClick={()=>{setCategory(x);setPage(0);setCode('');}}>{x} {x==='全部'?scope.length:scope.filter(r=>r.category===x).length}</button>)}
         <input type="range" className="ml-auto hidden w-20 min-[1101px]:block" min={25} max={58} step="any" aria-label="列表宽度" value={width} onChange={e=>setWidth(Number(e.target.value))}/>
       </div>
       {known.length===0 && pool.length>0 && <p className="text-secondary-text">{board.fund_date?'所选 ETF 暂无完整区间数据。':'暂无连续的沪深份额数据，更新后将自动显示。'}</p>}
       <div className="et-grid" style={{'--et-width':width+'fr', '--et-chart-width':(100-width)+'fr'} as React.CSSProperties}>
         <section className="et-panel min-w-0 self-start xl:sticky xl:top-2">
-          <div className="et-row p-2"><strong>资金榜 · {list.length}</strong>
+          <div className="et-row p-2"><strong>{ranks[rank]} · {list.length}</strong>{ranked&&!rankOrder&&<button onClick={()=>setRankOrder(true)}>恢复热度排序</button>}
             <button className="ml-auto" disabled={!offset} onClick={()=>setPage(offset/size-1)}>上一页</button>
             {offset/size+1}/{Math.max(1,Math.ceil(list.length/size))}
             <button disabled={offset+size>=list.length} onClick={()=>setPage(offset/size+1)}>下一页</button></div>
@@ -417,24 +467,32 @@ export default function EtfBoardPage(){
             e.preventDefault();const next=list[list.indexOf(selected)+(e.key==='ArrowDown'?1:-1)];
             if(next)choose(next.code);
           }}>
-            <table><thead><tr><th>名称 / 战法</th>{Object.entries(columns).map(([k,v])=><th key={k}>
-              <button onClick={()=>{setAsc(sort===k?!asc:false);setSort(k as Sort);setPage(0);setCode('');}}>{v}{sort===k&&(asc?<ArrowUp size={11}/>:<ArrowDown size={11}/>)}</button></th>)}</tr></thead>
+            <table className={ranked?'et-heat':''}><thead><tr><th>名称 / 战法</th>
+              {ranked&&<th><button onClick={()=>setRankOrder(true)}>热度 {rankOrder?'↓':''}</button></th>}
+              {Object.entries(columns).filter(([k])=>!ranked||k==='flow'||k==='change').map(([k,v])=><th key={k}>
+              <button onClick={()=>{setAsc((!ranked||!rankOrder)&&sort===k?!asc:false);setRankOrder(false);setSort(k as Sort);setPage(0);setCode('');}}>{v}{(!ranked||!rankOrder)&&sort===k&&(asc?<ArrowUp size={11}/>:<ArrowDown size={11}/>)}</button></th>)}</tr></thead>
               <tbody>{visible.map(r=><tr key={r.code} id={'et-'+r.code} aria-selected={selected?.code===r.code} onClick={()=>setCode(r.code)}>
-                <td><button onClick={()=>setCode(r.code)} className="block max-w-full truncate text-left" title={r.name}>{watched.has(r.code)&&'★ '}{r.name}</button>
-                  <div className="text-secondary-text">{r.code}</div>
+                <td>{r.heat&&<span className={'et-position '+(r.heat.rank<=3?'et-medal':'')}>{r.heat.rank}</span>}<button onClick={()=>setCode(r.code)} className="block max-w-full truncate text-left" title={r.name}>{watched.has(r.code)&&'★ '}{r.name}</button>
+                  <div className="text-secondary-text">{r.code} {r.close==null?'· 暂无行情':''}
+                    {r.heat?.new?' · 新上榜':r.heat?.move?<span className={tone(r.heat.move)}>{r.heat.move>0?' ↑':' ↓'}{Math.abs(r.heat.move)}</span>:null}
+                    {r.heat&&r.heat.streak>1?' · 连续'+r.heat.streak+(r.heat.streak===5?'+':'')+'天':''}</div>
                   {r.hits.length>0&&<div className="max-w-44 whitespace-normal text-cyan">
                     {r.hits.map(key=>board.rules[key]||key).join('、')}
                   </div>}</td>
+                {r.heat&&<td className="et-value" title={'近5日热度 '+r.heat.trend.map(x=>x==null?'—':format(x)).join(' / ')}>
+                  <b>{format(r.heat.heat)}</b>
+                  <div className="et-meter"><i style={{width:100*r.heat.heat/Math.max(1,entries[0].heat!.heat)+'%'}}/></div>
+                </td>}
                 <td className={tone(r.flow)}>{format(r.flow)}{r.estimated&&r.flow!=null?'*':''}</td><td className={tone(r.change)}>{pct(r.change)}</td>
-                <td>{format(r.scale)}</td><td>{format(r.amount)}</td>
+                {!ranked&&<><td>{format(r.scale)}</td><td>{format(r.amount)}</td></>}
               </tr>)}</tbody></table>
-            {!list.length&&<p className="p-6 text-center">暂无符合条件的 ETF</p>}
+            {!list.length&&<p className="p-6 text-center">{ranked&&!snapshot?(day?'该日没有热榜快照，请清空日期查看最新榜单':'暂无榜单，请点击刷新数据'):'暂无符合条件的 ETF'}</p>}
           </div>
         </section>
-        {selected?<DetailPane key={revision} next={list[list.indexOf(selected)+1]?.code} board={board} row={selected} select={choose} watch={watched.has(selected.code)} changing={changing} toggle={()=>toggle(selected.code)}/>:
+        {selected&&selected.close==null?<div className="et-panel p-5">{selected.name} · {selected.code} · 当前交易日暂无本地行情</div>:selected?<DetailPane key={revision} next={list[list.indexOf(selected)+1]?.code} board={board} row={selected} select={choose} watch={watched.has(selected.code)} changing={changing} toggle={()=>toggle(selected.code)}/>:
           <div className="et-panel grid min-h-44 place-items-center">请选择 ETF</div>}
       </div>
-      <footer className="text-secondary-text">逐日份额变化 × 单位净值，* 表示区间内使用过收盘价估算。缺份额时显示 —。已剔除已知份额折算影响。收盘折溢价仅用同日净值。成交及规模名次按同指数有效数据计算。主题与相关板块按当前指数及基金名称推断。</footer>
+      <footer className="text-secondary-text">{ranked&&"同花顺热度反映用户关注，名次保留原榜顺序。涨跌幅、资金与战法取本地所选区间，热度不参与轮动。"}逐日份额变化 × 单位净值，* 表示区间内使用过收盘价估算。缺份额时显示 —。已剔除已知份额折算影响。收盘折溢价仅用同日净值。成交及规模名次按同指数有效数据计算。主题与相关板块按当前指数及基金名称推断。</footer>
     </>}
   </main>;
 }

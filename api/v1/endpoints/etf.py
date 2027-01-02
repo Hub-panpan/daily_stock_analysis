@@ -4,7 +4,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from api.deps import get_database_manager
-from src.services import etf_board as service
+from src.services import etf_board as service, etf_heat
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -27,7 +27,9 @@ def validate(code):
 @router.get("")
 def board(day: date | None = None, period: int = Query(1, ge=1, le=20), db=Depends(get_database_manager)):
     try:
-        return service.board(db, target(day), period)
+        result = service.board(db, target(day), period)
+        result["rankings"] = etf_heat.rankings(day)
+        return result
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -37,7 +39,10 @@ def refresh(day: date | None = None, period: int = Query(1, ge=1, le=20), db=Dep
     try:
         selected = target(day)
         errors = service.refresh(selected, period + 1, force=True)
-        return {"errors": errors + service.supplement(db, selected, force=True)}
+        errors.extend(service.supplement(db, selected, force=True))
+        # THS only serves current attention, even when refreshing an older ledger day.
+        failed = etf_heat.refresh()
+        return {"errors": errors + failed, "heat_failed": failed}
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 

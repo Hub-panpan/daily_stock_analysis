@@ -44,3 +44,33 @@
 .et-context b {font-size:13px}
 .et-peers td:first-child {white-space:normal;min-width:110px}
 .et-peers tbody tr:hover {background:var(--et-active)}
+.et-ranking {display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;padding:5px 10px 5px 5px;gap:5px}
+.et-ranking nav {display:flex;gap:3px;overflow-x:auto;max-width:100%}
+.et-ranking button {display:flex;flex:none;align-items:center;gap:4px;border-radius:8px;padding:7px 13px;font-size:13px;font-weight:600}
+.et-ranking button:hover,.et-ranking button[aria-pressed=true] {background:var(--et-active);color:#4999fa}
+.et-ranking svg,.et-ranking button:nth-child(2)[aria-pressed=true],.et-value b {color:#ef8937}
+.et-ranking button:nth-child(2)[aria-pressed=true] {background:#ff95321c}
+.et-board .et-list .et-heat td:first-child {width:43%;white-space:normal;padding-left:34px;position:relative}
+.et-board .et-list .et-heat th:first-child {width:43%}
+.et-position {position:absolute;left:4px;top:10px;display:grid;place-items:center;min-width:24px;height:21px;font-weight:650;border-radius:6px;color:var(--text-secondary)}
+.et-medal {background:#ff912827;color:#f18c36}
+.et-meter {height:3px;background:var(--et-line);border-radius:3px;margin-top:5px}
+.et-meter i {display:block;height:100%;background:#f39b43;border-radius:inherit}
+.et-shortcuts b {color:#4798fa}
+@media(max-width:640px){
+ .et-ranking {padding:4px}
+ .et-ranking nav {width:100%;gap:1px}
+ .et-ranking button {flex:1 0 auto;justify-content:center;font-size:11px;padding:7px 4px;gap:1px}
+ .et-ranking>span {padding:3px;font-size:10px}
+ .et-board .et-shortcuts {gap:4px}
+ .et-board .et-shortcuts>button {font-size:11px;padding:4px;gap:2px}
+}
+.et-board .et-filters>.et-expand {display:none}
+@media(max-width:640px){
+ .et-ranked .et-filters>.et-expand {display:inline-flex}
+ .et-ranked.et-compact :is(.et-categories,.et-overview),.et-ranked.et-compact .et-filters>:not(:first-child,.et-expand,.et-latest),.et-ranked.et-compact>header>span:nth-child(n+4):not([role]) {display:none}
+ .et-ranked .et-list {height:460px}
+ .et-ranked .et-filters input:first-child {min-width:100px}
+ .et-ranked>header>span[role]:empty {display:none}
+ .et-ranked .et-shortcuts>span {font-size:11px}
+}

@@ -8,6 +8,11 @@ vi.mock('../../api/systemConfig',()=>({systemConfigApi:{getWatchlist:async()=>['
 vi.mock('../../components/index-board/IndexChart',()=>({default:({initialWindowMonths}:{initialWindowMonths:number})=><div data-testid="chart" data-months={initialWindowMonths}/>}));
 vi.mock('../../components/stock-diagnosis/StrategyPanel',()=>({default:()=>null}));
 vi.mock('../../api',()=>({default:{get:async (path:string)=>({data:path==='/api/v1/etf'?{
+  rankings:{hotRank:{size:3,captured:'2026-12-18T18:00',rows:{
+    '159915':{rank:1,heat:99,trend:[null,null,null,null,99]},
+    '510300':{rank:2,heat:80,trend:[null,null,null,null,80]},
+    '588000':{rank:3,heat:75,trend:[null,null,null,null,75],name:'科创50ETF'},
+  }}},
   total:3,fund_date:funds.date,screened:true,date:'2026-12-18',latest:'2026-12-18',rules:{b1:'低吸',b2:'突破'},
   rows:[200,-100,null].map((flow,i)=>({code:['510300','159915','510500'][i],name:'ETF'+i,
     flow,premium:[0.2,-0.1,null][i],theme:i===0?'机器人':'',category:'宽基',hits:['b1','b2'],close:1,change:1,scale:1e9,amount:100,index:'000300',benchmark:'沪深300'})),
@@ -71,4 +76,18 @@ it('filters themes and keeps all same-index funds with missing premiums last',as
   fireEvent.click(sort);
   expect(table.getAllByRole('row')[1]).toHaveTextContent('159915');
   expect(table.getAllByRole('row')[3]).toHaveTextContent('510500');
+});
+
+it('preserves THS rank under filtering and shows missing local quotes separately',async()=>{
+  render(<MemoryRouter><EtfBoardPage/></MemoryRouter>);
+  await screen.findByTestId('chart');
+  fireEvent.click(screen.getByRole('button',{name:'热度榜'}));
+  const list=within(screen.getByLabelText('ETF 排行列表'));
+  expect(list.getAllByRole('row')[1]).toHaveTextContent('159915');
+  expect(list.getByText(/暂无行情/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:/热度＋资金/}));
+  expect(list.getByText('2')).toBeInTheDocument();
+  expect(list.queryByText('159915')).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'资金榜'}));
+  expect(list.getByText('159915')).toBeInTheDocument();
 });
